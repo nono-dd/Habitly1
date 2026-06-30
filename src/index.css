@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+/* ── Design tokens (extraits de Suivi habitudes.dc.html) ──
+   Tailwind v4 : tout le thème est déclaré ici en CSS-first, pas de tailwind.config.js.
+   Les `--color-*` génèrent les utilitaires bg-/text-/border-, les `--font-*` les font-. */
+@theme {
+  --color-bg: #0b0d11;
+  --color-frame: #14161b;
+  --color-surface: #1c1f26;
+  --color-surface-2: #22252d;
+  --color-line: #2a2e38;
+  --color-line-soft: #23262e;
+  --color-accent: #7c8bff;
+  --color-ink: #f4f4f6;
+  --color-muted: #a5a7ae;
+  --color-faint: #6e7079;
+  --color-ring-empty: #3a3f4a;
+
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+/* Animations reprises du design. */
+@keyframes pop {
+  0% { transform: scale(0.55); }
+  60% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+@keyframes fadeup {
+  0% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes glow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(124, 139, 255, 0.55); }
+  50% { box-shadow: 0 0 18px rgba(124, 139, 255, 0.5), 0 0 0 1px rgba(124, 139, 255, 0.8); }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Masque les scrollbars dans les zones défilantes (cf. .scrollarea du design). */
+.scrollarea {
+  scrollbar-width: none;
+}
+.scrollarea::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
