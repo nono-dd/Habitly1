@@ -17,6 +17,18 @@ export type Frequency =
   | { type: 'DAILY' }
   | { type: 'SPECIFIC_DAYS'; days: Weekday[] };
 
+/**
+ * Mode de suivi d'une habitude :
+ * - BOOLEAN : fait / pas fait (comportement historique, validation en un tap).
+ * - QUANTITY : une valeur numérique quotidienne (ex. 1.5 L, 5 km, 30 pages),
+ *   comparée à un objectif `target` pour déterminer si le jour compte pour le
+ *   streak. `inputMode: 'timer'` fige `unit` à des minutes et remplace la saisie
+ *   manuelle par un chronomètre start/stop.
+ */
+export type TrackingType =
+  | { type: 'BOOLEAN' }
+  | { type: 'QUANTITY'; unit: string; target: number; inputMode: 'manual' | 'timer' };
+
 export interface Habit {
   id: string;
   name: string;
@@ -25,9 +37,31 @@ export interface Habit {
   /** Couleur d'accent (hex), choisie par l'utilisateur. */
   color: string;
   frequency: Frequency;
+  tracking: TrackingType;
   /** ISO 8601 (`new Date().toISOString()`). */
   createdAt: string;
   archived: boolean;
+  /** Rang d'affichage manuel sur l'accueil (cf. lib/habitOrder). Optionnel :
+   *  absent sur les habitudes créées avant la fonctionnalité et sur les backups
+   *  v1/v2 — le tri retombe alors sur `createdAt`. */
+  order?: number;
+  /** Catégorie libre (ex. « Santé »), même modèle que `Goal.category`. Sert au
+   *  filtre de l'accueil ; optionnelle et sans référentiel imposé. Le
+   *  `| undefined` explicite permet au formulaire d'EFFACER la valeur en
+   *  édition (Dexie retire la clé quand on update avec `undefined`). */
+  category?: string | undefined;
+  /** Heure de rappel quotidienne « HH:mm » (heure locale). Absent = pas de
+   *  rappel. Notifié par l'app OUVERTE uniquement (pas de backend, cf. CLAUDE.md
+   *  — aucune notification push possible appli fermée). Même logique
+   *  d'effacement que `category`. */
+  reminderTime?: string | undefined;
+  /** Instant de démarrage (ISO 8601) d'un chronomètre en cours pour cette
+   *  habitude, `null` sinon. Un timestamp de départ suffit — l'écoulé se
+   *  recalcule à l'arrêt (`now - activeTimerStartedAt`), pas besoin d'un minuteur
+   *  qui « tourne » réellement en arrière-plan (survit à la fermeture de l'onglet).
+   *  Toujours présent (jamais `undefined`) pour rester une simple mise à jour
+   *  Dexie plutôt qu'un champ optionnel à ajouter/retirer. */
+  activeTimerStartedAt: string | null;
 }
 
 export interface HabitLog {
@@ -35,9 +69,13 @@ export interface HabitLog {
   habitId: string;
   /** Jour du check-in au format `yyyy-MM-dd`. Unité métier (streaks, heatmap). */
   date: string;
-  /** Instant exact du check-in (ISO 8601). Sert à l'horodatage du fil d'activité ;
-   *  l'unicité et les streaks restent basés sur `date`. */
+  /** Instant du dernier changement sur ce log (ISO 8601). Sert à l'horodatage du
+   *  fil d'activité ; l'unicité et les streaks restent basés sur `date`. */
   createdAt: string;
+  /** Valeur cumulée du jour, uniquement pour les habitudes `QUANTITY`. Chaque
+   *  nouvelle saisie s'ajoute à la valeur existante (pas de remplacement) —
+   *  l'unicité (une ligne par jour) est préservée, seul le total évolue. */
+  value?: number;
   note?: string;
 }
 
@@ -48,4 +86,160 @@ export interface EarnedBadge {
   badgeType: string;
   /** ISO 8601. */
   earnedAt: string;
+}
+
+/**
+ * PHASE 5 — objectifs, couche au-dessus des habitudes (cf. docs/plan). Un
+ * objectif QUALITATIVE délègue sa progression à une `Habit` existante (réutilise
+ * streaks/tracking tels quels) ; les deux autres types ont leur propre mécanique
+ * (mesures ponctuelles / jalons cochables), sans dupliquer `Frequency`.
+ */
+export type GoalPriority = 'low' | 'medium' | 'high';
+export type GoalStatus = 'active' | 'completed' | 'abandoned';
+
+export type GoalTracking =
+  | { type: 'QUANTITATIVE'; unit: string; startValue: number; targetValue: number }
+  | { type: 'QUALITATIVE'; habitId: string }
+  | { type: 'MILESTONES' };
+
+export interface Goal {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  /** yyyy-MM-dd, comme HabitLog.date — jamais de Date ni d'ISO complet pour une date-jour. */
+  startDate: string;
+  targetDate: string;
+  priority: GoalPriority;
+  /** Non modifiable après création (cf. GoalForm) : changer de type invaliderait
+   *  le lien habitude ou les mesures déjà enregistrées. */
+  tracking: GoalTracking;
+  status: GoalStatus;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+/** Étape ponctuelle d'un objectif MILESTONES uniquement (pas de sous-tâches
+ *  libres sur les deux autres types — reste fidèle au découpage en 3 types). */
+export interface Milestone {
+  id: string;
+  goalId: string;
+  title: string;
+  description?: string;
+  targetDate?: string;
+  done: boolean;
+  /** Rang d'affichage, échangé entre voisins pour réordonner (monter/descendre). */
+  order: number;
+}
+
+/** Relevé ponctuel d'un objectif QUANTITATIVE (ex. un pesage). Pas d'unicité par
+ *  jour comme HabitLog : on peut relever plusieurs fois le même jour. */
+export interface Measurement {
+  id: string;
+  goalId: string;
+  /** yyyy-MM-dd — jour du relevé. */
+  date: string;
+  /** ISO — départage stable si plusieurs relevés le même jour. */
+  createdAt: string;
+  value: number;
+  note?: string;
+}
+
+/** Révision périodique manuelle (check-in hebdo/mensuel) — jamais de
+ *  planification automatique, l'utilisateur déclenche lui-même chaque révision. */
+export interface GoalReview {
+  id: string;
+  goalId: string;
+  /** ISO — une révision est un instant, pas juste un jour. */
+  date: string;
+  note: string;
+  newTargetDate?: string;
+}
+
+/**
+ * Défi mensuel : « N jours de <habitude> en <mois> ». Un cran de gamification
+ * au-dessus des badges — la cible et l'échéance sont fixées à la création, la
+ * progression est TOUJOURS recalculée depuis les HabitLog (cf. lib/challenges),
+ * jamais stockée, comme les streaks et la progression des objectifs.
+ */
+export interface Challenge {
+  id: string;
+  habitId: string;
+  /** Mois ciblé « yyyy-MM » (heure locale). */
+  month: string;
+  /** Jours complets à atteindre dans le mois (cf. isDayComplete). */
+  targetDays: number;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+/**
+ * PHASE 4 — section privée chiffrée. Le contenu sensible (nom, valeur, note,
+ * texte de journal) est chiffré côté client (cf. `src/lib/vaultCrypto.ts`) avant
+ * stockage : `iv`/`cipher` sont les seuls champs qui portent ce contenu, jamais
+ * de texte en clair ailleurs que dans les métadonnées explicitement documentées
+ * comme telles (dates, présence, statut archivé).
+ */
+export interface EncryptedPayload {
+  /** IV AES-GCM (base64), unique à chaque chiffrement. */
+  iv: string;
+  /** Texte chiffré (base64). */
+  cipher: string;
+}
+
+/** Un seul enregistrement (id fixe `'default'`). Ne contient jamais le mot de
+ *  passe ni la clé dérivée — seulement de quoi vérifier un mot de passe saisi. */
+export interface VaultMeta {
+  id: 'default';
+  /** Sel PBKDF2 (base64). */
+  salt: string;
+  /** Chiffré d'une constante connue : sert à valider un mot de passe sans jamais
+   *  stocker le mot de passe lui-même. */
+  verifier: EncryptedPayload;
+}
+
+/** Ligne Dexie d'une habitude privée. `activeTimerStartedAt` reste en clair
+ *  (comme `archived`) : un chrono en cours ne révèle rien de sensible en soi,
+ *  seul le nom de l'habitude (chiffré) le ferait. */
+export interface StoredPrivateHabit extends EncryptedPayload {
+  id: string;
+  createdAt: string;
+  archived: boolean;
+  activeTimerStartedAt: string | null;
+}
+
+/** Forme déchiffrée de `StoredPrivateHabit.cipher` — identique à `HabitDraft`
+ *  (cf. `src/hooks/useHabits.ts`), réutilisé plutôt que redéfini. */
+export type PrivateHabitPayload = Omit<Habit, 'id' | 'createdAt' | 'archived' | 'activeTimerStartedAt'>;
+
+/** Ligne Dexie d'un check-in privé. `habitId`/`date` restent en clair
+ *  (nécessaires pour `[habitId+date]` et les calculs de streak sans déchiffrer). */
+export interface StoredPrivateHabitLog extends EncryptedPayload {
+  id: string;
+  habitId: string;
+  date: string;
+}
+
+/** Forme déchiffrée de `StoredPrivateHabitLog.cipher`. */
+export type PrivateHabitLogPayload = Omit<HabitLog, 'id' | 'habitId' | 'date'>;
+
+/** Ligne Dexie d'une entrée de journal privé. */
+export interface StoredPrivateJournalEntry extends EncryptedPayload {
+  id: string;
+  createdAt: string;
+}
+
+/** Forme déchiffrée de `StoredPrivateJournalEntry.cipher`. */
+export interface PrivateJournalEntryPayload {
+  text: string;
+  /** Habitude privée liée, optionnelle. */
+  habitId?: string;
+}
+
+/** Entrée de journal privé une fois déchiffrée en mémoire. */
+export interface PrivateJournalEntry {
+  id: string;
+  createdAt: string;
+  text: string;
+  habitId?: string;
 }

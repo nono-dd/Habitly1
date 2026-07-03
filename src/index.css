@@ -19,6 +19,9 @@
   --font-sans: "DM Sans", system-ui, sans-serif;
   --font-display: "Space Grotesk", sans-serif;
   --font-mono: "JetBrains Mono", monospace;
+
+  /* Génère l'utilitaire `animate-fadeup` (entrée des écrans au changement d'onglet). */
+  --animate-fadeup: fadeup 0.22s ease both;
 }
 
 /* Animations reprises du design. */

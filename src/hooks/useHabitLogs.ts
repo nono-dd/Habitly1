@@ -15,16 +15,16 @@ export function useAllLogs(): HabitLog[] | undefined {
   return useLiveQuery(() => db.habitLogs.toArray(), []);
 }
 
-/** Regroupe une liste de logs en `habitId` → ensemble des jours validés. */
-export function groupLogDates(logs: HabitLog[]): Map<string, Set<string>> {
-  const byHabit = new Map<string, Set<string>>();
+/** Regroupe une liste de logs en `habitId` → (`date` → log). */
+export function groupLogDates(logs: HabitLog[]): Map<string, Map<string, HabitLog>> {
+  const byHabit = new Map<string, Map<string, HabitLog>>();
   for (const log of logs) {
-    let set = byHabit.get(log.habitId);
-    if (!set) {
-      set = new Set();
-      byHabit.set(log.habitId, set);
+    let byDate = byHabit.get(log.habitId);
+    if (!byDate) {
+      byDate = new Map();
+      byHabit.set(log.habitId, byDate);
     }
-    set.add(log.date);
+    byDate.set(log.date, log);
   }
   return byHabit;
 }
@@ -57,4 +57,53 @@ export async function toggleCheckin(habitId: string, date: Date): Promise<void> 
 
   // Les badges ne sont jamais retirés : on n'évalue qu'à la validation.
   if (added) await awardForHabit(habitId);
+}
+
+/**
+ * Ajoute une valeur au total du jour pour une habitude `QUANTITY` (cumul, pas
+ * remplacement — cf. CLAUDE.md). Crée le log du jour s'il n'existe pas encore.
+ * Une note fournie remplace la précédente (une seule note par jour, la plus
+ * récente fait foi). Réévalue les badges dans la foulée (peut faire franchir
+ * l'objectif du jour).
+ */
+export async function addQuantityValue(
+  habitId: string,
+  date: Date,
+  amount: number,
+  note?: string,
+): Promise<void> {
+  const key = dayKey(date);
+  await db.transaction('rw', db.habitLogs, async () => {
+    const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
+    const nextValue = (existing?.value ?? 0) + amount;
+    if (existing) {
+      await db.habitLogs.update(existing.id, {
+        value: nextValue,
+        createdAt: new Date().toISOString(),
+        ...(note !== undefined ? { note } : {}),
+      });
+    } else {
+      await db.habitLogs.add({
+        id: crypto.randomUUID(),
+        habitId,
+        date: key,
+        createdAt: new Date().toISOString(),
+        value: nextValue,
+        ...(note !== undefined ? { note } : {}),
+      });
+    }
+  });
+  await awardForHabit(habitId);
+}
+
+/**
+ * Ajoute/édite la note du jour sans toucher à `value`. No-op si aucun log
+ * n'existe encore pour ce jour (on n'attache pas de note à un check-in qui n'a
+ * pas eu lieu).
+ */
+export async function setNote(habitId: string, date: Date, note: string): Promise<void> {
+  const key = dayKey(date);
+  const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
+  if (!existing) return;
+  await db.habitLogs.update(existing.id, { note });
 }

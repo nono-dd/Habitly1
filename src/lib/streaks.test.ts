@@ -3,7 +3,10 @@ import type { Habit, HabitLog } from '../db/types.ts';
 import {
   getCurrentStreak,
   getBestStreak,
+  scanStreaks,
   missedExpectedDaysBeforeLastLog,
+  countCompleteDays,
+  FREEZE_BANK_CAP,
 } from './streaks.ts';
 
 /** Fige « aujourd'hui » au 2026-06-29 (un lundi) pour des assertions stables. */
@@ -15,16 +18,19 @@ afterEach(() => vi.useRealTimers());
 
 const daily: Habit = {
   id: 'h', name: 'Test', icon: 'sun', color: '#7C8BFF',
-  frequency: { type: 'DAILY' }, createdAt: '2026-01-01T00:00:00.000Z', archived: false,
+  frequency: { type: 'DAILY' }, tracking: { type: 'BOOLEAN' }, activeTimerStartedAt: null,
+  createdAt: '2026-01-01T00:00:00.000Z', archived: false,
 };
 // lun/mer/ven → getDay 1,3,5
 const mwf: Habit = { ...daily, frequency: { type: 'SPECIFIC_DAYS', days: [1, 3, 5] } };
+const water: Habit = { ...daily, tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } };
 
-const log = (date: string): HabitLog => ({
+const log = (date: string, value?: number): HabitLog => ({
   id: date,
   habitId: 'h',
   date,
   createdAt: `${date}T08:00:00.000Z`,
+  ...(value !== undefined ? { value } : {}),
 });
 
 describe('getCurrentStreak (DAILY)', () => {
@@ -33,34 +39,59 @@ describe('getCurrentStreak (DAILY)', () => {
   });
 
   it('compte la série jusqu’à aujourd’hui', () => {
-    const logs = ['2026-06-27', '2026-06-28', '2026-06-29'].map(log);
+    const logs = ['2026-06-27', '2026-06-28', '2026-06-29'].map((d) => log(d));
     expect(getCurrentStreak(daily, logs)).toBe(3);
   });
 
   it('aujourd’hui non coché ne casse pas la série (grâce)', () => {
     // logs jusqu’à hier, rien aujourd’hui
-    const logs = ['2026-06-27', '2026-06-28'].map(log);
+    const logs = ['2026-06-27', '2026-06-28'].map((d) => log(d));
     expect(getCurrentStreak(daily, logs)).toBe(2);
   });
 
   it('un jour passé manqué casse la série', () => {
     // manque le 28, présent 27 et 29
-    const logs = ['2026-06-27', '2026-06-29'].map(log);
+    const logs = ['2026-06-27', '2026-06-29'].map((d) => log(d));
     expect(getCurrentStreak(daily, logs)).toBe(1); // seul aujourd’hui compte
+  });
+
+  it('avec `asOf`, recalcule le streak tel qu’il était à une date passée', () => {
+    const logs = ['2026-06-27', '2026-06-28', '2026-06-29'].map((d) => log(d));
+    expect(getCurrentStreak(daily, logs, new Date(2026, 5, 27))).toBe(1);
+    expect(getCurrentStreak(daily, logs, new Date(2026, 5, 28))).toBe(2);
+    expect(getCurrentStreak(daily, logs, new Date(2026, 5, 29))).toBe(3);
   });
 });
 
 describe('getCurrentStreak (SPECIFIC_DAYS lun/mer/ven)', () => {
   it('ignore les jours non attendus', () => {
     // attendus récents : ven 26, lun 29. Présents tous deux → série 2.
-    const logs = ['2026-06-26', '2026-06-29'].map(log);
+    const logs = ['2026-06-26', '2026-06-29'].map((d) => log(d));
     expect(getCurrentStreak(mwf, logs)).toBe(2);
   });
 
   it('manquer un jour non attendu n’a aucun effet', () => {
     // present ven 26 et lun 29, samedi/dimanche non attendus → toujours 2
-    const logs = ['2026-06-26', '2026-06-29'].map(log);
+    const logs = ['2026-06-26', '2026-06-29'].map((d) => log(d));
     expect(getCurrentStreak(mwf, logs)).toBe(2);
+  });
+});
+
+describe('getCurrentStreak (QUANTITY)', () => {
+  it('un jour sous l’objectif ne compte pas pour la série', () => {
+    const logs = ['2026-06-27', '2026-06-28'].map((d) => log(d, 2)).concat(log('2026-06-29', 1.5));
+    // aujourd'hui incomplet (1.5 < 2) mais c'est le jour de référence → grâce, ne casse pas
+    expect(getCurrentStreak(water, logs)).toBe(2);
+  });
+
+  it('un jour PASSÉ sous l’objectif casse la série', () => {
+    const logs = [log('2026-06-27', 2), log('2026-06-28', 1), log('2026-06-29', 2)];
+    expect(getCurrentStreak(water, logs)).toBe(1); // le 28 (1L < 2L) casse la série
+  });
+
+  it('atteindre l’objectif tout juste compte comme complet', () => {
+    const logs = [log('2026-06-29', 2)];
+    expect(getCurrentStreak(water, logs)).toBe(1);
   });
 });
 
@@ -69,26 +100,117 @@ describe('getBestStreak', () => {
     const logs = [
       '2026-06-10', '2026-06-11', '2026-06-12', '2026-06-13', // série de 4
       '2026-06-29', // série actuelle de 1
-    ].map(log);
+    ].map((d) => log(d));
     expect(getBestStreak(daily, logs)).toBe(4);
     expect(getCurrentStreak(daily, logs)).toBe(1);
+  });
+
+  it('QUANTITY : les jours sous l’objectif interrompent la série sans compter', () => {
+    const logs = [log('2026-06-10', 2), log('2026-06-11', 0.5), log('2026-06-12', 2), log('2026-06-13', 2)];
+    expect(getBestStreak(water, logs)).toBe(2); // 12-13, pas 10-13 (11 casse)
+  });
+});
+
+describe('gel de série (scanStreaks)', () => {
+  /** n jours consécutifs de logs se terminant à `end` (inclus). */
+  const run = (end: string, n: number): HabitLog[] => {
+    const out: HabitLog[] = [];
+    const d = new Date(`${end}T12:00:00`);
+    for (let i = 0; i < n; i++) {
+      out.unshift(log(d.toISOString().slice(0, 10)));
+      d.setDate(d.getDate() - 1);
+    }
+    return out;
+  };
+
+  it('7 jours de série rapportent 1 gel en réserve', () => {
+    const logs = run('2026-06-29', 7); // 23 → 29
+    expect(scanStreaks(daily, logs)).toMatchObject({ current: 7, freezes: 1, frozenDays: [] });
+  });
+
+  it('moins de 7 jours : aucun gel, un trou casse la série (comportement historique)', () => {
+    const logs = ['2026-06-26', '2026-06-27', '2026-06-29'].map((d) => log(d));
+    expect(scanStreaks(daily, logs)).toMatchObject({ current: 1, freezes: 0 });
+  });
+
+  it('un jour manqué consomme un gel et la série survit', () => {
+    // 20 → 26 complets (7 j, gagne 1 gel), 27 manqué (gelé), 28-29 complets
+    const logs = [...run('2026-06-26', 7), log('2026-06-28'), log('2026-06-29')];
+    expect(scanStreaks(daily, logs)).toMatchObject({
+      current: 9,
+      freezes: 0,
+      frozenDays: ['2026-06-27'],
+    });
+  });
+
+  it('deux jours manqués avec un seul gel : le second casse la série', () => {
+    // 13 → 19 complets (gagne 1 gel), 20 gelé, 21 casse, 22 → 29 complets (8 j)
+    const logs = [...run('2026-06-19', 7), ...run('2026-06-29', 8)];
+    const scan = scanStreaks(daily, logs);
+    expect(scan.current).toBe(8);
+    expect(scan.best).toBe(8); // la première série s'arrête à 7
+    expect(scan.frozenDays).toEqual(['2026-06-20']);
+    expect(scan.freezes).toBe(1); // regagné au 7e jour de la nouvelle série (le 28)
+  });
+
+  it(`la réserve est plafonnée à ${FREEZE_BANK_CAP}`, () => {
+    const logs = run('2026-06-29', 28); // 4 × 7 jours sans trou
+    expect(scanStreaks(daily, logs).freezes).toBe(FREEZE_BANK_CAP);
+  });
+
+  it('le jour de référence incomplet reste une grâce, sans consommer de gel', () => {
+    const logs = run('2026-06-28', 7); // rien aujourd'hui (29)
+    expect(scanStreaks(daily, logs)).toMatchObject({ current: 7, freezes: 1, frozenDays: [] });
+  });
+
+  it('SPECIFIC_DAYS : seuls les jours attendus consomment un gel', () => {
+    // lun/mer/ven — 7 jours attendus complets puis vendredi 26 manqué, lundi 29 présent
+    // attendus : 10,12,15,17,19,22,24 complets (7 → 1 gel), 26 manqué (gelé), 29 complet
+    const days = ['2026-06-10', '2026-06-12', '2026-06-15', '2026-06-17', '2026-06-19', '2026-06-22', '2026-06-24', '2026-06-29'];
+    const scan = scanStreaks(mwf, days.map((d) => log(d)));
+    expect(scan.current).toBe(8);
+    expect(scan.frozenDays).toEqual(['2026-06-26']);
+  });
+
+  it('getCurrentStreak et getBestStreak intègrent les gels', () => {
+    const logs = [...run('2026-06-26', 7), log('2026-06-28'), log('2026-06-29')];
+    expect(getCurrentStreak(daily, logs)).toBe(9);
+    expect(getBestStreak(daily, logs)).toBe(9);
   });
 });
 
 describe('missedExpectedDaysBeforeLastLog', () => {
   it('compte les jours attendus manqués (DAILY)', () => {
     // avant-dernier 25, dernier 29 → 26,27,28 manqués = 3
-    const logs = ['2026-06-25', '2026-06-29'].map(log);
+    const logs = ['2026-06-25', '2026-06-29'].map((d) => log(d));
     expect(missedExpectedDaysBeforeLastLog(daily, logs)).toBe(3);
   });
 
   it('ne compte que les jours attendus (lun/mer/ven)', () => {
     // avant-dernier mer 17, dernier lun 29 ; attendus entre : ven19,lun22,mer24,ven26 = 4
-    const logs = ['2026-06-17', '2026-06-29'].map(log);
+    const logs = ['2026-06-17', '2026-06-29'].map((d) => log(d));
     expect(missedExpectedDaysBeforeLastLog(mwf, logs)).toBe(4);
   });
 
   it('renvoie 0 avec moins de deux logs', () => {
     expect(missedExpectedDaysBeforeLastLog(daily, [log('2026-06-29')])).toBe(0);
+  });
+
+  it('QUANTITY : se base sur la présence du log, pas l’atteinte de l’objectif', () => {
+    // les deux logs existent (même très en dessous de l'objectif) → aucun jour "manqué"
+    const logs = [log('2026-06-25', 0.1), log('2026-06-29', 0.1)];
+    expect(missedExpectedDaysBeforeLastLog(water, logs)).toBe(3); // jours calendaires sans AUCUN log
+  });
+});
+
+describe('countCompleteDays', () => {
+  it('BOOLEAN : compte toutes les lignes de log', () => {
+    const logs = ['2026-06-27', '2026-06-28', '2026-06-29'].map((d) => log(d));
+    expect(countCompleteDays(daily, logs)).toBe(3);
+  });
+
+  it('QUANTITY : ne compte que les jours où l’objectif est atteint', () => {
+    const logs = [log('2026-06-27', 2), log('2026-06-28', 0.5), log('2026-06-29', 3)];
+    expect(countCompleteDays(water, logs)).toBe(2);
   });
 });

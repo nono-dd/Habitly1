@@ -1,0 +1,210 @@
+import { useRef, useState } from 'react';
+import { format } from 'date-fns';
+import { fr } from 'date-fns/locale';
+import { exportBackup, importBackup, getLastBackupAt } from '../../hooks/useBackup.ts';
+import { useProfile } from '../../hooks/useProfile.ts';
+import { computeAge } from '../../lib/profile.ts';
+import { dayKey } from '../../lib/frequency.ts';
+import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
+import { Icon } from '../ui/Icon.tsx';
+
+interface SettingsScreenProps {
+  onBack: () => void;
+  /** Appelé après un import réussi : les ids existants ne sont plus fiables
+   *  (toutes les données ont été remplacées), à l'appelant de revenir à un état sûr. */
+  onImported: () => void;
+  onOpenPrivate: () => void;
+}
+
+type ImportState =
+  | { status: 'idle' }
+  | { status: 'busy' }
+  | { status: 'done'; summary: string }
+  | { status: 'error'; message: string };
+
+/** Ecran Réglages : export/import JSON. Pas de backend (cf. CLAUDE.md) → c'est la
+ *  seule protection contre une perte de données (changement de navigateur, etc.). */
+export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsScreenProps) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [importState, setImportState] = useState<ImportState>({ status: 'idle' });
+  const [profile, saveProfile] = useProfile();
+  // Brouillon local : on ne persiste que des valeurs valides (prénom/nom non
+  // vides), sinon vider un champ relancerait l'onboarding au prochain démarrage.
+  const [firstName, setFirstName] = useState(profile?.firstName ?? '');
+  const [lastName, setLastName] = useState(profile?.lastName ?? '');
+  const [birthDate, setBirthDate] = useState(profile?.birthDate ?? '');
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(getLastBackupAt);
+  const storagePersisted = useStoragePersisted();
+
+  const age = computeAge(birthDate || undefined, new Date());
+
+  /** Reflète chaque frappe dans le brouillon, ne persiste que si valide. */
+  function updateProfile(nextFirst: string, nextLast: string, nextBirth: string) {
+    setFirstName(nextFirst);
+    setLastName(nextLast);
+    setBirthDate(nextBirth);
+    if (nextFirst.trim() !== '' && nextLast.trim() !== '') {
+      saveProfile({
+        firstName: nextFirst,
+        lastName: nextLast,
+        ...(nextBirth ? { birthDate: nextBirth } : {}),
+      });
+    }
+  }
+
+  async function handleExport() {
+    await exportBackup();
+    setLastBackupAt(getLastBackupAt());
+  }
+
+  async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // permet de resélectionner le même fichier ensuite
+    if (!file) return;
+
+    const confirmed = window.confirm(
+      'Importer ce fichier va remplacer toutes tes habitudes, check-ins, badges, objectifs et défis actuels. Cette action est irréversible. Continuer ?',
+    );
+    if (!confirmed) return;
+
+    setImportState({ status: 'busy' });
+    try {
+      const summary = await importBackup(file);
+      setImportState({
+        status: 'done',
+        summary: `${summary.habits} habitude(s), ${summary.habitLogs} check-in(s), ${summary.earnedBadges} badge(s), ${summary.goals} objectif(s) restaurés.`,
+      });
+      onImported();
+    } catch (err) {
+      setImportState({
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Echec de l’import.',
+      });
+    }
+  }
+
+  return (
+    <div>
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line-soft bg-frame/85 px-3.5 py-4 backdrop-blur-xl">
+        <button
+          onClick={onBack}
+          aria-label="Retour"
+          className="flex h-[38px] w-[38px] items-center justify-center rounded-full text-muted hover:text-ink"
+        >
+          <Icon name="chevronLeft" size={22} stroke={1.8} />
+        </button>
+        <div className="text-[15px] font-medium text-ink">Réglages</div>
+      </header>
+
+      <div className="flex flex-col gap-4 px-5 pb-8 pt-[22px]">
+        <section className="rounded-[18px] border border-line bg-surface p-4">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+            <Icon name="user" size={16} stroke={1.8} />
+            Profil
+          </div>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+            Ton prénom apparaît dans la salutation de l'accueil.
+            {age !== null && ` Tu as ${age} ans.`}
+          </p>
+          <div className="mt-3.5 flex gap-2">
+            <input
+              value={firstName}
+              onChange={(e) => updateProfile(e.target.value, lastName, birthDate)}
+              placeholder="Prénom"
+              aria-label="Prénom"
+              className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+            />
+            <input
+              value={lastName}
+              onChange={(e) => updateProfile(firstName, e.target.value, birthDate)}
+              placeholder="Nom"
+              aria-label="Nom"
+              className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+            />
+          </div>
+          <label className="mt-2.5 block">
+            <span className="mb-1 block text-[12px] text-faint">Date de naissance (facultative)</span>
+            <input
+              type="date"
+              value={birthDate}
+              max={dayKey(new Date())}
+              onChange={(e) => updateProfile(firstName, lastName, e.target.value)}
+              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none [color-scheme:dark] focus:border-accent"
+            />
+          </label>
+          {(firstName.trim() === '' || lastName.trim() === '') && (
+            <p className="mt-2 text-[12px] text-[#E0709A]">
+              Prénom et nom sont requis — les champs vides ne sont pas enregistrés.
+            </p>
+          )}
+        </section>
+
+        <section className="rounded-[18px] border border-line bg-surface p-4">
+          <button onClick={onOpenPrivate} className="flex w-full items-center gap-3 text-left">
+            <Icon name="book" size={18} stroke={1.7} />
+            <span className="text-sm font-medium text-ink">Notes</span>
+          </button>
+        </section>
+
+        <section className="rounded-[18px] border border-line bg-surface p-4">
+          <div className="text-sm font-semibold text-ink">Exporter mes données</div>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+            Télécharge un fichier JSON avec toutes tes habitudes, check-ins, badges, objectifs et défis.
+            Utile avant de changer de navigateur ou d'appareil.
+          </p>
+          <button
+            onClick={() => void handleExport()}
+            className="mt-3.5 rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-frame"
+          >
+            Exporter
+          </button>
+          <p className="mt-3 text-[12px] text-faint">
+            {lastBackupAt
+              ? `Dernière sauvegarde : ${format(new Date(lastBackupAt), 'd MMMM yyyy', { locale: fr })}`
+              : 'Aucune sauvegarde exportée pour l’instant.'}
+          </p>
+        </section>
+
+        <section className="rounded-[18px] border border-line bg-surface p-4">
+          <div className="text-sm font-semibold text-ink">Importer une sauvegarde</div>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+            Remplace toutes tes données actuelles par celles d'un fichier exporté
+            précédemment. Cette action ne peut pas être annulée.
+          </p>
+          <button
+            onClick={() => fileInput.current?.click()}
+            disabled={importState.status === 'busy'}
+            className="mt-3.5 rounded-xl border border-line px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-50"
+          >
+            {importState.status === 'busy' ? 'Import en cours…' : 'Choisir un fichier'}
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept="application/json"
+            onChange={(e) => void handleFileSelected(e)}
+            className="hidden"
+          />
+          {importState.status === 'done' && (
+            <p className="mt-3 text-[13px] text-accent">{importState.summary}</p>
+          )}
+          {importState.status === 'error' && (
+            <p className="mt-3 text-[13px] text-[#E0709A]">{importState.message}</p>
+          )}
+        </section>
+
+        <section className="rounded-[18px] border border-line bg-surface p-4">
+          <div className="text-sm font-semibold text-ink">Stockage local</div>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+            {storagePersisted === true &&
+              'Stockage protégé : le navigateur ne supprimera pas tes données automatiquement.'}
+            {storagePersisted === false &&
+              'Le navigateur pourrait purger les données si l’espace vient à manquer. Installer l’app sur l’écran d’accueil renforce la protection — et exporte régulièrement.'}
+            {storagePersisted === null &&
+              'Statut de protection du stockage indisponible sur ce navigateur. Exporte régulièrement par précaution.'}
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

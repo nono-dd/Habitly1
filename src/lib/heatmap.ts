@@ -1,15 +1,34 @@
-import { startOfDay, subDays, addDays, getDay } from 'date-fns';
+import {
+  startOfDay,
+  subDays,
+  addDays,
+  getDay,
+  startOfMonth,
+  startOfWeek,
+  eachDayOfInterval,
+  isSameMonth,
+  isSameDay,
+  format,
+} from 'date-fns';
+import { fr } from 'date-fns/locale';
+import type { Habit, HabitLog } from '../db/types.ts';
 import { dayKey } from './frequency.ts';
+import { isDayComplete, trackingOf } from './tracking.ts';
 
 /**
- * PHASE 2 — construction de la heatmap « 12 derniers mois » (écran Détail).
- * Pur : prend l'ensemble des jours validés et la date de référence.
+ * PHASE 3 — grille annuelle par habitude (façon HabitKit) + grille calendrier
+ * mensuelle (écran Stats). Pur : prend l'habitude/ses logs et la date de référence.
  */
 
 export interface HeatCell {
   key: string;
+  /** Jour de la cellule (yyyy-MM-dd) — permet le check-in rétroactif au tap. */
+  date: string;
   /** 'filled' | 'empty' | 'future' — la couleur est résolue à l'affichage. */
   state: 'filled' | 'empty' | 'future';
+  /** Intensité d'affichage seulement (0 = vide/futur, jamais utilisé pour le
+   *  streak). BOOLEAN : 1 si complet. QUANTITY : paliers sur value/target. */
+  level: 0 | 1 | 2 | 3 | 4;
 }
 export interface HeatWeek {
   key: string;
@@ -29,24 +48,49 @@ export interface Heatmap {
 const MONTHS = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 'juil', 'aoû', 'sep', 'oct', 'nov', 'déc'];
 const WEEK_COL_PX = 14;
 
-/** 53 semaines (colonnes), 7 jours (lignes lun→dim), se terminant à `ref`. */
-export function buildYearHeatmap(logged: ReadonlySet<string>, ref: Date): Heatmap {
+/**
+ * Niveau d'intensité d'affichage (0-4) pour le jour `log` d'une habitude.
+ * BOOLEAN : 1 si le jour est complet, 0 sinon. QUANTITY : paliers sur le ratio
+ * value/target (100–124% / 125–149% / 150–199% / ≥200% → niveaux 1 à 4), 0 si
+ * le jour n'est pas complet (pas de log, ou valeur sous l'objectif) — ne
+ * duplique pas la règle « jour complet », déléguée à `isDayComplete`.
+ */
+export function cellIntensity(habit: Habit, log: HabitLog | undefined): 0 | 1 | 2 | 3 | 4 {
+  if (!isDayComplete(habit, log)) return 0;
+  const tracking = trackingOf(habit);
+  if (tracking.type === 'BOOLEAN') return 1;
+  const ratio = (log!.value ?? 0) / tracking.target;
+  if (ratio >= 2) return 4;
+  if (ratio >= 1.5) return 3;
+  if (ratio >= 1.25) return 2;
+  return 1;
+}
+
+/** `weeks` semaines (colonnes), 7 jours (lignes lun→dim), se terminant à `ref`. */
+export function buildYearHeatmap(habit: Habit, logs: HabitLog[], ref: Date, weeks = 53): Heatmap {
+  const byDate = new Map(logs.map((l) => [l.date, l]));
   const today = startOfDay(ref);
-  let start = subDays(today, 364);
+  let start = subDays(today, (weeks - 1) * 7);
   // Aligner le début sur un lundi : getDay() 0=dim..6=sam → offset vers le lundi.
   start = subDays(start, (getDay(start) + 6) % 7);
 
-  const weeks: HeatWeek[] = [];
+  const weekList: HeatWeek[] = [];
   const months: HeatMonth[] = [];
   let lastMonth = -1;
   let cursor = start;
 
-  for (let w = 0; w < 53; w++) {
+  for (let w = 0; w < weeks; w++) {
     const days: HeatCell[] = [];
     for (let d = 0; d < 7; d++) {
       const future = cursor.getTime() > today.getTime();
-      const filled = !future && logged.has(dayKey(cursor));
-      days.push({ key: `${w}-${d}`, state: future ? 'future' : filled ? 'filled' : 'empty' });
+      const key = dayKey(cursor);
+      const level = future ? 0 : cellIntensity(habit, byDate.get(key));
+      days.push({
+        key: `${w}-${d}`,
+        date: key,
+        state: future ? 'future' : level > 0 ? 'filled' : 'empty',
+        level,
+      });
       if (d === 0) {
         const m = cursor.getMonth();
         if (m !== lastMonth) {
@@ -56,7 +100,70 @@ export function buildYearHeatmap(logged: ReadonlySet<string>, ref: Date): Heatma
       }
       cursor = addDays(cursor, 1);
     }
-    weeks.push({ key: `w${w}`, days });
+    weekList.push({ key: `w${w}`, days });
   }
-  return { weeks, months };
+  return { weeks: weekList, months };
+}
+
+export interface MonthDayCell {
+  key: string;
+  date: Date;
+  /** false = jour de padding (mois précédent/suivant), gardé pour aligner les semaines à 7 cellules. */
+  inMonth: boolean;
+  isToday: boolean;
+  /** Ratio de complétion global du jour (0-100), ou `null` si aucune habitude
+   *  n'était due ce jour-là, hors-mois, ou dans le futur (cellule neutre). */
+  ratio: number | null;
+}
+export interface MonthWeek {
+  key: string;
+  days: MonthDayCell[]; // toujours 7
+}
+export interface MonthCalendar {
+  weeks: MonthWeek[]; // toujours 6 (hauteur fixe, évite un saut visuel en navigant)
+  monthLabel: string;
+}
+
+function titlecase(s: string): string {
+  return s.length === 0 ? s : s[0]!.toUpperCase() + s.slice(1);
+}
+
+/**
+ * Grille calendrier (lun→dim) du mois contenant `monthRef`, toujours paddée à
+ * 6 lignes (hauteur stable en naviguant mois par mois). `ratioForDay` n'est
+ * appelé que pour les jours du mois qui ne sont pas dans le futur — jamais
+ * pour le padding hors-mois ni les jours futurs, systématiquement `ratio: null`.
+ */
+export function buildMonthCalendar(
+  monthRef: Date,
+  ratioForDay: (date: Date) => number | null,
+  today: Date = new Date(),
+): MonthCalendar {
+  const todayStart = startOfDay(today);
+  const gridStart = startOfWeek(startOfMonth(monthRef), { weekStartsOn: 1 });
+  const gridEnd = addDays(gridStart, 6 * 7 - 1); // 6 semaines fixes
+
+  const allDays = eachDayOfInterval({ start: gridStart, end: gridEnd });
+  const weekList: MonthWeek[] = [];
+  for (let w = 0; w < 6; w++) {
+    const days: MonthDayCell[] = [];
+    for (let d = 0; d < 7; d++) {
+      const date = allDays[w * 7 + d]!;
+      const inMonth = isSameMonth(date, monthRef);
+      const isFuture = startOfDay(date).getTime() > todayStart.getTime();
+      days.push({
+        key: dayKey(date),
+        date,
+        inMonth,
+        // Gardé par `inMonth` : sinon un jour de padding (mois adjacent affiché
+        // pour compléter la grille) pourrait porter l'anneau « aujourd'hui »
+        // en naviguant sur un autre mois que le mois courant.
+        isToday: inMonth && isSameDay(date, today),
+        ratio: inMonth && !isFuture ? ratioForDay(date) : null,
+      });
+    }
+    weekList.push({ key: `mw${w}`, days });
+  }
+
+  return { weeks: weekList, monthLabel: titlecase(format(monthRef, 'MMMM yyyy', { locale: fr })) };
 }

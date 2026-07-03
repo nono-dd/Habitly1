@@ -1,42 +1,84 @@
-import { useMemo, useState } from 'react';
-import { subDays } from 'date-fns';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Habit, HabitLog } from '../../db/types.ts';
-import { useActiveHabits, useArchivedHabits, unarchiveHabit } from '../../hooks/useHabits.ts';
-import { useAllLogs, toggleCheckin } from '../../hooks/useHabitLogs.ts';
+import {
+  useActiveHabits,
+  useArchivedHabits,
+  unarchiveHabit,
+  reorderHabits,
+  startTimer,
+  stopTimer,
+  cancelTimer,
+} from '../../hooks/useHabits.ts';
+import { subDays } from 'date-fns';
+import { useAllLogs, toggleCheckin, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
+import { useProfile } from '../../hooks/useProfile.ts';
+import { getLastBackupAt, getFirstSeenAt } from '../../hooks/useBackup.ts';
+import { needsBackupReminder } from '../../lib/backupReminder.ts';
 import {
   isHabitDueOn,
   describeFrequency,
   formatTodayLabel,
   greeting,
   dayKey,
+  WEEKDAY_INITIALS,
 } from '../../lib/frequency.ts';
-import { getCurrentStreak } from '../../lib/streaks.ts';
-import { tint } from '../../lib/color.ts';
+import type { Weekday } from '../../db/types.ts';
+import { scanStreaks } from '../../lib/streaks.ts';
+import { applySubsetOrder } from '../../lib/habitOrder.ts';
+import { buildWeeklyRecap, shouldShowWeeklyRecap, type WeeklyRecap } from '../../lib/weeklyRecap.ts';
+import { getDismissedRecapWeek, dismissRecapForWeek } from '../../hooks/useWeeklyRecap.ts';
+import { useEarnedBadges } from '../../hooks/useBadges.ts';
+import { isDayComplete, formatProgress, trackingOf } from '../../lib/tracking.ts';
+import { buildYearHeatmap, type Heatmap } from '../../lib/heatmap.ts';
+import { tint, cellColor } from '../../lib/color.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { onActivateKey } from '../ui/a11y.ts';
+import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 
 type Variant = 'compact' | 'detailed';
 
+/** Semaines visibles dans la mini-grille de `DetailedCard` (largeur auto via
+ *  flex — cette constante ne fixe que la densité/l'historique affiché). */
+const MINI_WEEKS = 26;
+
 interface HomeScreenProps {
   onOpenHabit: (habit: Habit) => void;
+  onOpenSettings: () => void;
+}
+
+interface WeekDayCell {
+  date: Date;
+  key: string;
+  /** Initiale du jour (L M M J V S D). */
+  label: string;
+  due: boolean;
+  complete: boolean;
+  isToday: boolean;
 }
 
 interface HabitMeta {
   done: boolean;
   streak: number;
-  weekDates: Set<string>;
+  /** Gels de série en réserve (cf. lib/streaks). */
+  freezes: number;
+  /** Mini-grille façon HabitKit (DetailedCard), colorée par `habit.color`. */
+  miniHeatmap: Heatmap;
+  /** 7 derniers jours (du plus ancien à aujourd'hui), tappables pour corriger
+   *  un oubli sans quitter l'accueil (check-in rétroactif, façon Loop/Streaks). */
+  week: WeekDayCell[];
+  todayLog: HabitLog | undefined;
 }
 
 /** Écran « Aujourd'hui » : check-in du jour, validation en un tap. */
-export function HomeScreen({ onOpenHabit }: HomeScreenProps) {
+export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
   const today = useMemo(() => new Date(), []);
   const todayKey = dayKey(today);
-  const weekDays = useMemo(() => {
-    const arr: string[] = [];
-    for (let i = 6; i >= 0; i--) arr.push(dayKey(subDays(today, i)));
-    return arr;
-  }, [today]);
 
   const [variant, setVariant] = useState<Variant>('compact');
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  /** Saisie rapide ouverte : habitude + jour visé (aujourd'hui ou rétroactif). */
+  const [sheet, setSheet] = useState<{ habit: Habit; date: Date } | null>(null);
+  const [profile] = useProfile();
 
   const habits = useActiveHabits();
   const logs = useAllLogs();
@@ -55,26 +97,185 @@ export function HomeScreen({ onOpenHabit }: HomeScreenProps) {
     const m = new Map<string, HabitMeta>();
     for (const habit of habits ?? []) {
       const hl = logsByHabit.get(habit.id) ?? [];
-      const dates = new Set(hl.map((l) => l.date));
+      const byDate = new Map(hl.map((l) => [l.date, l]));
+      const scan = scanStreaks(habit, hl);
+      const week: WeekDayCell[] = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = subDays(today, i);
+        const key = dayKey(d);
+        week.push({
+          date: d,
+          key,
+          label: WEEKDAY_INITIALS[d.getDay() as Weekday],
+          due: isHabitDueOn(habit.frequency, d),
+          complete: isDayComplete(habit, byDate.get(key)),
+          isToday: i === 0,
+        });
+      }
       m.set(habit.id, {
-        done: dates.has(todayKey),
-        streak: getCurrentStreak(habit, hl),
-        weekDates: dates,
+        done: isDayComplete(habit, byDate.get(todayKey)),
+        streak: scan.current,
+        freezes: scan.freezes,
+        miniHeatmap: buildYearHeatmap(habit, hl, today, MINI_WEEKS),
+        week,
+        todayLog: byDate.get(todayKey),
       });
     }
     return m;
-  }, [habits, logsByHabit, todayKey]);
+  }, [habits, logsByHabit, todayKey, today]);
+
+  // Catégories réellement utilisées (le filtre n'apparaît qu'à partir de deux).
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const h of habits ?? []) if (h.category) set.add(h.category);
+    return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [habits]);
 
   const dueToday = useMemo(
     () => habits?.filter((h) => isHabitDueOn(h.frequency, today)),
     [habits, today],
   );
 
+  // Liste affichée : filtrée par catégorie. L'anneau de progression, lui, reste
+  // global — le score du jour ne change pas selon le filtre actif.
+  const visibleToday = useMemo(
+    () => dueToday?.filter((h) => categoryFilter === null || h.category === categoryFilter),
+    [dueToday, categoryFilter],
+  );
+
+  /* ── Réorganisation par appui long, directement sur la liste ──
+   * ~350 ms d'appui immobile sur une carte → glisser vers le haut/bas. La liste
+   * affichée étant un sous-ensemble (jour + filtre), la persistance passe par
+   * `applySubsetOrder` : les habitudes non affichées gardent leur place. */
+  const [dragOrder, setDragOrder] = useState<string[] | null>(null);
+  const [drag, setDrag] = useState<{ id: string; offset: number } | null>(null);
+  const gesture = useRef({
+    draggingId: null as string | null,
+    pressTimer: null as number | null,
+    startY: 0,
+    rowH: 0,
+    justDragged: false,
+    order: [] as string[],
+  });
+  const habitsRef = useRef(habits);
+  habitsRef.current = habits;
+
+  const displayed = useMemo(() => {
+    if (!visibleToday || !dragOrder) return visibleToday;
+    const byId = new Map(visibleToday.map((h) => [h.id, h]));
+    return dragOrder.flatMap((id) => byId.get(id) ?? []);
+  }, [visibleToday, dragOrder]);
+
+  // L'ordre local du drag ne survit pas aux changements de liste — y compris
+  // celui provoqué par sa propre persistance (aucun flicker : même ordre).
+  useEffect(() => {
+    if (!gesture.current.draggingId) setDragOrder(null);
+  }, [habits, categoryFilter]);
+
+  function handleRowPointerDown(e: React.PointerEvent, id: string) {
+    const g = gesture.current;
+    if (g.pressTimer !== null || g.draggingId) return;
+    g.justDragged = false;
+    g.startY = e.clientY;
+    g.rowH = (e.currentTarget as HTMLElement).offsetHeight + 12; // gap-3 du conteneur
+    const startOrder = (displayed ?? []).map((h) => h.id);
+
+    const cancelPress = () => {
+      if (g.pressTimer !== null) {
+        clearTimeout(g.pressTimer);
+        g.pressTimer = null;
+      }
+    };
+
+    const move = (ev: PointerEvent) => {
+      if (!g.draggingId) {
+        // avant l'activation : un vrai déplacement = scroll, pas un appui long
+        if (Math.abs(ev.clientY - g.startY) > 10) cancelPress();
+        return;
+      }
+      ev.preventDefault();
+      const shift = Math.round((ev.clientY - g.startY) / g.rowH);
+      if (shift !== 0) {
+        const from = g.order.indexOf(g.draggingId);
+        const to = Math.max(0, Math.min(g.order.length - 1, from + shift));
+        if (to !== from) {
+          const next = [...g.order];
+          const [moved] = next.splice(from, 1);
+          next.splice(to, 0, moved!);
+          g.order = next;
+          setDragOrder(next);
+          g.startY += (to - from) * g.rowH; // le point de référence suit la ligne
+        }
+      }
+      setDrag({ id: g.draggingId, offset: ev.clientY - g.startY });
+    };
+
+    // Une fois le drag actif, empêche le scroll natif tactile (non-passif).
+    const blockTouch = (ev: TouchEvent) => {
+      if (g.draggingId) ev.preventDefault();
+    };
+
+    const up = () => {
+      cancelPress();
+      if (g.draggingId) {
+        g.justDragged = true; // avale le click qui suit le pointerup
+        setTimeout(() => {
+          g.justDragged = false;
+        }, 0);
+        const fullIds = (habitsRef.current ?? []).map((h) => h.id);
+        void reorderHabits(applySubsetOrder(fullIds, g.order));
+        g.draggingId = null;
+        setDrag(null);
+      }
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      window.removeEventListener('touchmove', blockTouch);
+    };
+
+    g.pressTimer = window.setTimeout(() => {
+      g.pressTimer = null;
+      g.draggingId = id;
+      g.order = startOrder;
+      setDragOrder([...startOrder]);
+      setDrag({ id, offset: 0 });
+      navigator.vibrate?.(20);
+    }, 350);
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    window.addEventListener('touchmove', blockTouch, { passive: false });
+  }
+
   const doneCount = dueToday?.filter((h) => meta.get(h.id)?.done).length ?? 0;
   const total = dueToday?.length ?? 0;
   const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
 
   const loading = dueToday === undefined || logs === undefined;
+
+  // Rappel seulement s'il y a des données à perdre (au moins une habitude).
+  const backupReminder = useMemo(
+    () => (habits?.length ?? 0) > 0 && needsBackupReminder(getLastBackupAt(), getFirstSeenAt(), today),
+    [habits, today],
+  );
+
+  const badges = useEarnedBadges();
+  const [dismissedWeek, setDismissedWeek] = useState<string | null>(getDismissedRecapWeek);
+  const recap = useMemo(
+    () => buildWeeklyRecap(habits ?? [], logs ?? [], badges ?? [], today),
+    [habits, logs, badges, today],
+  );
+
+  /** BOOLEAN : bascule instantanée. QUANTITY : ouvre la saisie (valeur/chrono).
+   *  `date` permet le check-in rétroactif depuis la rangée des 7 jours. */
+  function handlePrimaryAction(habit: Habit, date: Date = today) {
+    if (trackingOf(habit).type === 'BOOLEAN') {
+      void toggleCheckin(habit.id, date);
+    } else {
+      setSheet({ habit, date });
+    }
+  }
 
   return (
     <div>
@@ -86,48 +287,153 @@ export function HomeScreen({ onOpenHabit }: HomeScreenProps) {
             </div>
             <h1 className="mt-0.5 font-display text-[27px] font-semibold tracking-tight text-ink">
               {greeting(today)}
+              {profile?.firstName && <>, {profile.firstName}</>}
             </h1>
           </div>
-          <ProgressRing pct={pct} done={doneCount} total={total} />
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={onOpenSettings}
+              aria-label="Réglages"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-faint hover:text-muted"
+            >
+              <Icon name="settings" size={18} stroke={1.7} />
+            </button>
+            <ProgressRing pct={pct} done={doneCount} total={total} />
+          </div>
         </div>
 
         <div className="mt-4 inline-flex rounded-full border border-line bg-surface p-[3px]">
           <SegToggle label="Compact" active={variant === 'compact'} onClick={() => setVariant('compact')} />
           <SegToggle label="Détaillé" active={variant === 'detailed'} onClick={() => setVariant('detailed')} />
         </div>
+
+        {categories.length >= 2 && (
+          <div className="scrollarea -mx-5 mt-3 flex gap-1.5 overflow-x-auto px-5">
+            <CategoryChip label="Toutes" active={categoryFilter === null} onClick={() => setCategoryFilter(null)} />
+            {categories.map((c) => (
+              <CategoryChip
+                key={c}
+                label={c}
+                active={categoryFilter === c}
+                onClick={() => setCategoryFilter(categoryFilter === c ? null : c)}
+              />
+            ))}
+          </div>
+        )}
       </header>
 
       <div className="flex flex-col gap-3 px-[18px] pb-7 pt-4">
+        {backupReminder && (
+          <button
+            onClick={onOpenSettings}
+            className="flex items-center gap-3 rounded-[18px] border border-line bg-surface px-[15px] py-3 text-left"
+          >
+            <Icon name="archive" size={17} stroke={1.7} className="shrink-0 text-accent" />
+            <span className="text-[13px] leading-snug text-muted">
+              Pense à exporter une sauvegarde — tes données ne vivent que sur cet appareil.
+            </span>
+            <Icon name="chevronRight" size={16} stroke={1.8} className="ml-auto shrink-0 text-faint" />
+          </button>
+        )}
+
+        {!loading && total > 0 && doneCount === total && (
+          <div className="flex items-center gap-3 rounded-[18px] border border-accent/40 bg-accent/10 px-[15px] py-3">
+            <Icon name="sparkles" size={17} stroke={1.7} className="shrink-0 text-accent" />
+            <span className="text-[13px] leading-snug text-ink">
+              Journée parfaite — tout est validé. Reviens demain !
+            </span>
+          </div>
+        )}
+
+        {shouldShowWeeklyRecap(recap, dismissedWeek) && (
+          <RecapCard
+            recap={recap}
+            onDismiss={() => {
+              dismissRecapForWeek(recap.weekKey);
+              setDismissedWeek(recap.weekKey);
+            }}
+          />
+        )}
+
         {loading ? (
           <p className="py-10 text-center text-sm text-faint">Chargement…</p>
         ) : dueToday.length === 0 ? (
           <EmptyToday hasHabits={(habits?.length ?? 0) > 0} />
+        ) : displayed!.length === 0 ? (
+          <p className="py-10 text-center text-sm text-faint">
+            Rien dans cette catégorie aujourd’hui.
+          </p>
         ) : (
-          dueToday.map((habit) => {
+          displayed!.map((habit) => {
             const m = meta.get(habit.id)!;
-            return variant === 'compact' ? (
-              <CompactRow
+            const isDragged = drag?.id === habit.id;
+            return (
+              <div
                 key={habit.id}
-                habit={habit}
-                meta={m}
-                onToggle={() => void toggleCheckin(habit.id, today)}
-                onOpen={() => onOpenHabit(habit)}
-              />
-            ) : (
-              <DetailedCard
-                key={habit.id}
-                habit={habit}
-                meta={m}
-                weekDays={weekDays}
-                onToggle={() => void toggleCheckin(habit.id, today)}
-                onOpen={() => onOpenHabit(habit)}
-              />
+                onPointerDown={(e) => handleRowPointerDown(e, habit.id)}
+                onClickCapture={(e) => {
+                  if (gesture.current.justDragged) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }}
+                className={
+                  isDragged
+                    ? 'relative z-10 select-none rounded-[20px] shadow-[0_12px_30px_rgba(0,0,0,.5)] ring-1 ring-accent/70'
+                    : undefined
+                }
+                style={isDragged ? { transform: `translateY(${drag!.offset}px) scale(1.02)`, touchAction: 'none' } : undefined}
+              >
+                {variant === 'compact' ? (
+                  <CompactRow
+                    habit={habit}
+                    meta={m}
+                    onToggle={() => handlePrimaryAction(habit)}
+                    onOpen={() => onOpenHabit(habit)}
+                    onOpenNote={() => setSheet({ habit, date: today })}
+                  />
+                ) : (
+                  <DetailedCard
+                    habit={habit}
+                    meta={m}
+                    onToggle={() => handlePrimaryAction(habit)}
+                    onToggleDay={(date) => handlePrimaryAction(habit, date)}
+                    onOpen={() => onOpenHabit(habit)}
+                    onOpenNote={() => setSheet({ habit, date: today })}
+                  />
+                )}
+              </div>
             );
           })
         )}
 
+        {(displayed?.length ?? 0) >= 2 && (
+          <p className="text-center text-[11px] text-faint">
+            Appui long sur une carte, puis glisse pour réorganiser.
+          </p>
+        )}
+
         <ArchivedSection />
       </div>
+
+      {sheet && (
+        <QuickEntrySheet
+          habit={sheet.habit}
+          todayLog={logsByHabit
+            .get(sheet.habit.id)
+            ?.find((l) => l.date === dayKey(sheet.date))}
+          forDate={sheet.date}
+          actions={{
+            addQuantityValue: (amount, note) =>
+              addQuantityValue(sheet.habit.id, sheet.date, amount, note),
+            setNote: (note) => setNote(sheet.habit.id, sheet.date, note),
+            startTimer: () => startTimer(sheet.habit.id),
+            stopTimer: (note) => stopTimer(sheet.habit.id, note),
+            cancelTimer: () => cancelTimer(sheet.habit.id),
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
     </div>
   );
 }
@@ -144,6 +450,21 @@ function ProgressRing({ pct, done, total }: { pct: number; done: number; total: 
         {done}/{total}
       </div>
     </div>
+  );
+}
+
+/** Filtre par catégorie (n'apparaît qu'avec ≥ 2 catégories utilisées). */
+function CategoryChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+        active ? 'border-accent bg-accent/15 text-accent' : 'border-line text-muted hover:text-ink'
+      }`}
+    >
+      {label}
+    </button>
   );
 }
 
@@ -172,7 +493,17 @@ function IconChip({ habit, size }: { habit: Habit; size: number }) {
   );
 }
 
-function ToggleCircle({ done, size, onClick }: { done: boolean; size: number; onClick: () => void }) {
+function ToggleCircle({
+  done,
+  size,
+  isQuantity,
+  onClick,
+}: {
+  done: boolean;
+  size: number;
+  isQuantity: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       onClick={(e) => {
@@ -180,7 +511,7 @@ function ToggleCircle({ done, size, onClick }: { done: boolean; size: number; on
         onClick();
       }}
       aria-pressed={done}
-      aria-label={done ? 'Annuler la validation' : 'Valider'}
+      aria-label={done ? 'Modifier la saisie' : isQuantity ? 'Ajouter une valeur' : 'Valider'}
       className="shrink-0"
     >
       {done ? (
@@ -190,6 +521,13 @@ function ToggleCircle({ done, size, onClick }: { done: boolean; size: number; on
         >
           <Icon name="check" size={Math.round(size * 0.52)} stroke={2.5} />
         </span>
+      ) : isQuantity ? (
+        <span
+          className="flex items-center justify-center rounded-full border-2 border-ring-empty text-muted"
+          style={{ width: size, height: size }}
+        >
+          <Icon name="plus" size={Math.round(size * 0.5)} stroke={2} />
+        </span>
       ) : (
         <span
           className="block rounded-full border-2 border-ring-empty"
@@ -197,6 +535,53 @@ function ToggleCircle({ done, size, onClick }: { done: boolean; size: number; on
         />
       )}
     </button>
+  );
+}
+
+/** Bilan de la semaine écoulée, masquable pour la semaine (cf. lib/weeklyRecap). */
+function RecapCard({ recap, onDismiss }: { recap: WeeklyRecap; onDismiss: () => void }) {
+  const delta = recap.deltaPct;
+  return (
+    <div className="rounded-[18px] border border-line bg-surface p-4">
+      <div className="flex items-center justify-between">
+        <div className="text-sm font-semibold text-ink">Ta semaine dernière</div>
+        <button
+          onClick={onDismiss}
+          aria-label="Masquer le récap de la semaine"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-faint hover:text-muted"
+        >
+          <Icon name="x" size={15} stroke={1.8} />
+        </button>
+      </div>
+      <div className="mt-1.5 flex items-baseline gap-2.5">
+        <span className="font-mono text-[26px] font-medium leading-none text-accent">{recap.pct}%</span>
+        {delta !== null && delta !== 0 && (
+          <span
+            className={`inline-flex items-center gap-0.5 text-xs font-medium ${
+              delta > 0 ? 'text-accent' : 'text-faint'
+            }`}
+          >
+            <Icon name={delta > 0 ? 'chevronUp' : 'chevronDown'} size={13} stroke={2} className="self-center" />
+            {delta > 0 ? '+' : ''}
+            {delta} pts vs semaine d’avant
+          </span>
+        )}
+      </div>
+      <p className="mt-2 text-[13px] leading-relaxed text-muted">
+        {recap.done} check-in{recap.done > 1 ? 's' : ''} sur {recap.expected} prévu
+        {recap.expected > 1 ? 's' : ''}
+        {recap.bestHabit && (
+          <>
+            {' '}· Top : {recap.bestHabit.name} ({recap.bestHabit.pct} %)
+          </>
+        )}
+        {recap.badgesEarned > 0 && (
+          <>
+            {' '}· {recap.badgesEarned} badge{recap.badgesEarned > 1 ? 's' : ''}
+          </>
+        )}
+      </p>
+    </div>
   );
 }
 
@@ -209,23 +594,56 @@ function StreakPill({ streak }: { streak: number }) {
   );
 }
 
+/** Gels de série en réserve (gagnés tous les 7 jours de série, cf. lib/streaks). */
+function FreezePill({ count }: { count: number }) {
+  return (
+    <span
+      title={count === 1 ? '1 gel de série en réserve' : `${count} gels de série en réserve`}
+      className="inline-flex items-center gap-1 rounded-full bg-surface-2 py-[3px] pl-1.5 pr-2 text-muted"
+    >
+      <Icon name="snowflake" size={12} stroke={1.9} />
+      <span className="font-mono text-xs font-medium">{count}</span>
+    </span>
+  );
+}
+
+/** Bouton discret « note » — n'apparaît que si un log existe déjà pour aujourd'hui. */
+function NoteButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      aria-label="Ajouter une note"
+      className="shrink-0 text-faint hover:text-muted"
+    >
+      <Icon name="pen" size={14} stroke={1.7} />
+    </button>
+  );
+}
+
 function CompactRow({
   habit,
   meta,
   onToggle,
   onOpen,
+  onOpenNote,
 }: {
   habit: Habit;
   meta: HabitMeta;
   onToggle: () => void;
   onOpen: () => void;
+  onOpenNote: () => void;
 }) {
+  const tracking = trackingOf(habit);
+  const isQuantity = tracking.type === 'QUANTITY';
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={onOpen}
-      onKeyDown={(e) => e.key === 'Enter' && onOpen()}
+      onKeyDown={onActivateKey(onOpen)}
       className="flex cursor-pointer items-center gap-3.5 rounded-[18px] border border-line bg-surface px-[15px] py-[13px]"
     >
       <IconChip habit={habit} size={40} />
@@ -237,11 +655,17 @@ function CompactRow({
           ) : (
             <span className="text-xs text-faint">Aucune série</span>
           )}
+          {meta.freezes > 0 && <FreezePill count={meta.freezes} />}
           <span className="text-xs text-faint">·</span>
-          <span className="text-xs text-faint">{describeFrequency(habit.frequency)}</span>
+          {isQuantity && meta.todayLog?.value ? (
+            <span className="font-mono text-xs text-muted">{formatProgress(habit, meta.todayLog.value)}</span>
+          ) : (
+            <span className="text-xs text-faint">{describeFrequency(habit.frequency)}</span>
+          )}
         </div>
       </div>
-      <ToggleCircle done={meta.done} size={32} onClick={onToggle} />
+      {!isQuantity && meta.done && <NoteButton onClick={onOpenNote} />}
+      <ToggleCircle done={meta.done} size={32} isQuantity={isQuantity} onClick={onToggle} />
     </div>
   );
 }
@@ -249,23 +673,28 @@ function CompactRow({
 function DetailedCard({
   habit,
   meta,
-  weekDays,
   onToggle,
+  onToggleDay,
   onOpen,
+  onOpenNote,
 }: {
   habit: Habit;
   meta: HabitMeta;
-  weekDays: string[];
   onToggle: () => void;
+  /** Check-in rétroactif depuis la rangée des 7 derniers jours. */
+  onToggleDay: (date: Date) => void;
   onOpen: () => void;
+  onOpenNote: () => void;
 }) {
+  const tracking = trackingOf(habit);
+  const isQuantity = tracking.type === 'QUANTITY';
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={onOpen}
-      onKeyDown={(e) => e.key === 'Enter' && onOpen()}
-      className="flex cursor-pointer flex-col gap-3.5 rounded-[20px] border border-line bg-surface px-[17px] pb-[15px] pt-[17px]"
+      onKeyDown={onActivateKey(onOpen)}
+      className="flex cursor-pointer flex-col gap-3 rounded-[20px] border border-line bg-surface px-[17px] pb-[15px] pt-[17px]"
     >
       <div className="flex items-center justify-between">
         <div className="flex min-w-0 items-center gap-3">
@@ -275,10 +704,13 @@ function DetailedCard({
             <div className="mt-0.5 text-xs text-faint">{describeFrequency(habit.frequency)}</div>
           </div>
         </div>
-        <ToggleCircle done={meta.done} size={34} onClick={onToggle} />
+        <div className="flex items-center gap-2.5">
+          {!isQuantity && meta.done && <NoteButton onClick={onOpenNote} />}
+          <ToggleCircle done={meta.done} size={34} isQuantity={isQuantity} onClick={onToggle} />
+        </div>
       </div>
 
-      <div className="flex items-end justify-between">
+      <div className="flex items-baseline justify-between">
         {meta.streak > 0 ? (
           <div className="flex items-baseline gap-1.5">
             <Icon name="flame" size={16} stroke={1.9} color="#7C8BFF" className="self-center" />
@@ -286,29 +718,96 @@ function DetailedCard({
               {meta.streak}
             </span>
             <span className="text-xs text-muted">jours de suite</span>
+            {meta.freezes > 0 && (
+              <span className="self-center">
+                <FreezePill count={meta.freezes} />
+              </span>
+            )}
           </div>
         ) : (
           <span className="text-[13px] text-faint">Commence aujourd’hui</span>
         )}
-        <div className="flex items-center gap-[5px]">
-          {weekDays.map((d, i) => {
-            const filled = meta.weekDates.has(d);
-            const isToday = i === weekDays.length - 1;
-            return (
-              <span
-                key={d}
-                className="h-[9px] w-[9px] rounded-full"
-                style={{
-                  background: filled ? 'var(--color-accent)' : 'var(--color-line)',
-                  boxShadow: isToday
-                    ? `0 0 0 2px var(--color-surface), 0 0 0 3px ${filled ? 'var(--color-accent)' : 'var(--color-ring-empty)'}`
-                    : 'none',
-                }}
-              />
-            );
-          })}
-        </div>
+        {isQuantity && meta.todayLog?.value && (
+          <span className="font-mono text-xs text-muted">{formatProgress(habit, meta.todayLog.value)}</span>
+        )}
       </div>
+
+      <WeekRow habit={habit} week={meta.week} onToggleDay={onToggleDay} />
+
+      <MiniHeatGrid habit={habit} heatmap={meta.miniHeatmap} />
+    </div>
+  );
+}
+
+/** Rangée des 7 derniers jours, tappable (check-in rétroactif, façon Loop /
+ *  Streaks) : cercle plein = jour complet, contour = dû mais manqué, atténué =
+ *  jour non prévu par la fréquence (reste tappable — un extra compte au total). */
+function WeekRow({
+  habit,
+  week,
+  onToggleDay,
+}: {
+  habit: Habit;
+  week: WeekDayCell[];
+  onToggleDay: (date: Date) => void;
+}) {
+  return (
+    <div className="flex justify-between">
+      {week.map((day) => (
+        <button
+          key={day.key}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleDay(day.date);
+          }}
+          aria-label={`${day.complete ? 'Modifier' : 'Compléter'} ${
+            day.isToday ? 'aujourd’hui' : `le ${day.key}`
+          }`}
+          aria-pressed={day.complete}
+          className="flex flex-col items-center gap-1"
+        >
+          <span
+            className={`font-mono text-[9.5px] uppercase ${day.isToday ? 'text-ink' : 'text-faint'}`}
+          >
+            {day.label}
+          </span>
+          <span
+            className="flex h-[26px] w-[26px] items-center justify-center rounded-full border transition-colors"
+            style={
+              day.complete
+                ? { background: habit.color, borderColor: habit.color, color: '#0F1115' }
+                : {
+                    background: 'transparent',
+                    borderColor: day.isToday ? habit.color : 'var(--color-line)',
+                    opacity: day.due ? 1 : 0.35,
+                  }
+            }
+          >
+            {day.complete && <Icon name="check" size={13} stroke={2.6} />}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Bandeau pleine largeur, façon HabitKit : chaque semaine occupe une part égale
+ *  (flex-1) de la largeur de la carte, donc `MINI_WEEKS` peut changer sans jamais
+ *  provoquer de scroll horizontal — seule la densité des cellules varie. */
+function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
+  return (
+    <div className="flex gap-[2px]">
+      {heatmap.weeks.map((week) => (
+        <div key={week.key} className="flex flex-1 flex-col gap-[2px]">
+          {week.days.map((cell) => (
+            <span
+              key={cell.key}
+              className="h-2 w-full rounded-[2px]"
+              style={{ background: cellColor(habit, cell) }}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

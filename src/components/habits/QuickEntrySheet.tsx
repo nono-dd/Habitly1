@@ -1,0 +1,250 @@
+import { useEffect, useRef, useState } from 'react';
+import { format, isToday as isTodayDate } from 'date-fns';
+import { fr } from 'date-fns/locale';
+import type { Habit, HabitLog } from '../../db/types.ts';
+import { formatProgress, trackingOf, timerTargetMs } from '../../lib/tracking.ts';
+import { armTimerSound, playTimerDone } from '../../lib/sound.ts';
+import { tryBeginTimerStop, endTimerStop } from '../../hooks/useTimerAutoStop.ts';
+import { Icon } from '../ui/Icon.tsx';
+
+/**
+ * Actions fermées sur l'identité de l'habitude/la date par l'appelant (même
+ * philosophie de découplage que `HabitForm.onSubmit`) — ce composant ne connaît
+ * jamais directement la couche persistance, ce qui permet de le réutiliser tel
+ * quel pour les habitudes privées (chiffrées) comme pour les publiques.
+ */
+export interface QuickEntrySheetActions {
+  addQuantityValue: (amount: number, note?: string) => Promise<void>;
+  setNote: (note: string) => Promise<void>;
+  startTimer: () => Promise<void>;
+  stopTimer: (note?: string) => Promise<void>;
+  cancelTimer: () => Promise<void>;
+}
+
+interface QuickEntrySheetProps {
+  habit: Habit;
+  /** Log du jour ciblé, s'il existe déjà (valeur/note en cours). */
+  todayLog: HabitLog | undefined;
+  /** Jour visé par la saisie (défaut : aujourd'hui). Les actions restent
+   *  fermées sur la date par l'appelant — cette prop ne sert qu'à l'affichage
+   *  et à désactiver le chronomètre (on ne chronomètre pas le passé). */
+  forDate?: Date;
+  actions: QuickEntrySheetActions;
+  onClose: () => void;
+}
+
+/**
+ * Bottom sheet léger pour la saisie quantitative, le chronomètre et les notes.
+ * Pas de composant Modal générique dans le projet (retiré lors du passage aux
+ * écrans plein page) — celui-ci reste volontairement local à ce besoin précis.
+ */
+export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: QuickEntrySheetProps) {
+  const tracking = trackingOf(habit);
+  const isToday = forDate === undefined || isTodayDate(forDate);
+  const dayLabel = isToday ? 'aujourd’hui' : format(forDate!, 'EEEE d MMMM', { locale: fr });
+  const [amount, setAmount] = useState('');
+  const [note, setNoteText] = useState(todayLog?.note ?? '');
+  const [now, setNow] = useState(() => Date.now());
+  // `habit` est un instantané passé en prop (pas une souscription live) : après un
+  // démarrage/arrêt déclenché PAR ce panneau, le prop ne se rafraîchit pas tout
+  // seul. On garde donc un état local optimiste plutôt que de dépendre du prop
+  // pour refléter le chronomètre en cours pendant que ce panneau reste ouvert.
+  const [localStartedAt, setLocalStartedAt] = useState(habit.activeTimerStartedAt);
+  const [finished, setFinished] = useState(false);
+
+  const running = localStartedAt !== null && !finished;
+
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+
+  const elapsedMs = running ? now - new Date(localStartedAt!).getTime() : 0;
+  const targetMs =
+    tracking.type === 'QUANTITY' && tracking.inputMode === 'timer' ? timerTargetMs(tracking) : 0;
+  const reached = running && targetMs > 0 && elapsedMs >= targetMs;
+
+  // Objectif atteint pendant que le panneau est ouvert : arrêt auto + son, avec
+  // le même verrou que le hook global (useTimerAutoStop) pour ne jamais cumuler
+  // deux fois les minutes. Le panneau se referme après un court « bravo ».
+  // Garde par ref SANS cleanup du setTimeout : `setFinished` fait retomber
+  // `reached` au re-render suivant, un cleanup annulerait donc la fermeture.
+  const finishHandled = useRef(false);
+  useEffect(() => {
+    if (!reached || finishHandled.current) return;
+    finishHandled.current = true;
+    setFinished(true);
+    if (tryBeginTimerStop(habit.id)) {
+      void actions
+        .stopTimer(note.trim() || undefined)
+        .then(() => playTimerDone())
+        .finally(() => endTimerStop(habit.id));
+    }
+    window.setTimeout(onClose, 1600); // onClose est idempotent si déjà fermé à la main
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- déclenché une seule fois, à l'atteinte
+  }, [reached]);
+  const amountNum = Number(amount.replace(',', '.'));
+  const amountValid = Number.isFinite(amountNum) && amountNum > 0;
+  const currentValue = todayLog?.value ?? 0;
+
+  async function handleAddManual() {
+    if (!amountValid) return;
+    await actions.addQuantityValue(amountNum, note.trim() || undefined);
+    onClose();
+  }
+
+  async function handleStartStop() {
+    if (running) {
+      await actions.stopTimer(note.trim() || undefined);
+      onClose();
+    } else {
+      armTimerSound(); // geste utilisateur : débloque l'audio pour la sonnerie de fin
+      const startedAt = new Date().toISOString();
+      await actions.startTimer();
+      setNow(new Date(startedAt).getTime()); // évite un affichage négatif avant le 1er tick
+      setLocalStartedAt(startedAt);
+    }
+  }
+
+  async function handleCancelTimer() {
+    await actions.cancelTimer();
+    onClose();
+  }
+
+  async function handleSaveNoteOnly() {
+    await actions.setNote(note.trim());
+    onClose();
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line" />
+
+        <div className="mb-4 flex items-center gap-3">
+          <span
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+            style={{ background: `${habit.color}22`, color: habit.color }}
+          >
+            <Icon name={habit.icon} size={20} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-base font-medium text-ink">{habit.name}</div>
+            {tracking.type === 'QUANTITY' ? (
+              <div className="text-xs text-faint">
+                {formatProgress(habit, currentValue)} {dayLabel}
+              </div>
+            ) : (
+              !isToday && <div className="text-xs text-faint">{dayLabel}</div>
+            )}
+          </div>
+        </div>
+
+        {/* Saisie manuelle : mode manuel classique, OU rattrapage d'un jour passé
+            pour une habitude chrono (on ne chronomètre pas hier — on saisit les minutes). */}
+        {tracking.type === 'QUANTITY' && (tracking.inputMode === 'manual' || !isToday) && (
+          <div className="mb-4 flex gap-2">
+            <input
+              autoFocus
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder={`Ajouter (${tracking.unit})`}
+              className="flex-1 rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint focus:border-accent"
+            />
+            <button
+              onClick={() => void handleAddManual()}
+              disabled={!amountValid}
+              className="rounded-xl bg-accent px-5 text-sm font-medium text-frame disabled:opacity-40"
+            >
+              Ajouter
+            </button>
+          </div>
+        )}
+
+        {tracking.type === 'QUANTITY' && tracking.inputMode === 'timer' && isToday && (
+          <div className="mb-4 flex flex-col items-center gap-3 rounded-xl border border-line bg-surface py-6">
+            {finished ? (
+              <>
+                <div className="font-mono text-[36px] font-medium text-accent">
+                  {formatElapsed(targetMs)}
+                </div>
+                <div className="text-sm font-semibold text-ink">Objectif atteint 🎉</div>
+              </>
+            ) : (
+              <>
+                <div className="font-mono text-[36px] font-medium text-ink">
+                  {formatElapsed(elapsedMs)}
+                  <span className="text-[20px] text-faint"> / {formatElapsed(targetMs)}</span>
+                </div>
+                {running && (
+                  <div className="h-1.5 w-40 overflow-hidden rounded-full bg-line">
+                    <div
+                      className="h-full rounded-full bg-accent transition-[width] duration-1000 ease-linear"
+                      style={{ width: `${Math.min(100, (elapsedMs / targetMs) * 100)}%` }}
+                    />
+                  </div>
+                )}
+                <button
+                  onClick={() => void handleStartStop()}
+                  className={`rounded-full px-6 py-2.5 text-sm font-semibold ${
+                    running ? 'bg-[#E0709A] text-frame' : 'bg-accent text-frame'
+                  }`}
+                >
+                  {running ? 'Arrêter' : 'Démarrer'}
+                </button>
+                {running && (
+                  <button
+                    onClick={() => void handleCancelTimer()}
+                    className="text-xs text-faint hover:text-muted"
+                  >
+                    Annuler sans enregistrer
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        <textarea
+          value={note}
+          onChange={(e) => setNoteText(e.target.value)}
+          placeholder="Ajouter une note (optionnel)"
+          rows={2}
+          className="mb-4 w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+        />
+
+        <div className="flex gap-2">
+          <button
+            onClick={onClose}
+            className="flex-1 rounded-xl border border-line py-2.5 text-sm font-medium text-muted"
+          >
+            Fermer
+          </button>
+          {tracking.type === 'BOOLEAN' && (
+            <button
+              onClick={() => void handleSaveNoteOnly()}
+              className="flex-1 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame"
+            >
+              Enregistrer la note
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function formatElapsed(ms: number): string {
+  const totalSeconds = Math.floor(ms / 1000);
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}

@@ -1,0 +1,244 @@
+import { describe, it, expect } from 'vitest';
+import type { Habit, HabitLog, Goal, Milestone, Measurement } from '../db/types.ts';
+import {
+  milestoneProgress,
+  quantitativeProgress,
+  qualitativeProgress,
+  qualitativeWeeklySeries,
+  goalProgress,
+  daysRemaining,
+  nextMilestone,
+  sortGoalsByPriority,
+} from './goals.ts';
+
+const ref = new Date(2026, 5, 29); // lundi
+
+const habit: Habit = {
+  id: 'h', name: 'Course', icon: 'sun', color: '#7C8BFF',
+  frequency: { type: 'DAILY' }, tracking: { type: 'BOOLEAN' },
+  createdAt: '2026-01-01T00:00:00.000Z', archived: false, activeTimerStartedAt: null,
+};
+
+const baseGoal: Goal = {
+  id: 'g', title: 'Objectif', description: '', category: '',
+  startDate: '2026-06-01', targetDate: '2026-06-30',
+  priority: 'medium', tracking: { type: 'MILESTONES' }, status: 'active',
+  createdAt: '2026-06-01T00:00:00.000Z',
+};
+
+const mkMilestone = (over: Partial<Milestone>): Milestone => ({
+  id: 'm', goalId: 'g', title: 'Jalon', done: false, order: 0, ...over,
+});
+
+const mkMeasurement = (date: string, value: number, over: Partial<Measurement> = {}): Measurement => ({
+  id: `${date}-${value}`, goalId: 'g', date, createdAt: `${date}T08:00:00.000Z`, value, ...over,
+});
+
+const mkLog = (date: string): HabitLog => ({
+  id: date, habitId: 'h', date, createdAt: `${date}T08:00:00.000Z`,
+});
+
+describe('sortGoalsByPriority', () => {
+  it('haute → moyenne → basse, puis date de création à priorité égale', () => {
+    const goals: Goal[] = [
+      { ...baseGoal, id: 'basse', priority: 'low' },
+      { ...baseGoal, id: 'moy2', priority: 'medium', createdAt: '2026-06-02T00:00:00.000Z' },
+      { ...baseGoal, id: 'haute', priority: 'high' },
+      { ...baseGoal, id: 'moy1', priority: 'medium', createdAt: '2026-06-01T00:00:00.000Z' },
+    ];
+    expect(sortGoalsByPriority(goals).map((g) => g.id)).toEqual(['haute', 'moy1', 'moy2', 'basse']);
+  });
+
+  it('ne mute pas le tableau d’entrée', () => {
+    const goals: Goal[] = [{ ...baseGoal, priority: 'low' }, { ...baseGoal, id: 'g2', priority: 'high' }];
+    sortGoalsByPriority(goals);
+    expect(goals[0]!.priority).toBe('low');
+  });
+});
+
+describe('milestoneProgress', () => {
+  it('renvoie 0 pour une liste vide', () => {
+    expect(milestoneProgress([])).toBe(0);
+  });
+
+  it('renvoie 0 si aucun jalon n’est fait', () => {
+    expect(milestoneProgress([mkMilestone({ id: 'a' }), mkMilestone({ id: 'b' })])).toBe(0);
+  });
+
+  it('renvoie 100 si tous les jalons sont faits', () => {
+    expect(
+      milestoneProgress([mkMilestone({ id: 'a', done: true }), mkMilestone({ id: 'b', done: true })]),
+    ).toBe(100);
+  });
+
+  it('arrondit le pourcentage pour un mélange fait/pas fait', () => {
+    const milestones = [
+      mkMilestone({ id: 'a', done: true }),
+      mkMilestone({ id: 'b', done: false }),
+      mkMilestone({ id: 'c', done: false }),
+    ];
+    expect(milestoneProgress(milestones)).toBe(33); // round(1/3*100)
+  });
+});
+
+describe('quantitativeProgress', () => {
+  const tracking = { type: 'QUANTITATIVE' as const, unit: 'kg', startValue: 80, targetValue: 70 };
+
+  it('renvoie 0 sans aucune mesure', () => {
+    expect(quantitativeProgress(tracking, [])).toBe(0);
+  });
+
+  it('calcule le ratio (start - dernière) / (start - target) pour un objectif descendant', () => {
+    // 80 -> 75 : moitié du chemin vers 70
+    expect(quantitativeProgress(tracking, [mkMeasurement('2026-06-10', 75)])).toBe(50);
+  });
+
+  it('calcule le ratio pour un objectif ascendant', () => {
+    const up = { type: 'QUANTITATIVE' as const, unit: '€', startValue: 0, targetValue: 1000 };
+    expect(quantitativeProgress(up, [mkMeasurement('2026-06-10', 250)])).toBe(25);
+  });
+
+  it('clampe à 100 si la dernière mesure dépasse la cible', () => {
+    expect(quantitativeProgress(tracking, [mkMeasurement('2026-06-10', 60)])).toBe(100);
+  });
+
+  it('clampe à 0 si la dernière mesure est au-delà du point de départ', () => {
+    expect(quantitativeProgress(tracking, [mkMeasurement('2026-06-10', 85)])).toBe(0);
+  });
+
+  it('gère targetValue === startValue avec au moins une mesure (100)', () => {
+    const flat = { type: 'QUANTITATIVE' as const, unit: 'kg', startValue: 80, targetValue: 80 };
+    expect(quantitativeProgress(flat, [mkMeasurement('2026-06-10', 80)])).toBe(100);
+  });
+
+  it('gère targetValue === startValue sans mesure (0)', () => {
+    const flat = { type: 'QUANTITATIVE' as const, unit: 'kg', startValue: 80, targetValue: 80 };
+    expect(quantitativeProgress(flat, [])).toBe(0);
+  });
+
+  it('prend la mesure la plus récente par date, pas la dernière insérée', () => {
+    const measurements = [mkMeasurement('2026-06-20', 72), mkMeasurement('2026-06-05', 78)];
+    // insérée en second mais datée avant -> ignorée au profit du 06-20
+    expect(quantitativeProgress(tracking, measurements)).toBe(80); // (80-72)/(80-70) = 80%
+  });
+
+  it('départage par createdAt si deux mesures ont la même date', () => {
+    const measurements = [
+      mkMeasurement('2026-06-10', 76, { createdAt: '2026-06-10T08:00:00.000Z' }),
+      mkMeasurement('2026-06-10', 74, { createdAt: '2026-06-10T20:00:00.000Z' }),
+    ];
+    expect(quantitativeProgress(tracking, measurements)).toBe(60); // (80-74)/(80-70) = 60%
+  });
+});
+
+describe('qualitativeProgress', () => {
+  const bounds = { startDate: '2026-06-23', targetDate: '2026-06-29' }; // mar -> lun, DAILY
+
+  it('renvoie 0 si l’habitude est introuvable (archivée/supprimée)', () => {
+    expect(qualitativeProgress(bounds, undefined, [], ref)).toBe(0);
+  });
+
+  it('calcule le taux de complétion sur [startDate, min(today, targetDate)]', () => {
+    const logs = ['2026-06-23', '2026-06-24', '2026-06-25'].map(mkLog); // 3/7 jours attendus
+    expect(qualitativeProgress(bounds, habit, logs, ref)).toBe(43); // round(3/7*100)
+  });
+
+  it('borne la fenêtre à targetDate si déjà dépassée, pas à today', () => {
+    const future = new Date(2026, 6, 15); // largement après targetDate
+    const logs = ['2026-06-23', '2026-06-24', '2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29'].map(mkLog);
+    expect(qualitativeProgress(bounds, habit, logs, future)).toBe(100); // 7/7, pas dilué par juillet
+  });
+
+  it('renvoie 0 si startDate est dans le futur par rapport à today', () => {
+    const futureBounds = { startDate: '2026-07-01', targetDate: '2026-07-31' };
+    expect(qualitativeProgress(futureBounds, habit, [], ref)).toBe(0);
+  });
+
+  it('renvoie 0 sans crash si aucun jour attendu dans la fenêtre', () => {
+    const fridayOnly: Habit = { ...habit, frequency: { type: 'SPECIFIC_DAYS', days: [5] } };
+    const noFridayBounds = { startDate: '2026-06-29', targetDate: '2026-06-29' }; // lundi seul, pas vendredi
+    expect(qualitativeProgress(noFridayBounds, fridayOnly, [], ref)).toBe(0);
+  });
+});
+
+describe('qualitativeWeeklySeries', () => {
+  const bounds = { startDate: '2026-06-01', targetDate: '2026-06-29' }; // 5 semaines, lun 01/06 -> lun 29/06
+
+  it('renvoie un point par semaine dans la fenêtre, borné à today/targetDate', () => {
+    const points = qualitativeWeeklySeries(bounds, habit, [], ref);
+    expect(points.length).toBeGreaterThanOrEqual(4);
+    expect(points.every((p) => p.pct === 0)).toBe(true); // aucun log
+  });
+
+  it('calcule le pourcentage hebdomadaire correctement', () => {
+    const logs = ['2026-06-01', '2026-06-02', '2026-06-03'].map(mkLog); // 3 jours de la 1ère semaine
+    const points = qualitativeWeeklySeries(bounds, habit, logs, ref);
+    expect(points[0]!.weekStart).toBe('2026-06-01');
+    expect(points[0]!.pct).toBe(43); // round(3/7*100), semaine pleine (01-07 juin)
+  });
+
+  it('renvoie un tableau vide si la fenêtre est entièrement future', () => {
+    const futureBounds = { startDate: '2026-07-01', targetDate: '2026-07-31' };
+    expect(qualitativeWeeklySeries(futureBounds, habit, [], ref)).toEqual([]);
+  });
+});
+
+describe('goalProgress', () => {
+  const ctx = { milestones: [], measurements: [], habit: undefined, habitLogs: [], today: ref };
+
+  it('dispatch vers milestoneProgress pour MILESTONES', () => {
+    const milestones = [mkMilestone({ done: true })];
+    expect(goalProgress(baseGoal, { ...ctx, milestones })).toBe(100);
+  });
+
+  it('dispatch vers quantitativeProgress pour QUANTITATIVE', () => {
+    const goal: Goal = { ...baseGoal, tracking: { type: 'QUANTITATIVE', unit: 'kg', startValue: 80, targetValue: 70 } };
+    const measurements = [mkMeasurement('2026-06-10', 75)];
+    expect(goalProgress(goal, { ...ctx, measurements })).toBe(50);
+  });
+
+  it('dispatch vers qualitativeProgress pour QUALITATIVE', () => {
+    const goal: Goal = {
+      ...baseGoal, startDate: '2026-06-23', targetDate: '2026-06-29',
+      tracking: { type: 'QUALITATIVE', habitId: 'h' },
+    };
+    const habitLogs = ['2026-06-23'].map(mkLog);
+    expect(goalProgress(goal, { ...ctx, habit, habitLogs })).toBe(14); // round(1/7*100)
+  });
+});
+
+describe('daysRemaining', () => {
+  it('renvoie un nombre positif avant la date cible', () => {
+    const goal: Goal = { ...baseGoal, targetDate: '2026-07-04' };
+    expect(daysRemaining(goal, ref)).toBe(5);
+  });
+
+  it('renvoie 0 le jour de la date cible', () => {
+    const goal: Goal = { ...baseGoal, targetDate: '2026-06-29' };
+    expect(daysRemaining(goal, ref)).toBe(0);
+  });
+
+  it('renvoie un nombre négatif après la date cible dépassée', () => {
+    const goal: Goal = { ...baseGoal, targetDate: '2026-06-20' };
+    expect(daysRemaining(goal, ref)).toBe(-9);
+  });
+});
+
+describe('nextMilestone', () => {
+  it('renvoie undefined pour une liste vide', () => {
+    expect(nextMilestone([])).toBeUndefined();
+  });
+
+  it('renvoie undefined si tous les jalons sont faits', () => {
+    expect(nextMilestone([mkMilestone({ done: true, order: 0 })])).toBeUndefined();
+  });
+
+  it('renvoie le premier jalon non fait trié par order, même désordonné en entrée', () => {
+    const milestones = [
+      mkMilestone({ id: 'c', order: 2, done: false }),
+      mkMilestone({ id: 'a', order: 0, done: true }),
+      mkMilestone({ id: 'b', order: 1, done: false }),
+    ];
+    expect(nextMilestone(milestones)?.id).toBe('b');
+  });
+});

@@ -48,7 +48,7 @@ export const BADGE_CATALOG: BadgeDef[] = [
     scope: 'habit',
     group: 'Cumul',
     title: `${n}`,
-    sub: n === 1 ? 'Première complétion' : `${n} complétions`,
+    sub: `${n} complétions`,
     icon: 'target',
     condition: (ctx) => ctx.totalCompletions >= n,
   })),

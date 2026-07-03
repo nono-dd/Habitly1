@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Habit, Frequency, Weekday } from '../../db/types.ts';
+import type { Habit, Frequency, Weekday, TrackingType } from '../../db/types.ts';
 import type { HabitDraft } from '../../hooks/useHabits.ts';
 import {
   WEEKDAYS_ORDERED,
@@ -12,7 +12,10 @@ import {
   HABIT_COLORS,
   DEFAULT_COLOR,
   DEFAULT_ICON,
+  UNIT_SUGGESTIONS,
+  CATEGORY_SUGGESTIONS,
 } from '../../constants/habitOptions.ts';
+import { requestReminderPermission } from '../../hooks/useReminders.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 
 interface HabitFormProps {
@@ -35,10 +38,34 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
     habit?.frequency.type === 'SPECIFIC_DAYS' ? habit.frequency.days : [1, 3, 5],
   );
 
+  const habitTracking = habit?.tracking;
+  const [trackingType, setTrackingType] = useState<TrackingType['type']>(
+    habitTracking?.type ?? 'BOOLEAN',
+  );
+  const [unit, setUnit] = useState(habitTracking?.type === 'QUANTITY' ? habitTracking.unit : '');
+  const [target, setTarget] = useState(
+    habitTracking?.type === 'QUANTITY' ? String(habitTracking.target) : '',
+  );
+  const [inputMode, setInputMode] = useState<'manual' | 'timer'>(
+    habitTracking?.type === 'QUANTITY' ? habitTracking.inputMode : 'manual',
+  );
+  const [timerUnit, setTimerUnit] = useState<'min' | 's'>(
+    habitTracking?.type === 'QUANTITY' && habitTracking.unit === 's' ? 's' : 'min',
+  );
+  const [category, setCategory] = useState(habit?.category ?? '');
+  const [reminderTime, setReminderTime] = useState(habit?.reminderTime ?? '');
+
   const trimmed = name.trim();
   const isCustom = freqType === 'SPECIFIC_DAYS';
   const daysInvalid = isCustom && days.length === 0;
-  const canSubmit = trimmed.length > 0 && !daysInvalid;
+
+  const isQuantity = trackingType === 'QUANTITY';
+  const isTimer = isQuantity && inputMode === 'timer';
+  const targetNum = Number(target.replace(',', '.'));
+  const quantityInvalid =
+    isQuantity && (!(isTimer || unit.trim().length > 0) || !Number.isFinite(targetNum) || targetNum <= 0);
+
+  const canSubmit = trimmed.length > 0 && !daysInvalid && !quantityInvalid;
 
   const previewFreq: Frequency = isCustom ? { type: 'SPECIFIC_DAYS', days } : { type: 'DAILY' };
 
@@ -53,7 +80,19 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
     const frequency: Frequency = isCustom
       ? { type: 'SPECIFIC_DAYS', days }
       : { type: 'DAILY' };
-    void onSubmit({ name: trimmed, icon, color, frequency });
+    const tracking: TrackingType = isQuantity
+      ? { type: 'QUANTITY', unit: isTimer ? timerUnit : unit.trim(), target: targetNum, inputMode }
+      : { type: 'BOOLEAN' };
+    // `undefined` explicite pour effacer la valeur en édition (Dexie retire la clé).
+    void onSubmit({
+      name: trimmed,
+      icon,
+      color,
+      frequency,
+      tracking,
+      category: category.trim() || undefined,
+      reminderTime: reminderTime || undefined,
+    });
   }
 
   return (
@@ -92,7 +131,12 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
             <div className={`text-base font-medium ${trimmed ? 'text-ink' : 'text-faint'}`}>
               {trimmed || 'Nom de l’habitude'}
             </div>
-            <div className="mt-0.5 text-xs text-faint">{describeFrequency(previewFreq)}</div>
+            <div className="mt-0.5 text-xs text-faint">
+              {describeFrequency(previewFreq)}
+              {isQuantity && Number.isFinite(targetNum) && targetNum > 0
+                ? ` · Objectif ${targetNum} ${isTimer ? 'min' : unit.trim() || '?'}`
+                : ''}
+            </div>
           </div>
         </div>
 
@@ -188,6 +232,133 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
           )}
         </Field>
 
+        {/* Type de suivi */}
+        <Field label="Type de suivi">
+          <div className="mb-3.5 flex rounded-xl border border-line bg-surface p-[3px]">
+            <SegItem label="Fait / pas fait" active={!isQuantity} onClick={() => setTrackingType('BOOLEAN')} />
+            <SegItem label="Valeur chiffrée" active={isQuantity} onClick={() => setTrackingType('QUANTITY')} />
+          </div>
+
+          {isQuantity && (
+            <div className="flex flex-col gap-3.5">
+              <div className="flex rounded-xl border border-line bg-surface p-[3px]">
+                <SegItem
+                  label="Saisie manuelle"
+                  active={inputMode === 'manual'}
+                  onClick={() => setInputMode('manual')}
+                />
+                <SegItem
+                  label="Chronomètre"
+                  active={inputMode === 'timer'}
+                  onClick={() => setInputMode('timer')}
+                />
+              </div>
+
+              <div className="flex gap-3">
+                {!isTimer && (
+                  <div className="flex-1">
+                    <label className="mb-1.5 block text-xs text-faint" htmlFor="habit-unit">
+                      Unité
+                    </label>
+                    <input
+                      id="habit-unit"
+                      value={unit}
+                      onChange={(e) => setUnit(e.target.value)}
+                      placeholder="ex. L, km, pages"
+                      className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+                    />
+                  </div>
+                )}
+                <div className={isTimer ? 'flex-1' : 'w-28 shrink-0'}>
+                  <label className="mb-1.5 block text-xs text-faint" htmlFor="habit-target">
+                    Objectif {isTimer ? `(${timerUnit === 's' ? 'secondes' : 'minutes'})` : 'par jour'}
+                  </label>
+                  <input
+                    id="habit-target"
+                    inputMode="decimal"
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
+                    placeholder={isTimer ? (timerUnit === 's' ? '30' : '10') : '2'}
+                    className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+                  />
+                </div>
+                {isTimer && (
+                  <div className="w-36 shrink-0">
+                    <span className="mb-1.5 block text-xs text-faint">Unité du chrono</span>
+                    <div className="flex rounded-xl border border-line bg-surface p-[3px]">
+                      <SegItem label="min" active={timerUnit === 'min'} onClick={() => setTimerUnit('min')} />
+                      <SegItem label="sec" active={timerUnit === 's'} onClick={() => setTimerUnit('s')} />
+                    </div>
+                  </div>
+                )}
+              </div>
+              {!isTimer && (
+                <div className="flex flex-wrap gap-1.5">
+                  {UNIT_SUGGESTIONS.map((u) => (
+                    <UnitChip key={u} label={u} active={unit.trim() === u} onClick={() => setUnit(u)} />
+                  ))}
+                </div>
+              )}
+              {quantityInvalid && (
+                <p className="text-xs text-[#E0709A]">
+                  {isTimer ? 'Indique un objectif en minutes (> 0).' : 'Indique une unité et un objectif (> 0).'}
+                </p>
+              )}
+            </div>
+          )}
+        </Field>
+
+        {/* Catégorie */}
+        <Field label="Catégorie (optionnel)">
+          <input
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            placeholder="ex. Santé, Sport, Esprit"
+            className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+          />
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {CATEGORY_SUGGESTIONS.map((c) => (
+              <UnitChip
+                key={c}
+                label={c}
+                active={category.trim() === c}
+                onClick={() => setCategory(category.trim() === c ? '' : c)}
+              />
+            ))}
+          </div>
+        </Field>
+
+        {/* Rappel */}
+        <Field label="Rappel quotidien (optionnel)">
+          <div className="flex items-center gap-3">
+            <input
+              type="time"
+              value={reminderTime}
+              onChange={(e) => {
+                setReminderTime(e.target.value);
+                // Demande la permission dans la foulée du geste utilisateur.
+                if (e.target.value) void requestReminderPermission();
+              }}
+              className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent [color-scheme:dark]"
+            />
+            {reminderTime ? (
+              <button
+                type="button"
+                onClick={() => setReminderTime('')}
+                className="text-xs font-medium text-faint hover:text-muted"
+              >
+                Désactiver
+              </button>
+            ) : (
+              <span className="text-xs text-faint">Aucun rappel</span>
+            )}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-faint">
+            Notification à l’heure choisie si l’app est ouverte et l’habitude pas encore faite
+            (pas de serveur : rien ne peut partir appli fermée).
+          </p>
+        </Field>
+
         {/* Archivage (édition uniquement) */}
         {habit && onArchive && (
           <button
@@ -220,6 +391,21 @@ function SegItem({ label, active, onClick }: { label: string; active: boolean; o
       aria-pressed={active}
       className={`flex-1 rounded-[9px] py-2.5 text-center text-[13px] font-medium transition-colors ${
         active ? 'bg-accent text-frame' : 'text-muted'
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function UnitChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+        active ? 'border-accent bg-accent/15 text-accent' : 'border-line text-muted hover:text-ink'
       }`}
     >
       {label}

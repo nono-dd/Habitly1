@@ -4,6 +4,7 @@ import type { EarnedBadge } from '../db/types.ts';
 import {
   getCurrentStreak,
   missedExpectedDaysBeforeLastLog,
+  countCompleteDays,
 } from '../lib/streaks.ts';
 import {
   evaluateBadges,
@@ -34,7 +35,7 @@ export async function awardForHabit(habitId: string): Promise<string[]> {
 
   const ctx: BadgeContext = {
     currentStreak: getCurrentStreak(habit, logs),
-    totalCompletions: logs.length,
+    totalCompletions: countCompleteDays(habit, logs),
     missedExpectedDays: missedExpectedDaysBeforeLastLog(habit, logs),
     activeHabitsCount: 0, // non pertinent pour les badges d'habitude
   };

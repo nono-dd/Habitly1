@@ -1,0 +1,172 @@
+import { describe, it, expect } from 'vitest';
+import type {
+  Habit,
+  HabitLog,
+  EarnedBadge,
+  Goal,
+  Milestone,
+  Measurement,
+  GoalReview,
+  Challenge,
+} from '../db/types.ts';
+import { buildBackup, parseBackup } from './backup.ts';
+
+const habit: Habit = {
+  id: 'h', name: 'Méditation', icon: 'sun', color: '#7C8BFF',
+  frequency: { type: 'DAILY' }, tracking: { type: 'BOOLEAN' },
+  createdAt: '2026-01-01T00:00:00.000Z', archived: false, activeTimerStartedAt: null,
+};
+const log: HabitLog = { id: 'l', habitId: 'h', date: '2026-06-29', createdAt: '2026-06-29T08:00:00.000Z' };
+const badge: EarnedBadge = { id: 'b', habitId: 'h', badgeType: 'streak_3', earnedAt: '2026-06-29T08:00:00.000Z' };
+const goal: Goal = {
+  id: 'g', title: 'Courir un 10 km', description: '', category: 'sport',
+  startDate: '2026-06-01', targetDate: '2026-09-01', priority: 'medium',
+  tracking: { type: 'MILESTONES' }, status: 'active', createdAt: '2026-06-01T00:00:00.000Z',
+};
+const milestone: Milestone = { id: 'm', goalId: 'g', title: 'Courir 5 km', done: false, order: 0 };
+const measurement: Measurement = {
+  id: 'me', goalId: 'g', date: '2026-06-15', createdAt: '2026-06-15T08:00:00.000Z', value: 6,
+};
+const review: GoalReview = { id: 'r', goalId: 'g', date: '2026-06-20T08:00:00.000Z', note: 'Bon rythme.' };
+const challenge: Challenge = {
+  id: 'c', habitId: 'h', month: '2026-06', targetDays: 20, createdAt: '2026-06-01T00:00:00.000Z',
+};
+
+function build() {
+  return buildBackup([habit], [log], [badge], [goal], [milestone], [measurement], [review], [challenge]);
+}
+
+describe('buildBackup / parseBackup', () => {
+  it('aller-retour : un backup construit se reparse à l’identique', () => {
+    const result = parseBackup(JSON.parse(JSON.stringify(build())));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.habits).toEqual([habit]);
+      expect(result.data.habitLogs).toEqual([log]);
+      expect(result.data.earnedBadges).toEqual([badge]);
+      expect(result.data.goals).toEqual([goal]);
+      expect(result.data.milestones).toEqual([milestone]);
+      expect(result.data.measurements).toEqual([measurement]);
+      expect(result.data.goalReviews).toEqual([review]);
+      expect(result.data.challenges).toEqual([challenge]);
+    }
+  });
+
+  it('produit un fichier version 3', () => {
+    expect(build().version).toBe(3);
+  });
+
+  it('rejette un fichier qui n’est pas un objet', () => {
+    expect(parseBackup('pas un objet').ok).toBe(false);
+    expect(parseBackup(null).ok).toBe(false);
+    expect(parseBackup(42).ok).toBe(false);
+  });
+
+  it('rejette un fichier sans le marqueur "app" attendu', () => {
+    const result = parseBackup({ habits: [], habitLogs: [], earnedBadges: [] });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejette si habits/habitLogs/earnedBadges ne sont pas des tableaux', () => {
+    const result = parseBackup({ app: 'habit-tracker', habits: 'oops', habitLogs: [], earnedBadges: [] });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejette un enregistrement malformé (champ requis manquant)', () => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      habits: [{ id: 'h' }], // pas de `name`
+      habitLogs: [],
+      earnedBadges: [],
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('accepte un fichier sans exportedAt en retombant sur la date courante', () => {
+    const result = parseBackup({ app: 'habit-tracker', habits: [], habitLogs: [], earnedBadges: [] });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(typeof result.data.exportedAt).toBe('string');
+  });
+
+  it('rétro-compat : un fichier v1 sans champs objectifs s’importe avec des tableaux vides', () => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      version: 1,
+      habits: [habit],
+      habitLogs: [log],
+      earnedBadges: [badge],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.goals).toEqual([]);
+      expect(result.data.milestones).toEqual([]);
+      expect(result.data.measurements).toEqual([]);
+      expect(result.data.goalReviews).toEqual([]);
+      expect(result.data.challenges).toEqual([]);
+    }
+  });
+
+  it('rétro-compat : un fichier v2 sans défis s’importe avec un tableau vide', () => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      version: 2,
+      habits: [],
+      habitLogs: [],
+      earnedBadges: [],
+      goals: [goal],
+      milestones: [],
+      measurements: [],
+      goalReviews: [],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.goals).toEqual([goal]);
+      expect(result.data.challenges).toEqual([]);
+    }
+  });
+
+  it('rejette un défi malformé ou un champ défis non-tableau', () => {
+    const base = { app: 'habit-tracker', habits: [], habitLogs: [], earnedBadges: [] };
+    expect(parseBackup({ ...base, challenges: 'oops' }).ok).toBe(false);
+    expect(parseBackup({ ...base, challenges: [{ id: 'c', habitId: 'h' }] }).ok).toBe(false); // pas de month/targetDays
+  });
+
+  it('rejette si un champ objectifs présent n’est pas un tableau', () => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      habits: [],
+      habitLogs: [],
+      earnedBadges: [],
+      goals: 'oops',
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejette un objectif malformé (champ requis manquant)', () => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      habits: [],
+      habitLogs: [],
+      earnedBadges: [],
+      goals: [{ id: 'g' }], // pas de `title`
+      milestones: [],
+      measurements: [],
+      goalReviews: [],
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejette une étape, un relevé ou une révision malformés', () => {
+    const base = { app: 'habit-tracker', habits: [], habitLogs: [], earnedBadges: [], goals: [] };
+    expect(parseBackup({ ...base, milestones: [{ id: 'm', goalId: 'g' }] }).ok).toBe(false); // pas de `title`
+    expect(parseBackup({ ...base, measurements: [{ id: 'me', goalId: 'g', value: 'oops' }] }).ok).toBe(false);
+    expect(parseBackup({ ...base, goalReviews: [{ id: 'r', goalId: 'g' }] }).ok).toBe(false); // pas de `date`
+  });
+
+  it('ne fuit jamais les données de la section privée (invariant de sécurité)', () => {
+    // Un export public ne doit jamais pouvoir exposer le coffre privé, même par
+    // un futur ajout de champ accidentel — garde-fou bon marché, cf. plan phase 4.
+    const json = JSON.stringify(build());
+    expect(json).not.toMatch(/vault|privateHabits|privateHabitLogs|privateJournalEntries/i);
+  });
+});

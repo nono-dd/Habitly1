@@ -1,0 +1,83 @@
+import { describe, it, expect } from 'vitest';
+import type {
+  VaultMeta,
+  StoredPrivateHabit,
+  StoredPrivateHabitLog,
+  StoredPrivateJournalEntry,
+} from '../db/types.ts';
+import { buildPrivateVaultBackup, parsePrivateVaultBackup } from './privateBackup.ts';
+
+const vault: VaultMeta = {
+  id: 'default',
+  salt: 'c2FsdA==',
+  verifier: { iv: 'aXY=', cipher: 'Y2lwaGVy' },
+};
+const habit: StoredPrivateHabit = {
+  id: 'h',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  archived: false,
+  activeTimerStartedAt: null,
+  iv: 'aXY=',
+  cipher: 'Y2lwaGVy',
+};
+const log: StoredPrivateHabitLog = { id: 'l', habitId: 'h', date: '2026-06-29', iv: 'aXY=', cipher: 'Y2lwaGVy' };
+const entry: StoredPrivateJournalEntry = { id: 'e', createdAt: '2026-06-29T08:00:00.000Z', iv: 'aXY=', cipher: 'Y2lwaGVy' };
+
+describe('buildPrivateVaultBackup / parsePrivateVaultBackup', () => {
+  it('aller-retour : jamais déchiffré, structure identique', () => {
+    const file = buildPrivateVaultBackup(vault, [habit], [log], [entry]);
+    const result = parsePrivateVaultBackup(JSON.parse(JSON.stringify(file)));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.vault).toEqual(vault);
+      expect(result.data.privateHabits).toEqual([habit]);
+      expect(result.data.privateHabitLogs).toEqual([log]);
+      expect(result.data.privateJournalEntries).toEqual([entry]);
+    }
+  });
+
+  it('rejette un fichier avec le marqueur "app" public (empêche l’import croisé public/privé)', () => {
+    const result = parsePrivateVaultBackup({
+      app: 'habit-tracker',
+      vault,
+      privateHabits: [],
+      privateHabitLogs: [],
+      privateJournalEntries: [],
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejette un fichier sans objet "vault" valide', () => {
+    const result = parsePrivateVaultBackup({
+      app: 'habit-tracker-private',
+      vault: { id: 'default' }, // pas de salt/verifier
+      privateHabits: [],
+      privateHabitLogs: [],
+      privateJournalEntries: [],
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejette un enregistrement sans iv/cipher (jamais de contenu en clair accepté)', () => {
+    const result = parsePrivateVaultBackup({
+      app: 'habit-tracker-private',
+      vault,
+      privateHabits: [{ id: 'h', createdAt: '2026-01-01T00:00:00.000Z', archived: false, name: 'Fuite en clair' }],
+      privateHabitLogs: [],
+      privateJournalEntries: [],
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('accepte un fichier sans exportedAt en retombant sur la date courante', () => {
+    const result = parsePrivateVaultBackup({
+      app: 'habit-tracker-private',
+      vault,
+      privateHabits: [],
+      privateHabitLogs: [],
+      privateJournalEntries: [],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(typeof result.data.exportedAt).toBe('string');
+  });
+});

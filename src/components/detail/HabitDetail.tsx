@@ -1,11 +1,16 @@
-import { useMemo, useRef, useEffect } from 'react';
+import { useMemo, useRef, useEffect, useState } from 'react';
+import { format, parseISO } from 'date-fns';
+import { fr } from 'date-fns/locale';
 import type { Habit } from '../../db/types.ts';
-import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import { useAllLogs, addQuantityValue, setNote, toggleCheckin } from '../../hooks/useHabitLogs.ts';
+import { startTimer, stopTimer, cancelTimer } from '../../hooks/useHabits.ts';
 import { getHabitStats } from '../../lib/streaks.ts';
-import { describeFrequency } from '../../lib/frequency.ts';
-import { buildYearHeatmap, type HeatCell } from '../../lib/heatmap.ts';
-import { tint } from '../../lib/color.ts';
+import { formatProgress, trackingOf } from '../../lib/tracking.ts';
+import { describeFrequency, dayKey } from '../../lib/frequency.ts';
+import { buildYearHeatmap } from '../../lib/heatmap.ts';
+import { tint, cellColor, INTENSITY_ALPHA } from '../../lib/color.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 
 interface HabitDetailProps {
   habit: Habit;
@@ -13,24 +18,34 @@ interface HabitDetailProps {
   onEdit: (habit: Habit) => void;
 }
 
-const CELL_COLOR: Record<HeatCell['state'], string> = {
-  filled: 'var(--color-accent)',
-  empty: '#262A33',
-  future: '#191B21',
-};
-
-/** Écran Détail (Phase 2) : séries, complétions et heatmap 12 mois. */
+/** Écran Détail (Phase 2) : séries, complétions, heatmap 12 mois, valeur/note du jour. */
 export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
   const allLogs = useAllLogs();
+  /** Jour ciblé par la saisie rapide (yyyy-MM-dd), `null` = fermée. Aujourd'hui
+   *  via le bouton « + », n'importe quel jour passé via un tap sur la heatmap. */
+  const [sheetFor, setSheetFor] = useState<string | null>(null);
+  const tracking = trackingOf(habit);
+  const todayKey = dayKey(new Date());
 
-  const { stats, heatmap } = useMemo(() => {
+  const { logs, stats, heatmap, todayLog } = useMemo(() => {
     const logs = (allLogs ?? []).filter((l) => l.habitId === habit.id);
-    const logged = new Set(logs.map((l) => l.date));
     return {
+      logs,
       stats: getHabitStats(habit, logs),
-      heatmap: buildYearHeatmap(logged, new Date()),
+      heatmap: buildYearHeatmap(habit, logs, new Date()),
+      todayLog: logs.find((l) => l.date === todayKey),
     };
-  }, [allLogs, habit]);
+  }, [allLogs, habit, todayKey]);
+
+  /** Tap sur un jour de la heatmap : BOOLEAN bascule immédiatement (réversible
+   *  d'un second tap), QUANTITY ouvre la saisie pour ce jour-là. */
+  function handleCellTap(date: string) {
+    if (tracking.type === 'BOOLEAN') {
+      void toggleCheckin(habit.id, parseISO(date));
+    } else {
+      setSheetFor(date);
+    }
+  }
 
   // La heatmap défile par défaut sur la période la plus récente (à droite).
   const heatScroll = useRef<HTMLDivElement>(null);
@@ -75,20 +90,62 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
           </div>
         </div>
 
+        {tracking.type === 'QUANTITY' && (
+          <button
+            onClick={() => setSheetFor(todayKey)}
+            className="mb-[22px] flex w-full items-center justify-between rounded-[18px] border border-line bg-surface p-4 text-left"
+          >
+            <div>
+              <div className="text-xs text-faint">Aujourd’hui</div>
+              <div className="mt-1 font-mono text-lg font-medium text-ink">
+                {formatProgress(habit, todayLog?.value ?? 0)}
+              </div>
+            </div>
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-frame">
+              <Icon name="plus" size={18} stroke={2} />
+            </span>
+          </button>
+        )}
+
         <div className="mb-[22px] grid grid-cols-3 gap-2.5">
           <StatCard value={stats.current} label="Série actuelle" accent />
           <StatCard value={stats.best} label="Meilleure série" />
           <StatCard value={stats.total} label="Complétions" />
         </div>
 
+        {stats.freezes > 0 && (
+          <div className="mb-[22px] flex items-center gap-3 rounded-[18px] border border-line bg-surface px-4 py-3">
+            <Icon name="snowflake" size={17} stroke={1.7} className="shrink-0 text-accent" />
+            <span className="text-[13px] leading-snug text-muted">
+              {stats.freezes === 1 ? '1 gel de série en réserve' : `${stats.freezes} gels de série en réserve`}
+              {' '}— un jour manqué ne cassera pas ta série.
+            </span>
+          </div>
+        )}
+
+        {todayLog?.note && (
+          <div className="mb-[22px] rounded-[18px] border border-line bg-surface p-4">
+            <div className="mb-1.5 flex items-center gap-1.5 text-xs text-faint">
+              <Icon name="pen" size={12} stroke={1.7} />
+              Note du jour
+            </div>
+            <p className="text-sm text-ink">{todayLog.note}</p>
+          </div>
+        )}
+
         <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
           <div className="mb-3.5 flex items-center justify-between">
             <div className="text-sm font-semibold text-ink">12 derniers mois</div>
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-faint">Fait</span>
-              <span className="h-[11px] w-[11px] rounded-[3px] bg-accent" />
-              <span className="h-[11px] w-[11px] rounded-[3px]" style={{ background: '#262A33' }} />
-              <span className="text-[11px] text-faint">non</span>
+              <span className="text-[11px] text-faint">Moins</span>
+              {([1, 2, 3, 4] as const).map((level) => (
+                <span
+                  key={level}
+                  className="h-[11px] w-[11px] rounded-[3px]"
+                  style={{ background: tint(habit.color, INTENSITY_ALPHA[level]) }}
+                />
+              ))}
+              <span className="text-[11px] text-faint">Plus</span>
             </div>
           </div>
 
@@ -108,20 +165,55 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
               <div className="flex gap-[3px]">
                 {heatmap.weeks.map((wk) => (
                   <div key={wk.key} className="flex flex-col gap-[3px]">
-                    {wk.days.map((cell) => (
-                      <span
-                        key={cell.key}
-                        className="h-[11px] w-[11px] rounded-[3px]"
-                        style={{ background: CELL_COLOR[cell.state] }}
-                      />
-                    ))}
+                    {wk.days.map((cell) =>
+                      cell.state === 'future' ? (
+                        <span
+                          key={cell.key}
+                          className="h-[11px] w-[11px] rounded-[3px]"
+                          style={{ background: cellColor(habit, cell) }}
+                        />
+                      ) : (
+                        <button
+                          key={cell.key}
+                          onClick={() => handleCellTap(cell.date)}
+                          aria-label={`${cell.state === 'filled' ? 'Modifier' : 'Compléter'} le ${format(
+                            parseISO(cell.date),
+                            'd MMMM yyyy',
+                            { locale: fr },
+                          )}`}
+                          title={format(parseISO(cell.date), 'EEE d MMM yyyy', { locale: fr })}
+                          className="h-[11px] w-[11px] rounded-[3px] transition-transform hover:scale-125 hover:ring-1 hover:ring-ink/40"
+                          style={{ background: cellColor(habit, cell) }}
+                        />
+                      ),
+                    )}
                   </div>
                 ))}
               </div>
             </div>
           </div>
+          <p className="mt-3 text-[11px] text-faint">
+            Touche un jour pour corriger un oubli — la série se recalcule aussitôt.
+          </p>
         </div>
       </div>
+
+      {sheetFor && (
+        <QuickEntrySheet
+          habit={habit}
+          todayLog={logs.find((l) => l.date === sheetFor)}
+          forDate={parseISO(sheetFor)}
+          actions={{
+            addQuantityValue: (amount, note) =>
+              addQuantityValue(habit.id, parseISO(sheetFor), amount, note),
+            setNote: (note) => setNote(habit.id, parseISO(sheetFor), note),
+            startTimer: () => startTimer(habit.id),
+            stopTimer: (note) => stopTimer(habit.id, note),
+            cancelTimer: () => cancelTimer(habit.id),
+          }}
+          onClose={() => setSheetFor(null)}
+        />
+      )}
     </div>
   );
 }

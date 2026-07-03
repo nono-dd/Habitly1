@@ -1,0 +1,229 @@
+import { useMemo, useState } from 'react';
+import type { Challenge, HabitLog } from '../../db/types.ts';
+import { useAllChallenges, createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
+import { useActiveHabits, useAllHabits } from '../../hooks/useHabits.ts';
+import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import {
+  challengeProgress,
+  sortChallenges,
+  monthLabel,
+  currentMonth,
+  type ChallengeStatus,
+} from '../../lib/challenges.ts';
+import { Icon } from '../ui/Icon.tsx';
+
+/** Défis mensuels (« 20 jours de méditation en novembre ») — section de l'écran
+ *  Objectifs. Création via un bottom sheet minimal, suppression au tap corbeille
+ *  (avec confirmation) : pas d'édition, un défi se retente le mois suivant. */
+
+const STATUS_COLOR: Record<ChallengeStatus, string> = {
+  ongoing: '#7C8BFF',
+  success: '#5CC8A8',
+  failed: '#E0709A',
+  upcoming: '#6E7079',
+};
+const STATUS_LABEL: Record<ChallengeStatus, string> = {
+  ongoing: 'En cours',
+  success: 'Réussi 🎉',
+  failed: 'Manqué',
+  upcoming: 'À venir',
+};
+
+export function ChallengeSection() {
+  const challenges = useAllChallenges();
+  const allHabits = useAllHabits();
+  const logs = useAllLogs();
+  const today = useMemo(() => new Date(), []);
+  const [formOpen, setFormOpen] = useState(false);
+
+  const habitsById = useMemo(() => new Map((allHabits ?? []).map((h) => [h.id, h])), [allHabits]);
+  const logsByHabit = useMemo(() => {
+    const m = new Map<string, HabitLog[]>();
+    for (const l of logs ?? []) {
+      const arr = m.get(l.habitId);
+      if (arr) arr.push(l);
+      else m.set(l.habitId, [l]);
+    }
+    return m;
+  }, [logs]);
+
+  const sorted = useMemo(() => sortChallenges(challenges ?? [], today), [challenges, today]);
+
+  if (challenges === undefined) return null;
+
+  return (
+    <div className="mt-3 flex flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <div className="text-sm font-semibold text-ink">Défis mensuels</div>
+      </div>
+
+      {sorted.length === 0 && (
+        <p className="text-[13px] leading-relaxed text-faint">
+          Fixe-toi un cap sur un mois, ex. « 20 jours de méditation en novembre ».
+        </p>
+      )}
+
+      {sorted.map((c) => (
+        <ChallengeCard
+          key={c.id}
+          challenge={c}
+          habitName={habitsById.get(c.habitId)?.name ?? 'Habitude supprimée'}
+          progress={challengeProgress(c, habitsById.get(c.habitId), logsByHabit.get(c.habitId) ?? [], today)}
+        />
+      ))}
+
+      <button
+        onClick={() => setFormOpen(true)}
+        className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-line py-3 text-sm font-medium text-muted hover:text-ink"
+      >
+        <Icon name="flame" size={16} />
+        Nouveau défi
+      </button>
+
+      {formOpen && <ChallengeForm onClose={() => setFormOpen(false)} />}
+    </div>
+  );
+}
+
+function ChallengeCard({
+  challenge,
+  habitName,
+  progress,
+}: {
+  challenge: Challenge;
+  habitName: string;
+  progress: ReturnType<typeof challengeProgress>;
+}) {
+  const color = STATUS_COLOR[progress.status];
+
+  async function handleDelete() {
+    if (window.confirm(`Supprimer le défi « ${habitName} — ${monthLabel(challenge.month)} » ?`)) {
+      await deleteChallenge(challenge.id);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-[18px] border border-line bg-surface px-[17px] py-[14px]">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-[14.5px] font-medium text-ink">
+            {challenge.targetDays} jours de {habitName}
+          </div>
+          <div className="mt-0.5 text-xs capitalize text-faint">{monthLabel(challenge.month)}</div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span
+            className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+            style={{ color, borderColor: `${color}55`, background: `${color}1A` }}
+          >
+            {STATUS_LABEL[progress.status]}
+          </span>
+          <button
+            onClick={() => void handleDelete()}
+            aria-label="Supprimer le défi"
+            className="text-faint hover:text-muted"
+          >
+            <Icon name="trash" size={14} stroke={1.7} />
+          </button>
+        </div>
+      </div>
+
+      <div className="h-2 overflow-hidden rounded-full bg-[#23262E]">
+        <div className="h-full rounded-full" style={{ width: `${progress.pct}%`, background: color }} />
+      </div>
+
+      <div className="flex items-center justify-between text-xs text-faint">
+        <span className="font-mono text-muted">
+          {progress.done} / {progress.target} jours
+        </span>
+        {progress.status === 'ongoing' && <span>{progress.daysLeft} j restants dans le mois</span>}
+      </div>
+    </div>
+  );
+}
+
+function ChallengeForm({ onClose }: { onClose: () => void }) {
+  const habits = useActiveHabits();
+  const [habitId, setHabitId] = useState('');
+  const [month, setMonth] = useState(() => currentMonth(new Date()));
+  const [targetDays, setTargetDays] = useState('20');
+
+  const target = Number(targetDays);
+  const valid = habitId !== '' && /^\d{4}-\d{2}$/.test(month) && Number.isInteger(target) && target >= 1 && target <= 31;
+
+  async function handleCreate() {
+    if (!valid) return;
+    await createChallenge({ habitId, month, targetDays: target });
+    onClose();
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50" onClick={onClose}>
+      <div
+        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line" />
+        <div className="mb-4 text-base font-medium text-ink">Nouveau défi mensuel</div>
+
+        <label className="mb-1.5 block text-xs text-faint" htmlFor="challenge-habit">
+          Habitude
+        </label>
+        <select
+          id="challenge-habit"
+          value={habitId}
+          onChange={(e) => setHabitId(e.target.value)}
+          className="mb-3.5 w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-sm text-ink outline-none focus:border-accent"
+        >
+          <option value="">Choisir une habitude…</option>
+          {(habits ?? []).map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.name}
+            </option>
+          ))}
+        </select>
+
+        <div className="mb-4 flex gap-3">
+          <div className="flex-1">
+            <label className="mb-1.5 block text-xs text-faint" htmlFor="challenge-month">
+              Mois
+            </label>
+            <input
+              id="challenge-month"
+              type="month"
+              value={month}
+              onChange={(e) => setMonth(e.target.value)}
+              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent [color-scheme:dark]"
+            />
+          </div>
+          <div className="w-28 shrink-0">
+            <label className="mb-1.5 block text-xs text-faint" htmlFor="challenge-days">
+              Jours visés
+            </label>
+            <input
+              id="challenge-days"
+              inputMode="numeric"
+              value={targetDays}
+              onChange={(e) => setTargetDays(e.target.value)}
+              placeholder="20"
+              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+            />
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <button onClick={onClose} className="flex-1 rounded-xl border border-line py-2.5 text-sm font-medium text-muted">
+            Annuler
+          </button>
+          <button
+            onClick={() => void handleCreate()}
+            disabled={!valid}
+            className="flex-1 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame disabled:opacity-40"
+          >
+            Lancer le défi
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
