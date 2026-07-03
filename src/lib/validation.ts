@@ -1,0 +1,58 @@
+import { isValid, parseISO, startOfDay } from 'date-fns';
+import { dayKey } from './frequency.ts';
+
+/**
+ * Validation des saisies utilisateur (pur, testé — cf. CLAUDE.md). Centralise
+ * les règles pour que l'onboarding, les réglages et les formulaires appliquent
+ * exactement les mêmes bornes, et que rien d'aberrant n'atteigne la base
+ * (nom de 10 000 caractères, valeur négative, date de naissance en 1802…).
+ */
+
+export const NAME_MAX_LENGTH = 40;
+export const HABIT_NAME_MAX_LENGTH = 60;
+export const CATEGORY_MAX_LENGTH = 24;
+/** Borne basse plausible d'une date de naissance. */
+export const MIN_BIRTH_DATE = '1900-01-01';
+/** Plafond d'une saisie quantitative (valeur d'un jour ou objectif). */
+export const MAX_QUANTITY_VALUE = 100_000;
+
+/** Nettoie une saisie de texte court : retire les caractères de contrôle et
+ *  invisibles, compacte les espaces, tronque à `max`. */
+export function sanitizeText(raw: string, max: number): string {
+  return raw
+    .replace(/\s+/g, ' ') // AVANT \p{C} : \n et \t sont des espaces à préserver en ' '
+    .replace(/\p{C}/gu, '') // contrôle, invisibles (zero-width…)
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
+/** Lettres (tous alphabets, accents inclus), puis lettres/espaces/'/-/. —
+ *  bloque chiffres, emoji et symboles dans un prénom ou un nom de famille. */
+const PERSON_NAME_RE = /^[\p{L}\p{M}][\p{L}\p{M}' .-]*$/u;
+
+/** Un prénom/nom est valide une fois nettoyé : non vide et lettres seulement
+ *  (apostrophes, tirets, points et espaces autorisés — « Jean-Marc O'Neil »). */
+export function isValidPersonName(raw: string): boolean {
+  const s = sanitizeText(raw, NAME_MAX_LENGTH);
+  return s.length > 0 && PERSON_NAME_RE.test(s);
+}
+
+/** Date de naissance : vide = OK (facultative) ; sinon une date réelle entre
+ *  MIN_BIRTH_DATE et aujourd'hui (pas de futur, pas d'année fantaisiste). */
+export function isValidBirthDate(value: string, ref: Date): boolean {
+  if (value === '') return true;
+  const parsed = parseISO(value);
+  if (!isValid(parsed)) return false;
+  return value >= MIN_BIRTH_DATE && dayKey(startOfDay(parsed)) <= dayKey(ref);
+}
+
+/** Parse une saisie quantitative (virgule ou point) et la borne : `null` si ce
+ *  n'est pas un nombre fini strictement positif ≤ MAX_QUANTITY_VALUE. */
+export function parseQuantity(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  const n = Number(trimmed.replace(',', '.'));
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_QUANTITY_VALUE) return null;
+  return n;
+}

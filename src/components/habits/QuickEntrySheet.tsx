@@ -3,6 +3,7 @@ import { format, isToday as isTodayDate } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import { formatProgress, trackingOf, timerTargetMs } from '../../lib/tracking.ts';
+import { parseQuantity, MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 import { armTimerSound, playTimerDone } from '../../lib/sound.ts';
 import { tryBeginTimerStop, endTimerStop } from '../../hooks/useTimerAutoStop.ts';
 import { Icon } from '../ui/Icon.tsx';
@@ -84,12 +85,13 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
     window.setTimeout(onClose, 1600); // onClose est idempotent si déjà fermé à la main
     // eslint-disable-next-line react-hooks/exhaustive-deps -- déclenché une seule fois, à l'atteinte
   }, [reached]);
-  const amountNum = Number(amount.replace(',', '.'));
-  const amountValid = Number.isFinite(amountNum) && amountNum > 0;
+  // Bornée par lib/validation : nombre fini, > 0 et ≤ MAX_QUANTITY_VALUE.
+  const amountNum = parseQuantity(amount);
+  const amountValid = amountNum !== null;
   const currentValue = todayLog?.value ?? 0;
 
   async function handleAddManual() {
-    if (!amountValid) return;
+    if (amountNum === null) return;
     await actions.addQuantityValue(amountNum, note.trim() || undefined);
     onClose();
   }
@@ -167,6 +169,11 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
               Ajouter
             </button>
           </div>
+        )}
+        {tracking.type === 'QUANTITY' && amount.trim() !== '' && !amountValid && (
+          <p className="-mt-2 mb-4 text-[12px] text-[#E0709A]">
+            Nombre entre 0 et {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} attendu.
+          </p>
         )}
 
         {tracking.type === 'QUANTITY' && tracking.inputMode === 'timer' && isToday && (

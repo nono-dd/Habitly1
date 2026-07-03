@@ -23,7 +23,21 @@ export const DEFAULT_COLOR = '#7C8BFF';
  *  l'unité reste un champ libre, ceci ne fait que pré-remplir les cas courants. */
 export const UNIT_SUGGESTIONS: readonly string[] = ['L', 'verres', 'km', 'pas', 'pages', 'kcal', 'fois'];
 
-/** Suggestions de catégorie (champ libre, comme `Goal.category`) — le filtre de
- *  l'accueil se construit sur les catégories réellement utilisées, pas sur
- *  cette liste. */
-export const CATEGORY_SUGGESTIONS: readonly string[] = ['Santé', 'Sport', 'Esprit', 'Travail', 'Maison'];
+/** Catégories prédéfinies (champ libre, comme `Goal.category`) — proposées en
+ *  chips dans les formulaires d'habitude et d'objectif, complétées à l'affichage
+ *  par les catégories déjà utilisées par l'utilisateur. Le filtre de l'accueil
+ *  se construit sur les catégories réellement utilisées, pas sur cette liste. */
+export const CATEGORY_SUGGESTIONS: readonly string[] = [
+  'Santé',
+  'Sport',
+  'Nutrition',
+  'Sommeil',
+  'Esprit',
+  'Apprentissage',
+  'Travail',
+  'Finances',
+  'Social',
+  'Famille',
+  'Maison',
+  'Créativité',
+];

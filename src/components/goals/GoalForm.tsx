@@ -4,7 +4,13 @@ import type { GoalDraft } from '../../hooks/useGoals.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { tint } from '../../lib/color.ts';
-import { UNIT_SUGGESTIONS } from '../../constants/habitOptions.ts';
+import {
+  sanitizeText,
+  HABIT_NAME_MAX_LENGTH,
+  CATEGORY_MAX_LENGTH,
+  MAX_QUANTITY_VALUE,
+} from '../../lib/validation.ts';
+import { UNIT_SUGGESTIONS, CATEGORY_SUGGESTIONS } from '../../constants/habitOptions.ts';
 import { Icon } from '../ui/Icon.tsx';
 
 interface GoalFormProps {
@@ -47,15 +53,22 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
     goal?.tracking.type === 'QUANTITATIVE' ? String(goal.tracking.targetValue) : '',
   );
 
-  const trimmedTitle = title.trim();
+  const trimmedTitle = sanitizeText(title, HABIT_NAME_MAX_LENGTH);
   const datesInvalid = !!startDate && !!targetDate && targetDate < startDate;
 
   const isQuantitative = trackingType === 'QUANTITATIVE';
   const isQualitative = trackingType === 'QUALITATIVE';
   const startNum = Number(startValue.replace(',', '.'));
   const targetNum = Number(targetValue.replace(',', '.'));
+  // Contrairement à parseQuantity, 0 et le négatif sont légitimes ici (point de
+  // départ d'un poids, d'une dette…) — on ne borne que la magnitude.
   const quantitativeInvalid =
-    isQuantitative && (unit.trim().length === 0 || !Number.isFinite(startNum) || !Number.isFinite(targetNum));
+    isQuantitative &&
+    (unit.trim().length === 0 ||
+      !Number.isFinite(startNum) ||
+      !Number.isFinite(targetNum) ||
+      Math.abs(startNum) > MAX_QUANTITY_VALUE ||
+      Math.abs(targetNum) > MAX_QUANTITY_VALUE);
   const qualitativeInvalid = isQualitative && !habitId;
 
   const canSubmit =
@@ -77,7 +90,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
     void onSubmit({
       title: trimmedTitle,
       description: description.trim(),
-      category: category.trim(),
+      category: sanitizeText(category, CATEGORY_MAX_LENGTH),
       startDate,
       targetDate,
       priority,
@@ -109,6 +122,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
         <Field label="Titre">
           <input
             value={title}
+            maxLength={HABIT_NAME_MAX_LENGTH}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="ex. Courir un semi-marathon"
             autoFocus
@@ -129,10 +143,22 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
         <Field label="Catégorie">
           <input
             value={category}
+            maxLength={CATEGORY_MAX_LENGTH}
             onChange={(e) => setCategory(e.target.value)}
             placeholder="ex. Santé, Finance, Sport"
             className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
           />
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {CATEGORY_SUGGESTIONS.map((c) => (
+              <Chip
+                key={c}
+                small
+                label={c}
+                active={category.trim() === c}
+                onClick={() => setCategory(category.trim() === c ? '' : c)}
+              />
+            ))}
+          </div>
         </Field>
 
         <Field label="Dates">

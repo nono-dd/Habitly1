@@ -1,6 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { Habit, Frequency, Weekday, TrackingType } from '../../db/types.ts';
-import type { HabitDraft } from '../../hooks/useHabits.ts';
+import { useAllHabits, type HabitDraft } from '../../hooks/useHabits.ts';
+import {
+  sanitizeText,
+  parseQuantity,
+  HABIT_NAME_MAX_LENGTH,
+  CATEGORY_MAX_LENGTH,
+  MAX_QUANTITY_VALUE,
+} from '../../lib/validation.ts';
 import {
   WEEKDAYS_ORDERED,
   WEEKDAY_INITIALS,
@@ -55,15 +62,28 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
   const [category, setCategory] = useState(habit?.category ?? '');
   const [reminderTime, setReminderTime] = useState(habit?.reminderTime ?? '');
 
-  const trimmed = name.trim();
+  // Catégories proposées : la liste prédéfinie, complétée par celles déjà
+  // utilisées sur d'autres habitudes (les personnalisées restent à un tap).
+  const allHabits = useAllHabits();
+  const categoryChips = useMemo(() => {
+    const used = new Set<string>();
+    for (const h of allHabits ?? []) if (h.category) used.add(h.category);
+    const extras = [...used]
+      .filter((c) => !CATEGORY_SUGGESTIONS.includes(c))
+      .sort((a, b) => a.localeCompare(b, 'fr'));
+    return [...CATEGORY_SUGGESTIONS, ...extras];
+  }, [allHabits]);
+
+  const trimmed = sanitizeText(name, HABIT_NAME_MAX_LENGTH);
   const isCustom = freqType === 'SPECIFIC_DAYS';
   const daysInvalid = isCustom && days.length === 0;
 
   const isQuantity = trackingType === 'QUANTITY';
   const isTimer = isQuantity && inputMode === 'timer';
-  const targetNum = Number(target.replace(',', '.'));
+  // Bornée par lib/validation : nombre fini, > 0 et ≤ MAX_QUANTITY_VALUE.
+  const targetNum = parseQuantity(target) ?? NaN;
   const quantityInvalid =
-    isQuantity && (!(isTimer || unit.trim().length > 0) || !Number.isFinite(targetNum) || targetNum <= 0);
+    isQuantity && (!(isTimer || unit.trim().length > 0) || !Number.isFinite(targetNum));
 
   const canSubmit = trimmed.length > 0 && !daysInvalid && !quantityInvalid;
 
@@ -90,7 +110,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
       color,
       frequency,
       tracking,
-      category: category.trim() || undefined,
+      category: sanitizeText(category, CATEGORY_MAX_LENGTH) || undefined,
       reminderTime: reminderTime || undefined,
     });
   }
@@ -144,6 +164,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
         <Field label="Nom">
           <input
             value={name}
+            maxLength={HABIT_NAME_MAX_LENGTH}
             onChange={(e) => setName(e.target.value)}
             placeholder="ex. Méditation du matin"
             autoFocus
@@ -301,7 +322,9 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
               )}
               {quantityInvalid && (
                 <p className="text-xs text-[#E0709A]">
-                  {isTimer ? 'Indique un objectif en minutes (> 0).' : 'Indique une unité et un objectif (> 0).'}
+                  {isTimer
+                    ? `Indique un objectif entre 0 et ${MAX_QUANTITY_VALUE.toLocaleString('fr-FR')}.`
+                    : `Indique une unité et un objectif entre 0 et ${MAX_QUANTITY_VALUE.toLocaleString('fr-FR')}.`}
                 </p>
               )}
             </div>
@@ -312,12 +335,13 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
         <Field label="Catégorie (optionnel)">
           <input
             value={category}
+            maxLength={CATEGORY_MAX_LENGTH}
             onChange={(e) => setCategory(e.target.value)}
             placeholder="ex. Santé, Sport, Esprit"
             className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
           />
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {CATEGORY_SUGGESTIONS.map((c) => (
+            {categoryChips.map((c) => (
               <UnitChip
                 key={c}
                 label={c}

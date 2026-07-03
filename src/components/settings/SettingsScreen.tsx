@@ -4,6 +4,13 @@ import { fr } from 'date-fns/locale';
 import { exportBackup, importBackup, getLastBackupAt } from '../../hooks/useBackup.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
 import { computeAge } from '../../lib/profile.ts';
+import {
+  sanitizeText,
+  isValidPersonName,
+  isValidBirthDate,
+  NAME_MAX_LENGTH,
+  MIN_BIRTH_DATE,
+} from '../../lib/validation.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
 import { Icon } from '../ui/Icon.tsx';
@@ -37,16 +44,23 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
   const storagePersisted = useStoragePersisted();
 
   const age = computeAge(birthDate || undefined, new Date());
+  const namesValid = isValidPersonName(firstName) && isValidPersonName(lastName);
+  const birthValid = isValidBirthDate(birthDate, new Date());
 
-  /** Reflète chaque frappe dans le brouillon, ne persiste que si valide. */
+  /** Reflète chaque frappe dans le brouillon, ne persiste que si valide
+   *  (mêmes règles que l'onboarding — cf. lib/validation). */
   function updateProfile(nextFirst: string, nextLast: string, nextBirth: string) {
     setFirstName(nextFirst);
     setLastName(nextLast);
     setBirthDate(nextBirth);
-    if (nextFirst.trim() !== '' && nextLast.trim() !== '') {
+    if (
+      isValidPersonName(nextFirst) &&
+      isValidPersonName(nextLast) &&
+      isValidBirthDate(nextBirth, new Date())
+    ) {
       saveProfile({
-        firstName: nextFirst,
-        lastName: nextLast,
+        firstName: sanitizeText(nextFirst, NAME_MAX_LENGTH),
+        lastName: sanitizeText(nextLast, NAME_MAX_LENGTH),
         ...(nextBirth ? { birthDate: nextBirth } : {}),
       });
     }
@@ -109,6 +123,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           <div className="mt-3.5 flex gap-2">
             <input
               value={firstName}
+              maxLength={NAME_MAX_LENGTH}
               onChange={(e) => updateProfile(e.target.value, lastName, birthDate)}
               placeholder="Prénom"
               aria-label="Prénom"
@@ -116,6 +131,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             />
             <input
               value={lastName}
+              maxLength={NAME_MAX_LENGTH}
               onChange={(e) => updateProfile(firstName, e.target.value, birthDate)}
               placeholder="Nom"
               aria-label="Nom"
@@ -127,14 +143,21 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             <input
               type="date"
               value={birthDate}
+              min={MIN_BIRTH_DATE}
               max={dayKey(new Date())}
               onChange={(e) => updateProfile(firstName, lastName, e.target.value)}
               className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none [color-scheme:dark] focus:border-accent"
             />
           </label>
-          {(firstName.trim() === '' || lastName.trim() === '') && (
+          {!namesValid && (
             <p className="mt-2 text-[12px] text-[#E0709A]">
-              Prénom et nom sont requis — les champs vides ne sont pas enregistrés.
+              Prénom et nom requis, en lettres uniquement — une saisie invalide n'est pas
+              enregistrée.
+            </p>
+          )}
+          {!birthValid && (
+            <p className="mt-2 text-[12px] text-[#E0709A]">
+              Date de naissance entre le 01/01/1900 et aujourd’hui.
             </p>
           )}
         </section>

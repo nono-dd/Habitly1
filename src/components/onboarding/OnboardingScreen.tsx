@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { dayKey } from '../../lib/frequency.ts';
 import type { Profile } from '../../lib/profile.ts';
+import {
+  sanitizeText,
+  isValidPersonName,
+  isValidBirthDate,
+  NAME_MAX_LENGTH,
+  MIN_BIRTH_DATE,
+} from '../../lib/validation.ts';
 import { legacyUserName } from '../../hooks/useProfile.ts';
 import { Icon } from '../ui/Icon.tsx';
 
@@ -19,16 +26,20 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
   const [birthDate, setBirthDate] = useState('');
 
   const todayKey = dayKey(new Date());
-  // Une date future n'a pas de sens : bloquée par `max` ET revalidée ici.
-  const birthDateValid = birthDate === '' || birthDate <= todayKey;
-  const canSubmit = firstName.trim() !== '' && lastName.trim() !== '' && birthDateValid;
+  // Règles centralisées dans lib/validation : lettres seulement pour les noms,
+  // date bornée 1900→aujourd'hui. `min`/`max` sur l'input ne suffisent pas
+  // (saisie clavier possible) : tout est revalidé ici.
+  const firstNameValid = isValidPersonName(firstName);
+  const lastNameValid = isValidPersonName(lastName);
+  const birthDateValid = isValidBirthDate(birthDate, new Date());
+  const canSubmit = firstNameValid && lastNameValid && birthDateValid;
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
     onDone({
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
+      firstName: sanitizeText(firstName, NAME_MAX_LENGTH),
+      lastName: sanitizeText(lastName, NAME_MAX_LENGTH),
       ...(birthDate ? { birthDate } : {}),
     });
   }
@@ -51,29 +62,41 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
           <input
             autoFocus
             value={firstName}
+            maxLength={NAME_MAX_LENGTH}
             onChange={(e) => setFirstName(e.target.value)}
             placeholder="ex. Alex"
             className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint focus:border-accent"
           />
+          {firstName.trim() !== '' && !firstNameValid && (
+            <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
+          )}
         </Field>
 
         <Field label="Nom" required>
           <input
             value={lastName}
+            maxLength={NAME_MAX_LENGTH}
             onChange={(e) => setLastName(e.target.value)}
             placeholder="ex. Durand"
             className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint focus:border-accent"
           />
+          {lastName.trim() !== '' && !lastNameValid && (
+            <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
+          )}
         </Field>
 
         <Field label="Date de naissance" hint="Facultative">
           <input
             type="date"
             value={birthDate}
+            min={MIN_BIRTH_DATE}
             max={todayKey}
             onChange={(e) => setBirthDate(e.target.value)}
             className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none [color-scheme:dark] focus:border-accent"
           />
+          {!birthDateValid && (
+            <FieldError>Entre le 01/01/1900 et aujourd’hui.</FieldError>
+          )}
         </Field>
 
         <button
@@ -89,6 +112,10 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
       </form>
     </div>
   );
+}
+
+function FieldError({ children }: { children: React.ReactNode }) {
+  return <p className="mt-1.5 text-[12px] text-[#E0709A]">{children}</p>;
 }
 
 function Field({
