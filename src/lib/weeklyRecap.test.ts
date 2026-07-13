@@ -73,6 +73,27 @@ describe('buildWeeklyRecap', () => {
     });
   });
 
+  it('ne compte pas les jours antérieurs à la création (habitude née en cours de semaine)', () => {
+    // Créée le jeudi 25 juin : seuls jeu 25 → dim 28 comptent (4 jours attendus).
+    const born: Habit = { ...daily, id: 'c', createdAt: '2026-06-25T12:00:00.000Z' };
+    const logs = [log('c', '2026-06-25'), log('c', '2026-06-26')];
+    expect(buildWeeklyRecap([born], logs, [], ref)).toMatchObject({ expected: 4, done: 2, pct: 50 });
+  });
+
+  it('null si l’habitude est née cette semaine (rien à récapituler)', () => {
+    const fresh: Habit = { ...daily, id: 'd', createdAt: '2026-06-29T12:00:00.000Z' };
+    expect(buildWeeklyRecap([fresh], [log('d', '2026-06-29')], [], ref)).toBeNull();
+  });
+
+  it('un log rétroactif antérieur à la création réintègre ces jours', () => {
+    // Créée jeudi 25, mais lundi 22 rattrapé via la heatmap → compte depuis le 22.
+    const born: Habit = { ...daily, id: 'e', createdAt: '2026-06-25T12:00:00.000Z' };
+    expect(buildWeeklyRecap([born], [log('e', '2026-06-22')], [], ref)).toMatchObject({
+      expected: 7,
+      done: 1,
+    });
+  });
+
   it('compte les badges gagnés pendant la semaine récapitulée, pas les autres', () => {
     const badges = [
       badge('2026-06-22T09:00:00.000Z'), // lundi de la semaine récapitulée ✓

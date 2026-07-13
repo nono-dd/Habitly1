@@ -13,6 +13,7 @@ import {
 } from '../../lib/validation.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { Icon } from '../ui/Icon.tsx';
 
 interface SettingsScreenProps {
@@ -43,9 +44,10 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(getLastBackupAt);
   const storagePersisted = useStoragePersisted();
 
-  const age = computeAge(birthDate || undefined, new Date());
+  const today = useToday();
+  const age = computeAge(birthDate || undefined, today);
   const namesValid = isValidPersonName(firstName) && isValidPersonName(lastName);
-  const birthValid = isValidBirthDate(birthDate, new Date());
+  const birthValid = isValidBirthDate(birthDate, today);
 
   /** Reflète chaque frappe dans le brouillon, ne persiste que si valide
    *  (mêmes règles que l'onboarding — cf. lib/validation). */
@@ -144,7 +146,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
               type="date"
               value={birthDate}
               min={MIN_BIRTH_DATE}
-              max={dayKey(new Date())}
+              max={dayKey(today)}
               onChange={(e) => updateProfile(firstName, lastName, e.target.value)}
               className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none [color-scheme:dark] focus:border-accent"
             />

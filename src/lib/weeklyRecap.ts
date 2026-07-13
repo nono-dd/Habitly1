@@ -1,6 +1,6 @@
 import { startOfDay, startOfWeek, addDays, subDays } from 'date-fns';
 import type { Habit, HabitLog, EarnedBadge } from '../db/types.ts';
-import { isExpectedDay } from './streaks.ts';
+import { isExpectedDay, firstCountedDay } from './streaks.ts';
 import { isDayComplete } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
@@ -47,11 +47,13 @@ function weekTotals(
 ): WeekTotals {
   const totals: WeekTotals = { expected: 0, done: 0, perHabit: [] };
   for (const habit of habits) {
+    // Une habitude née en cours de semaine ne « manque » pas les jours d'avant.
+    const first = firstCountedDay(habit, byHabitAndDate.get(habit.id)?.keys());
     let expected = 0;
     let done = 0;
     for (let i = 0; i < 7; i++) {
       const d = addDays(weekStart, i);
-      if (!isExpectedDay(d, habit)) continue;
+      if (dayKey(d) < first || !isExpectedDay(d, habit)) continue;
       expected++;
       if (isDayComplete(habit, byHabitAndDate.get(habit.id)?.get(dayKey(d)))) done++;
     }

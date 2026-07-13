@@ -3,6 +3,7 @@ import { addMonths, startOfMonth, subDays } from 'date-fns';
 import { BarChart, Bar, Cell, XAxis, LabelList, ResponsiveContainer } from 'recharts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogDates } from '../../hooks/useHabitLogs.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { completionRates, weeklyCompletion, dailyCompletionRatio, weekdayCompletionRates, globalTrend } from '../../lib/stats.ts';
 import { habitCorrelations, CORRELATION_WINDOW_DAYS } from '../../lib/correlations.ts';
 import { scanStreaks } from '../../lib/streaks.ts';
@@ -22,7 +23,7 @@ export function StatsScreen() {
   const habits = useActiveHabits();
   const logs = useAllLogs();
 
-  const ref = useMemo(() => new Date(), []);
+  const ref = useToday();
   const [period, setPeriod] = useState<Period>(30);
   const [monthOffset, setMonthOffset] = useState(0);
   const monthRef = useMemo(() => addMonths(startOfMonth(ref), monthOffset), [ref, monthOffset]);

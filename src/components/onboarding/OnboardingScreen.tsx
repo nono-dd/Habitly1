@@ -9,6 +9,7 @@ import {
   MIN_BIRTH_DATE,
 } from '../../lib/validation.ts';
 import { legacyUserName } from '../../hooks/useProfile.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { Icon } from '../ui/Icon.tsx';
 
 interface OnboardingScreenProps {
@@ -25,13 +26,14 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
   const [lastName, setLastName] = useState('');
   const [birthDate, setBirthDate] = useState('');
 
-  const todayKey = dayKey(new Date());
+  const today = useToday();
+  const todayKey = dayKey(today);
   // Règles centralisées dans lib/validation : lettres seulement pour les noms,
   // date bornée 1900→aujourd'hui. `min`/`max` sur l'input ne suffisent pas
   // (saisie clavier possible) : tout est revalidé ici.
   const firstNameValid = isValidPersonName(firstName);
   const lastNameValid = isValidPersonName(lastName);
-  const birthDateValid = isValidBirthDate(birthDate, new Date());
+  const birthDateValid = isValidBirthDate(birthDate, today);
   const canSubmit = firstNameValid && lastNameValid && birthDateValid;
 
   function handleSubmit(e: React.FormEvent) {

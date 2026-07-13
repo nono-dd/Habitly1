@@ -19,6 +19,7 @@ import {
   stopPrivateTimer,
 } from '../../hooks/usePrivateHabitLogs.ts';
 import { useVault } from '../../hooks/useVault.tsx';
+import { useToday } from '../../hooks/useToday.ts';
 import { exportPrivateBackup } from '../../hooks/usePrivateBackup.ts';
 import { getCurrentStreak } from '../../lib/streaks.ts';
 import { isDayComplete, formatProgress, trackingOf } from '../../lib/tracking.ts';
@@ -53,7 +54,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
   const habits = usePrivateHabits();
   const archived = usePrivateArchivedHabits();
   const logs = usePrivateLogs();
-  const today = useMemo(() => new Date(), []);
+  const today = useToday();
   const todayKey = dayKey(today);
 
   const logsByHabit = useMemo(() => {

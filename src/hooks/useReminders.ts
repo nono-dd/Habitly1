@@ -23,6 +23,16 @@ export async function requestReminderPermission(): Promise<boolean> {
   return (await Notification.requestPermission()) === 'granted';
 }
 
+/** Affiche une notification. Dans une PWA installée (Android notamment),
+ *  `new Notification()` lève « Illegal constructor » : quand un service worker
+ *  est enregistré (build de prod via vite-plugin-pwa), on passe par lui ;
+ *  sinon (dev, desktop sans SW) le constructeur direct reste valable. */
+async function showReminderNotification(title: string, options: NotificationOptions): Promise<void> {
+  const registration = await navigator.serviceWorker?.getRegistration();
+  if (registration) await registration.showNotification(title, options);
+  else new Notification(title, options);
+}
+
 export function useReminders(): void {
   const habits = useLiveQuery(() => db.habits.toArray(), []);
   const logs = useLiveQuery(() => db.habitLogs.toArray(), []);
@@ -48,11 +58,12 @@ export function useReminders(): void {
       const due = dueReminders(habits!, logsByHabit, now, new Set(kept));
       for (const habit of due) {
         const key = reminderKey(habit.id, now);
-        // `tag` déduplique côté OS si deux onglets sont ouverts.
-        new Notification(habit.name, {
+        // `tag` déduplique côté OS si deux onglets sont ouverts. Fire-and-forget :
+        // un échec d'affichage ne doit pas empêcher de marquer « notifié ».
+        void showReminderNotification(habit.name, {
           body: 'C’est l’heure — un tap et c’est fait.',
           tag: key,
-        });
+        }).catch(() => {});
         kept.push(key);
       }
       if (due.length > 0 || kept.length !== stored.length) {

@@ -110,6 +110,20 @@ describe('habitCorrelations', () => {
     expect(out[0]!.phi).toBeGreaterThan(0);
   });
 
+  it('ignore les jours où l’une des deux n’existait pas (pas de faux « double échec »)', () => {
+    // a et b existent depuis 20 jours seulement. Sans le clamp sur la création,
+    // les ~70 jours vides d'avant compteraient comme « manquées ensemble » et
+    // fabriqueraient une corrélation sur du néant.
+    const bornDay = dayKey(subDays(ref, 19));
+    const a = makeHabit('a', { createdAt: `${bornDay}T12:00:00.000Z` });
+    const b = makeHabit('b', { createdAt: `${bornDay}T12:00:00.000Z` });
+    const sameDays = range(20).filter((d) => d % 2 === 0);
+    const out = habitCorrelations([a, b], logsFor({ a: sameDays, b: sameDays }), ref);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.sample).toBe(20); // pas 90
+    expect(out[0]!.phi).toBeCloseTo(1);
+  });
+
   it('trie du lien le plus fort au plus faible', () => {
     const a = makeHabit('a');
     const b = makeHabit('b');

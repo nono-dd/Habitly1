@@ -117,6 +117,41 @@ describe('dailyCompletionRatio', () => {
   });
 });
 
+describe('jours antérieurs à la création (firstCountedDay)', () => {
+  const recent: Habit = { ...habitA, id: 'r', createdAt: '2026-06-27T12:00:00.000Z' };
+
+  it('completionRates ne les compte pas comme attendus', () => {
+    // Née le 27 juin : 3 jours d'existence sur la fenêtre de 7, tous faits → 100 %.
+    const logsByHabit = new Map([
+      ['r', byDateMap(['2026-06-27', '2026-06-28', '2026-06-29'].map((d) => mkLog('r', d)))],
+    ]);
+    expect(completionRates([recent], logsByHabit, ref, 7)[0]!.pct).toBe(100);
+  });
+
+  it('globalTrend : fenêtre précédente sans existence → delta null', () => {
+    const logsByHabit = new Map([['r', byDateMap([mkLog('r', '2026-06-29')])]]);
+    // Courante (23 → 29) : 3 jours comptés (27, 28, 29), 1 fait → 33 %.
+    expect(globalTrend([recent], logsByHabit, ref, 7)).toEqual({ pct: 33, deltaPct: null });
+  });
+
+  it('dailyCompletionRatio : null (pas 0) un jour où l’habitude n’existait pas', () => {
+    expect(dailyCompletionRatio([recent], new Map(), new Date(2026, 5, 25))).toBeNull();
+  });
+
+  it('weeklyCompletion ne pénalise pas les semaines d’avant la création', () => {
+    const monday: Habit = { ...habitA, id: 'm', createdAt: '2026-06-29T12:00:00.000Z' };
+    const bars = weeklyCompletion([monday], [mkLog('m', '2026-06-29')], ref, 2);
+    expect(bars[0]!.pct).toBe(0); // S-1 : aucune existence → 0 attendu
+    expect(bars[1]!.pct).toBe(100); // cette semaine : 1/1
+  });
+
+  it('un log rétroactif antérieur à la création réintègre ces jours', () => {
+    const logsByHabit = new Map([['r', byDateMap([mkLog('r', '2026-06-23')])]]);
+    // Le log du 23 fait démarrer le comptage au 23 : 7 jours attendus, 1 fait.
+    expect(completionRates([recent], logsByHabit, ref, 7)[0]!.pct).toBe(14);
+  });
+});
+
 describe('weekdayCompletionRates', () => {
   it('agrège dans l’ordre lundi→dimanche', () => {
     const rates = weekdayCompletionRates([habitA], new Map(), ref, 7);

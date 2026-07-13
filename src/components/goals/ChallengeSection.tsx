@@ -3,6 +3,7 @@ import type { Challenge, HabitLog } from '../../db/types.ts';
 import { useAllChallenges, createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
 import { useActiveHabits, useAllHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import {
   challengeProgress,
   sortChallenges,
@@ -33,7 +34,7 @@ export function ChallengeSection() {
   const challenges = useAllChallenges();
   const allHabits = useAllHabits();
   const logs = useAllLogs();
-  const today = useMemo(() => new Date(), []);
+  const today = useToday();
   const [formOpen, setFormOpen] = useState(false);
 
   const habitsById = useMemo(() => new Map((allHabits ?? []).map((h) => [h.id, h])), [allHabits]);

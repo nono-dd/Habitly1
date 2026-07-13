@@ -1,6 +1,6 @@
 import { startOfDay, subDays } from 'date-fns';
 import type { Habit, HabitLog } from '../db/types.ts';
-import { isExpectedDay } from './streaks.ts';
+import { isExpectedDay, firstCountedDay } from './streaks.ts';
 import { isDayComplete } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
@@ -56,6 +56,12 @@ export function habitCorrelations(
       let first = habits[i]!;
       let second = habits[j]!;
 
+      // Un jour ne compte que si LES DEUX habitudes existaient déjà : sinon les
+      // jours pré-création se liraient « double échec » et gonfleraient le phi.
+      const firstA = firstCountedDay(first, logsByHabit.get(first.id)?.keys());
+      const firstB = firstCountedDay(second, logsByHabit.get(second.id)?.keys());
+      const countedFrom = firstA > firstB ? firstA : firstB;
+
       // n[first][second] : 11 = les deux complètes, 10 = first seule, etc.
       let n11 = 0;
       let n10 = 0;
@@ -63,8 +69,9 @@ export function habitCorrelations(
       let n00 = 0;
       for (let d = 0; d < days; d++) {
         const day = subDays(today, d);
-        if (!isExpectedDay(day, first) || !isExpectedDay(day, second)) continue;
         const key = dayKey(day);
+        if (key < countedFrom) break; // on recule dans le temps : tout le reste est antérieur
+        if (!isExpectedDay(day, first) || !isExpectedDay(day, second)) continue;
         const firstDone = isDayComplete(first, logsByHabit.get(first.id)?.get(key));
         const secondDone = isDayComplete(second, logsByHabit.get(second.id)?.get(key));
         if (firstDone && secondDone) n11++;

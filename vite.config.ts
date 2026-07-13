@@ -1,4 +1,6 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
+import { configDefaults } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -12,6 +14,11 @@ const envPort = Number(process.env.PORT) || undefined;
 export default defineConfig({
   server: { port: envPort },
   preview: { port: envPort },
+  test: {
+    // `.claude/` peut héberger des worktrees temporaires (copies du repo) :
+    // sans cette exclusion, leurs tests seraient exécutés en double.
+    exclude: [...configDefaults.exclude, '**/.claude/**'],
+  },
   plugins: [
     react(),
     tailwindcss(),

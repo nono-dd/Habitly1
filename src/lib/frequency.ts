@@ -1,4 +1,4 @@
-import { getDay, format } from 'date-fns';
+import { getDay, format, startOfDay, addDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Frequency, Weekday } from '../db/types.ts';
 
@@ -10,6 +10,13 @@ import type { Frequency, Weekday } from '../db/types.ts';
 /** Clé de jour canonique utilisée pour les HabitLog. */
 export function dayKey(date: Date): string {
   return format(date, 'yyyy-MM-dd');
+}
+
+/** Millisecondes jusqu'au prochain changement de jour LOCAL (via date-fns,
+ *  donc correct les nuits de changement d'heure), plus une petite marge pour
+ *  ne jamais se réveiller juste avant minuit si l'horloge dérive. */
+export function msUntilNextDay(now: Date): number {
+  return startOfDay(addDays(now, 1)).getTime() - now.getTime() + 1_000;
 }
 
 /** Une habitude de cette fréquence est-elle prévue à la date donnée ? */

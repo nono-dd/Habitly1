@@ -5,6 +5,7 @@ import { useAllMilestones } from '../../hooks/useMilestones.ts';
 import { useAllMeasurements } from '../../hooks/useMeasurements.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { goalProgress, daysRemaining, PRIORITY_COLOR } from '../../lib/goals.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
@@ -25,7 +26,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
   const measurements = useAllMeasurements();
   const habits = useActiveHabits();
   const logs = useAllLogs();
-  const today = useMemo(() => new Date(), []);
+  const today = useToday();
 
   const milestonesByGoal = useMemo(() => {
     const m = new Map<string, Milestone[]>();

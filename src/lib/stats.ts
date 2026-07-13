@@ -1,6 +1,6 @@
 import { startOfDay, subDays, addDays, startOfWeek, getDay } from 'date-fns';
 import type { Habit, HabitLog, Weekday } from '../db/types.ts';
-import { isExpectedDay } from './streaks.ts';
+import { isExpectedDay, firstCountedDay } from './streaks.ts';
 import { isDayComplete } from './tracking.ts';
 import { dayKey, WEEKDAY_LABELS, WEEKDAYS_ORDERED } from './frequency.ts';
 
@@ -24,11 +24,13 @@ export function completionRates(
   const today = startOfDay(ref);
   return habits.map((habit) => {
     const byDate = logsByHabit.get(habit.id);
+    // Les jours d'avant la création ne comptent pas (cf. firstCountedDay).
+    const first = firstCountedDay(habit, byDate?.keys());
     let expected = 0;
     let done = 0;
     for (let i = 0; i < days; i++) {
       const d = subDays(today, i);
-      if (!isExpectedDay(d, habit)) continue;
+      if (dayKey(d) < first || !isExpectedDay(d, habit)) continue;
       expected++;
       if (isDayComplete(habit, byDate?.get(dayKey(d)))) done++;
     }
@@ -56,15 +58,19 @@ export function globalTrend(
   days = 30,
 ): GlobalTrend | null {
   const today = startOfDay(ref);
+  const firstByHabit = new Map(
+    habits.map((h) => [h.id, firstCountedDay(h, logsByHabit.get(h.id)?.keys())]),
+  );
   const windowRate = (offset: number): number | null => {
     let expected = 0;
     let done = 0;
     for (let i = offset; i < offset + days; i++) {
       const d = subDays(today, i);
+      const key = dayKey(d);
       for (const habit of habits) {
-        if (!isExpectedDay(d, habit)) continue;
+        if (key < firstByHabit.get(habit.id)! || !isExpectedDay(d, habit)) continue;
         expected++;
-        if (isDayComplete(habit, logsByHabit.get(habit.id)?.get(dayKey(d)))) done++;
+        if (isDayComplete(habit, logsByHabit.get(habit.id)?.get(key))) done++;
       }
     }
     return expected === 0 ? null : Math.round((done / expected) * 100);
@@ -103,6 +109,9 @@ export function weeklyCompletion(
   }
 
   const thisWeekStart = startOfWeek(startOfDay(ref), { weekStartsOn: 1 });
+  const firstByHabit = new Map(
+    habits.map((h) => [h.id, firstCountedDay(h, byHabitAndDate.get(h.id)?.keys())]),
+  );
   const bars: WeekBar[] = [];
 
   for (let w = weeks - 1; w >= 0; w--) {
@@ -112,10 +121,11 @@ export function weeklyCompletion(
     for (let i = 0; i < 7; i++) {
       const d = addDays(weekStart, i);
       if (d.getTime() > startOfDay(ref).getTime()) break; // pas le futur
+      const key = dayKey(d);
       for (const habit of habits) {
-        if (!isExpectedDay(d, habit)) continue;
+        if (key < firstByHabit.get(habit.id)! || !isExpectedDay(d, habit)) continue;
         expected++;
-        if (isDayComplete(habit, byHabitAndDate.get(habit.id)?.get(dayKey(d)))) done++;
+        if (isDayComplete(habit, byHabitAndDate.get(habit.id)?.get(key))) done++;
       }
     }
     const isCurrent = w === 0;
@@ -139,12 +149,14 @@ export function dailyCompletionRatio(
   logsByHabit: Map<string, Map<string, HabitLog>>,
   date: Date,
 ): number | null {
+  const key = dayKey(date);
   let expected = 0;
   let done = 0;
   for (const habit of habits) {
+    if (key < firstCountedDay(habit, logsByHabit.get(habit.id)?.keys())) continue;
     if (!isExpectedDay(date, habit)) continue;
     expected++;
-    if (isDayComplete(habit, logsByHabit.get(habit.id)?.get(dayKey(date)))) done++;
+    if (isDayComplete(habit, logsByHabit.get(habit.id)?.get(key))) done++;
   }
   return expected === 0 ? null : Math.round((done / expected) * 100);
 }
@@ -170,16 +182,20 @@ export function weekdayCompletionRates(
   days = 30,
 ): WeekdayRate[] {
   const today = startOfDay(ref);
+  const firstByHabit = new Map(
+    habits.map((h) => [h.id, firstCountedDay(h, logsByHabit.get(h.id)?.keys())]),
+  );
   const buckets = new Map<Weekday, { expected: number; done: number }>();
   for (const wd of WEEKDAYS_ORDERED) buckets.set(wd, { expected: 0, done: 0 });
 
   for (let i = 0; i < days; i++) {
     const d = subDays(today, i);
+    const key = dayKey(d);
     const bucket = buckets.get(getDay(d) as Weekday)!;
     for (const habit of habits) {
-      if (!isExpectedDay(d, habit)) continue;
+      if (key < firstByHabit.get(habit.id)! || !isExpectedDay(d, habit)) continue;
       bucket.expected++;
-      if (isDayComplete(habit, logsByHabit.get(habit.id)?.get(dayKey(d)))) bucket.done++;
+      if (isDayComplete(habit, logsByHabit.get(habit.id)?.get(key))) bucket.done++;
     }
   }
 

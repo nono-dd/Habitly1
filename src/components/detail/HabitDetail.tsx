@@ -3,6 +3,7 @@ import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit } from '../../db/types.ts';
 import { useAllLogs, addQuantityValue, setNote, toggleCheckin } from '../../hooks/useHabitLogs.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { startTimer, stopTimer, cancelTimer } from '../../hooks/useHabits.ts';
 import { getHabitStats } from '../../lib/streaks.ts';
 import { formatProgress, trackingOf } from '../../lib/tracking.ts';
@@ -25,17 +26,18 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
    *  via le bouton « + », n'importe quel jour passé via un tap sur la heatmap. */
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   const tracking = trackingOf(habit);
-  const todayKey = dayKey(new Date());
+  const today = useToday();
+  const todayKey = dayKey(today);
 
   const { logs, stats, heatmap, todayLog } = useMemo(() => {
     const logs = (allLogs ?? []).filter((l) => l.habitId === habit.id);
     return {
       logs,
       stats: getHabitStats(habit, logs),
-      heatmap: buildYearHeatmap(habit, logs, new Date()),
+      heatmap: buildYearHeatmap(habit, logs, today),
       todayLog: logs.find((l) => l.date === todayKey),
     };
-  }, [allLogs, habit, todayKey]);
+  }, [allLogs, habit, today, todayKey]);
 
   /** Tap sur un jour de la heatmap : BOOLEAN bascule immédiatement (réversible
    *  d'un second tap), QUANTITY ouvre la saisie pour ce jour-là. */

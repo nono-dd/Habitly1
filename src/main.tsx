@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { requestPersistentStorage } from './hooks/useStorageHealth.ts';
 import './index.css';
 
@@ -13,6 +14,8 @@ if (!rootEl) throw new Error('Élément #root introuvable dans index.html');
 
 createRoot(rootEl).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

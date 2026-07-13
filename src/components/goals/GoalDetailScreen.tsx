@@ -5,6 +5,7 @@ import { LineChart, Line, XAxis, YAxis, ReferenceLine, ResponsiveContainer, Cart
 import type { Goal, GoalPriority, GoalStatus, Milestone, Habit, HabitLog } from '../../db/types.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import {
   useMilestonesForGoal,
   addMilestone,
@@ -36,7 +37,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
   // (cf. GoalReviewSheet) peut changer targetDate sans passer par le formulaire
   // d'édition qui, seul, mettrait à jour l'état optimiste porté par App.tsx.
   const goal = useGoal(goalProp.id) ?? goalProp;
-  const today = useMemo(() => new Date(), []);
+  const today = useToday();
   const habits = useActiveHabits();
   const logs = useAllLogs();
   const milestones = useMilestonesForGoal(goal.id);

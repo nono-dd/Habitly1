@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isHabitDueOn, dayKey, describeFrequency } from './frequency.ts';
+import { isHabitDueOn, dayKey, describeFrequency, msUntilNextDay } from './frequency.ts';
 import type { Frequency } from '../db/types.ts';
 
 // 2026-06-29 est un lundi (getDay → 1).
@@ -26,6 +26,24 @@ describe('isHabitDueOn', () => {
 describe('dayKey', () => {
   it('formate en yyyy-MM-dd', () => {
     expect(dayKey(monday)).toBe('2026-06-29');
+  });
+});
+
+describe('msUntilNextDay', () => {
+  it('vise juste après minuit local (marge de 1 s incluse)', () => {
+    const at = new Date(2026, 5, 29, 23, 0, 0); // 23:00 → 1 h avant minuit
+    expect(msUntilNextDay(at)).toBe(60 * 60 * 1000 + 1000);
+  });
+
+  it('reste positif même juste avant minuit', () => {
+    const at = new Date(2026, 5, 29, 23, 59, 59, 999);
+    expect(msUntilNextDay(at)).toBeGreaterThan(0);
+  });
+
+  it('le réveil tombe bien le jour suivant', () => {
+    const at = new Date(2026, 5, 29, 8, 30);
+    const wake = new Date(at.getTime() + msUntilNextDay(at));
+    expect(dayKey(wake)).toBe('2026-06-30');
   });
 });
 

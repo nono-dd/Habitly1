@@ -12,6 +12,7 @@ import {
 import { subDays } from 'date-fns';
 import { useAllLogs, toggleCheckin, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { getLastBackupAt, getFirstSeenAt } from '../../hooks/useBackup.ts';
 import { needsBackupReminder } from '../../lib/backupReminder.ts';
 import {
@@ -71,7 +72,7 @@ interface HabitMeta {
 
 /** Écran « Aujourd'hui » : check-in du jour, validation en un tap. */
 export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
-  const today = useMemo(() => new Date(), []);
+  const today = useToday();
   const todayKey = dayKey(today);
 
   const [variant, setVariant] = useState<Variant>('compact');

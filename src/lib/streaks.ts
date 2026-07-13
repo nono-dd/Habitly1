@@ -14,6 +14,20 @@ export function isExpectedDay(date: Date, habit: Habit): boolean {
   return isHabitDueOn(habit.frequency, date);
 }
 
+/**
+ * Premier jour (yyyy-MM-dd) où l'habitude « compte » pour un taux de
+ * complétion : son jour de création (heure locale), ou son plus ancien log si
+ * l'historique remonte plus loin (rattrapage rétroactif via la heatmap, import).
+ * Compter les jours d'avant comme « attendus » écraserait les taux des
+ * habitudes récentes — l'habitude n'existait pas, elle n'a rien « manqué ».
+ * (Les streaks n'en ont pas besoin : leur scan part du premier log.)
+ */
+export function firstCountedDay(habit: Habit, logDates?: Iterable<string>): string {
+  let first = dayKey(parseISO(habit.createdAt));
+  for (const d of logDates ?? []) if (d < first) first = d;
+  return first;
+}
+
 /** Plus ancienne date de log (les `date` sont des clés ISO triables lexicalement). */
 function earliestLogDate(logs: HabitLog[]): string {
   return logs.reduce((min, l) => (l.date < min ? l.date : min), logs[0]!.date);
