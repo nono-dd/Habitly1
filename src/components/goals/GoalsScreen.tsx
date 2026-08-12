@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import type { Goal, GoalPriority, Milestone, Measurement, HabitLog } from '../../db/types.ts';
+import type { Goal, GoalPriority, Milestone, Measurement } from '../../db/types.ts';
 import { useActiveGoals, useCompletedOrAbandonedGoals } from '../../hooks/useGoals.ts';
 import { useAllMilestones } from '../../hooks/useMilestones.ts';
 import { useAllMeasurements } from '../../hooks/useMeasurements.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
-import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import { useAllLogs, groupLogsByHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { goalProgress, daysRemaining, PRIORITY_COLOR } from '../../lib/goals.ts';
 import { Icon } from '../ui/Icon.tsx';
@@ -49,15 +49,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
   }, [measurements]);
 
   const habitsById = useMemo(() => new Map((habits ?? []).map((h) => [h.id, h])), [habits]);
-  const logsByHabit = useMemo(() => {
-    const m = new Map<string, HabitLog[]>();
-    for (const l of logs ?? []) {
-      const arr = m.get(l.habitId);
-      if (arr) arr.push(l);
-      else m.set(l.habitId, [l]);
-    }
-    return m;
-  }, [logs]);
+  const logsByHabit = useMemo(() => groupLogsByHabit(logs), [logs]);
 
   const loading = goals === undefined || milestones === undefined || measurements === undefined;
 
@@ -106,7 +98,9 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
           Nouvel objectif
         </button>
 
-        <ChallengeSection />
+        {/* Les logs lui sont passés, pas relus : deux `useAllLogs` sur le même
+            écran, c'est deux relectures de toute la table à chaque check-in. */}
+        <ChallengeSection logsByHabit={logsByHabit} />
 
         <CompletedOrAbandonedSection onOpenGoal={onOpenGoal} />
       </div>

@@ -126,7 +126,13 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
     >
       {/* Feuille remontante tant que l'app remplit l'écran ; dès que le cadre flotte
           (≥ sm), une feuille collée au bas du viewport en serait détachée → dialogue centré. */}
+      {/* `dialog` + `aria-modal` : même exposition que ConfirmDialog. Sans rôle,
+          un lecteur d'écran annonce une pile de champs sans dire qu'une feuille
+          s'est ouverte par-dessus l'écran ni sur quelle habitude elle porte. */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="saisie-titre"
         className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-[24px] sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -140,7 +146,9 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
             <Icon name={habit.icon} size={20} />
           </span>
           <div className="min-w-0">
-            <div className="text-base font-medium text-ink">{habit.name}</div>
+            <div id="saisie-titre" className="text-base font-medium text-ink">
+              {habit.name}
+            </div>
             {tracking.type === 'QUANTITY' ? (
               <div className="text-xs text-faint">
                 {formatProgress(habit, currentValue)} {dayLabel}

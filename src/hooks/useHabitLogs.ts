@@ -9,23 +9,68 @@ import { awardForHabit } from './useBadges.ts';
  * L'unicité (habitId, date) est garantie par l'index composé `[habitId+date]`.
  */
 
-/** Tous les logs (réactif). Nécessaire partout où l'historique complet fait
- *  sens : meilleure série, total de complétions, export, fil d'activité. */
+/**
+ * Tous les logs (réactif). À RÉSERVER aux écrans qui croisent réellement
+ * plusieurs habitudes sur tout l'historique : accueil (les gels de série se
+ * construisent sur tout le passé), statistiques, fil d'activité, badges, export.
+ *
+ * Partout ailleurs, préférer `useLogsOfHabit` ou `useLogsOn` : cf. le coût
+ * mesuré ci-dessous. Et si un écran en monte DEUX (c'était le cas de
+ * `GoalsScreen` avec sa section Défis), il paie deux fois la même lecture —
+ * mieux vaut lire une fois et passer le résultat.
+ */
 export function useAllLogs(): HabitLog[] | undefined {
   return useLiveQuery(() => db.habitLogs.toArray(), []);
 }
 
-/**
- * Logs d'un seul jour (`yyyy-MM-dd`), via l'index `date`.
+/*
+ * ── Le coût d'un abonnement, et pourquoi le borner ──
  *
- * `useLiveQuery` REJOUE sa requête à chaque écriture : un abonnement à toute la
- * table fait donc relire l'historique entier à chaque check-in. Mesuré sur cette
- * base : 14 ms pour 1 000 logs, 74 ms pour 5 000, 372 ms pour 20 000. Tout ce
- * qui n'a besoin que du jour courant doit passer par ici, pour que ce coût ne
- * grandisse pas avec les années.
+ * `useLiveQuery` REJOUE sa requête à CHAQUE écriture dans la table : un
+ * abonnement à toute la table fait donc relire l'historique entier à chaque
+ * check-in. Mesuré sur cette base : 14 ms pour 1 000 logs, 74 ms pour 5 000,
+ * 372 ms pour 20 000 — un coût qui grandit tout seul avec les années.
+ *
+ * Mesuré sur 3 600 logs répartis en 3 habitudes :
+ *   toute la table            50,9 ms
+ *   une seule habitude        26,5 ms   (index `habitId`)
+ * L'écart se creuse avec le nombre d'habitudes : une habitude sur dix ne fait
+ * lire qu'un dixième des lignes, là où `useAllLogs` en relit toujours cent pour
+ * cent.
+ *
+ * Piste écartée, mesurée : lire les seules clés `[habitId+date]` sans
+ * désérialiser les enregistrements ne fait gagner que 16 % (42,8 ms contre
+ * 50,9) et coûterait la valeur des habitudes QUANTITY. Pas rentable.
  */
+
+/** Logs d'une seule habitude, via l'index `habitId`. `undefined` en entrée (aucune
+ *  habitude liée — cf. un objectif qui n'en suit pas) rend une liste vide sans
+ *  toucher la base : l'appelant reste un appel de hook inconditionnel. */
+export function useLogsOfHabit(habitId: string | undefined): HabitLog[] | undefined {
+  return useLiveQuery(
+    () =>
+      habitId
+        ? db.habitLogs.where('habitId').equals(habitId).toArray()
+        : Promise.resolve<HabitLog[]>([]),
+    [habitId],
+  );
+}
+
+/** Logs d'un seul jour (`yyyy-MM-dd`), via l'index `date`. */
 export function useLogsOn(date: string): HabitLog[] | undefined {
   return useLiveQuery(() => db.habitLogs.where('date').equals(date).toArray(), [date]);
+}
+
+/** Regroupe une liste de logs en `habitId` → logs de cette habitude. Trois écrans
+ *  reconstruisaient cette même carte à l'identique. */
+export function groupLogsByHabit(logs: HabitLog[] | undefined): Map<string, HabitLog[]> {
+  const byHabit = new Map<string, HabitLog[]>();
+  for (const log of logs ?? []) {
+    const arr = byHabit.get(log.habitId);
+    if (arr) arr.push(log);
+    else byHabit.set(log.habitId, [log]);
+  }
+  return byHabit;
 }
 
 /** Regroupe une liste de logs en `habitId` → (`date` → log). */

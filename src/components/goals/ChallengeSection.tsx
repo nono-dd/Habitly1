@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import type { Challenge, HabitLog } from '../../db/types.ts';
 import { useAllChallenges, createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
 import { useActiveHabits, useAllHabits } from '../../hooks/useHabits.ts';
-import { useAllLogs } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import {
   challengeProgress,
@@ -31,23 +30,21 @@ const STATUS_LABEL: Record<ChallengeStatus, string> = {
   upcoming: 'À venir',
 };
 
-export function ChallengeSection() {
+interface ChallengeSectionProps {
+  /** Logs groupés par habitude, fournis par `GoalsScreen`. Cette section vit
+   *  toujours DANS cet écran, qui lit déjà tous les logs : les relire ici ferait
+   *  deux abonnements à la table entière, donc deux relectures complètes de
+   *  l'historique à chaque check-in. */
+  logsByHabit: Map<string, HabitLog[]>;
+}
+
+export function ChallengeSection({ logsByHabit }: ChallengeSectionProps) {
   const challenges = useAllChallenges();
   const allHabits = useAllHabits();
-  const logs = useAllLogs();
   const today = useToday();
   const [formOpen, setFormOpen] = useState(false);
 
   const habitsById = useMemo(() => new Map((allHabits ?? []).map((h) => [h.id, h])), [allHabits]);
-  const logsByHabit = useMemo(() => {
-    const m = new Map<string, HabitLog[]>();
-    for (const l of logs ?? []) {
-      const arr = m.get(l.habitId);
-      if (arr) arr.push(l);
-      else m.set(l.habitId, [l]);
-    }
-    return m;
-  }, [logs]);
 
   const sorted = useMemo(() => sortChallenges(challenges ?? [], today), [challenges, today]);
 

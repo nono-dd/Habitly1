@@ -11,7 +11,12 @@ import {
   cancelTimer,
 } from '../../hooks/useHabits.ts';
 import { subDays } from 'date-fns';
-import { useAllLogs, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
+import {
+  useAllLogs,
+  groupLogsByHabit,
+  addQuantityValue,
+  setNote,
+} from '../../hooks/useHabitLogs.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { getLastBackupAt, getFirstSeenAt } from '../../hooks/useBackup.ts';
@@ -106,15 +111,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
     [dbLogs, checkins.pending, today],
   );
 
-  const logsByHabit = useMemo(() => {
-    const m = new Map<string, HabitLog[]>();
-    for (const l of logs ?? []) {
-      const arr = m.get(l.habitId);
-      if (arr) arr.push(l);
-      else m.set(l.habitId, [l]);
-    }
-    return m;
-  }, [logs]);
+  const logsByHabit = useMemo(() => groupLogsByHabit(logs), [logs]);
 
   /* Résultats des deux calculs lourds, conservés d'un rendu à l'autre et
    * réutilisés tant que la signature de l'habitude n'a pas bougé. Un ref (et non

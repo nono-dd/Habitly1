@@ -2,7 +2,7 @@ import { useMemo, useRef, useEffect, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit } from '../../db/types.ts';
-import { useAllLogs, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
+import { useLogsOfHabit, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
 import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
@@ -23,7 +23,12 @@ interface HabitDetailProps {
 
 /** Écran Détail (Phase 2) : séries, complétions, heatmap 12 mois, valeur/note du jour. */
 export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
-  const dbLogs = useAllLogs();
+  /* Une seule habitude est affichée : la lire par l'index `habitId` plutôt que de
+     relire toute la table pour en jeter le reste. `useLiveQuery` rejoue sa
+     requête à chaque écriture, donc chaque tap sur la grille payait l'historique
+     de TOUTES les habitudes (mesuré : 50,9 ms contre 26,5 à 3 600 logs, et
+     l'écart grandit avec le nombre d'habitudes). */
+  const dbLogs = useLogsOfHabit(habit.id);
   /** Jour ciblé par la saisie rapide (yyyy-MM-dd), `null` = fermée. Aujourd'hui
    *  via le bouton « + », n'importe quel jour passé via un tap sur la heatmap. */
   const [sheetFor, setSheetFor] = useState<string | null>(null);
@@ -40,7 +45,8 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
   );
 
   const { logs, stats, heatmap, todayLog } = useMemo(() => {
-    const logs = (allLogs ?? []).filter((l) => l.habitId === habit.id);
+    // Plus de filtre par habitude : la requête ne rapporte que celle-ci.
+    const logs = allLogs ?? [];
     return {
       logs,
       stats: getHabitStats(habit, logs),

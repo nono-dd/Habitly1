@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { LineChart, Line, XAxis, YAxis, ReferenceLine, ResponsiveContainer, CartesianGrid } from 'recharts';
 import type { Goal, GoalPriority, GoalStatus, Milestone, Habit, HabitLog } from '../../db/types.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
-import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import { useLogsOfHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import {
   useMilestonesForGoal,
@@ -39,7 +39,6 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
   const goal = useGoal(goalProp.id) ?? goalProp;
   const today = useToday();
   const habits = useActiveHabits();
-  const logs = useAllLogs();
   const milestones = useMilestonesForGoal(goal.id);
   const measurements = useMeasurementsForGoal(goal.id);
   const reviews = useReviewsForGoal(goal.id);
@@ -47,10 +46,9 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
 
   const tracking = goal.tracking;
   const linkedHabit = tracking.type === 'QUALITATIVE' ? habits?.find((h) => h.id === tracking.habitId) : undefined;
-  const habitLogs = useMemo(
-    () => (linkedHabit ? (logs ?? []).filter((l) => l.habitId === linkedHabit.id) : []),
-    [logs, linkedHabit],
-  );
+  /* Seule l'habitude liée est tracée ici : la lire par son index plutôt que de
+     relire tout l'historique de toutes les habitudes pour n'en garder qu'une. */
+  const habitLogs = useLogsOfHabit(tracking.type === 'QUALITATIVE' ? tracking.habitId : undefined) ?? [];
 
   const pct = goalProgress(goal, {
     milestones: milestones ?? [],
