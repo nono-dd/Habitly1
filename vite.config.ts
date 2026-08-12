@@ -17,7 +17,9 @@ export default defineConfig({
   test: {
     // `.claude/` peut héberger des worktrees temporaires (copies du repo) :
     // sans cette exclusion, leurs tests seraient exécutés en double.
-    exclude: [...configDefaults.exclude, '**/.claude/**'],
+    // `e2e/` appartient à Playwright (vrai navigateur) : Vitest y verrait des
+    // `*.spec.ts` à lui et échouerait sur des imports @playwright/test.
+    exclude: [...configDefaults.exclude, '**/.claude/**', 'e2e/**'],
   },
   plugins: [
     react(),

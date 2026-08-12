@@ -26,6 +26,9 @@ jobs:
       - name: Installer les dépendances
         run: npm ci
 
+      - name: Linter
+        run: npm run lint
+
       - name: Vérifier les types
         run: npm run typecheck
 
@@ -34,3 +37,12 @@ jobs:
 
       - name: Build de production
         run: npm run build
+
+      # Mise en page : seul un vrai navigateur mesure une géométrie (jsdom rend
+      # des zéros). Chromium seul — ces invariants ne dépendent pas du moteur, et
+      # trois navigateurs tripleraient le temps de CI pour la même information.
+      - name: Installer Chromium (Playwright)
+        run: npx playwright install --with-deps chromium
+
+      - name: Tests de mise en page
+        run: npm run test:e2e

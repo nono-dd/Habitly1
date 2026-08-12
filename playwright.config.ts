@@ -1,0 +1,29 @@
+import { defineConfig, devices } from '@playwright/test';
+
+/**
+ * Tests de mise en page, en VRAI navigateur.
+ *
+ * Pourquoi pas Vitest : jsdom ne calcule aucune géométrie — `getBoundingClientRect`
+ * y rend toujours des zéros. Un cadre qui déborde de l'écran, une barre de
+ * navigation poussée hors du viewport ou une zone qui refuse de défiler passent
+ * donc au travers des types ET des 324 tests unitaires. C'est exactement ce qui
+ * s'est produit : il a fallu mesurer à la main dans un navigateur pour le voir.
+ *
+ * Sur le build de production (`preview`) et non le serveur de dev : c'est le CSS
+ * réellement livré (Tailwind purgé, minifié) qu'on veut mesurer.
+ */
+export default defineConfig({
+  testDir: './e2e',
+  // Les assertions portent sur des géométries stables ; un test qui échoue ici
+  // signale une vraie régression, pas une lenteur — inutile de le rejouer.
+  retries: 0,
+  reporter: process.env.CI ? 'github' : 'list',
+  use: { baseURL: 'http://localhost:4173' },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: {
+    command: 'npm run build && npm run preview -- --port 4173',
+    url: 'http://localhost:4173',
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+  },
+});
