@@ -12,6 +12,7 @@ import {
   type ChallengeStatus,
 } from '../../lib/challenges.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 /** Défis mensuels (« 20 jours de méditation en novembre ») — section de l'écran
  *  Objectifs. Création via un bottom sheet minimal, suppression au tap corbeille
@@ -96,12 +97,7 @@ function ChallengeCard({
   progress: ReturnType<typeof challengeProgress>;
 }) {
   const color = STATUS_COLOR[progress.status];
-
-  async function handleDelete() {
-    if (window.confirm(`Supprimer le défi « ${habitName} — ${monthLabel(challenge.month)} » ?`)) {
-      await deleteChallenge(challenge.id);
-    }
-  }
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
     <div className="flex flex-col gap-2.5 rounded-[18px] border border-line bg-surface px-[17px] py-[14px]">
@@ -120,12 +116,25 @@ function ChallengeCard({
             {STATUS_LABEL[progress.status]}
           </span>
           <button
-            onClick={() => void handleDelete()}
+            onClick={() => setConfirmDelete(true)}
             aria-label="Supprimer le défi"
             className="text-faint hover:text-muted"
           >
             <Icon name="trash" size={14} stroke={1.7} />
           </button>
+          {confirmDelete && (
+            <ConfirmDialog
+              title="Supprimer ce défi ?"
+              message={`« ${challenge.targetDays} jours de ${habitName} » (${monthLabel(challenge.month)}) sera définitivement supprimé. Tes check-ins, eux, ne sont pas touchés.`}
+              confirmLabel="Supprimer"
+              destructive
+              onConfirm={() => {
+                setConfirmDelete(false);
+                void deleteChallenge(challenge.id);
+              }}
+              onCancel={() => setConfirmDelete(false)}
+            />
+          )}
         </div>
       </div>
 
@@ -159,12 +168,16 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-8"
+      onClick={onClose}
+    >
+      {/* Feuille remontante en plein écran, dialogue centré dès que le cadre flotte. */}
       <div
-        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8"
+        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-[24px] sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line" />
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
         <div className="mb-4 text-base font-medium text-ink">Nouveau défi mensuel</div>
 
         <label className="mb-1.5 block text-xs text-faint" htmlFor="challenge-habit">

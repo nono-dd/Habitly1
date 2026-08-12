@@ -115,7 +115,7 @@ export function BadgesScreen() {
               <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
                 {group}
               </div>
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-3 gap-2.5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                 {items.map((badge) => (
                   <BadgeCard
                     key={badge.id}

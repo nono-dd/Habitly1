@@ -9,6 +9,9 @@ import { Icon } from '../ui/Icon.tsx';
 
 type Filter = 'all' | 'completion' | 'badge';
 
+/** Événements chargés par page (fil d'activité). */
+const PAGE_SIZE = 60;
+
 /** Écran Activité (Phase 2) : historique des check-ins et badges débloqués,
  *  regroupé par jour, filtrable par type d'événement. */
 export function ActivityScreen() {
@@ -16,21 +19,34 @@ export function ActivityScreen() {
   const logs = useAllLogs();
   const badges = useEarnedBadges();
   const [filter, setFilter] = useState<Filter>('all');
+  /** Fil paginé : l'historique peut compter des milliers d'événements, tous les
+   *  monter d'un coup coûte autant en calcul qu'en nœuds DOM. */
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
-  const feed = useMemo(() => {
-    if (!habits || !logs || !badges) return undefined;
-    return buildActivityFeed(habits, logs, badges, 60);
-  }, [habits, logs, badges]);
+  // Le filtre part AVEC la requête : filtrer la page déjà découpée ne chercherait
+  // que dans les `limit` événements les plus récents, et « Badges » paraîtrait
+  // vide dès que les check-ins récents saturent la page.
+  const { feed, hasMore } = useMemo(() => {
+    if (!habits || !logs || !badges) return { feed: undefined, hasMore: false };
+    // Un élément de plus que demandé : sa présence dit s'il reste du passé à charger.
+    const page = buildActivityFeed(
+      habits,
+      logs,
+      badges,
+      limit + 1,
+      filter === 'all' ? undefined : filter,
+    );
+    return { feed: page.slice(0, limit), hasMore: page.length > limit };
+  }, [habits, logs, badges, limit, filter]);
 
-  /** Items filtrés puis regroupés par jour métier. Regroupement GLOBAL par jour
-   *  (pas par runs contigus du feed trié) : un check-in rétroactif est saisi
-   *  aujourd'hui (ts récent) mais appartient à un jour passé — il doit rejoindre
-   *  le groupe de ce jour-là, pas couper « Aujourd'hui » en deux. */
+  /** Regroupement GLOBAL par jour métier (pas par runs contigus du feed trié) :
+   *  un check-in rétroactif est saisi aujourd'hui (ts récent) mais appartient à
+   *  un jour passé — il doit rejoindre le groupe de ce jour-là, pas couper
+   *  « Aujourd'hui » en deux. */
   const groups = useMemo(() => {
     if (!feed) return undefined;
-    const filtered = filter === 'all' ? feed : feed.filter((i) => i.kind === filter);
     const byDay = new Map<string, ActivityItem[]>();
-    for (const item of filtered) {
+    for (const item of feed) {
       const arr = byDay.get(item.day);
       if (arr) arr.push(item);
       else byDay.set(item.day, [item]);
@@ -38,7 +54,14 @@ export function ActivityScreen() {
     return [...byDay.entries()]
       .sort(([a], [b]) => (a < b ? 1 : -1))
       .map(([day, items]) => ({ day, items }));
-  }, [feed, filter]);
+  }, [feed]);
+
+  /** Changer de filtre repart de la première page : la profondeur atteinte sur
+   *  une nature d'événement n'a pas de sens pour une autre. */
+  function changeFilter(next: Filter) {
+    setFilter(next);
+    setLimit(PAGE_SIZE);
+  }
 
   return (
     <div>
@@ -46,13 +69,17 @@ export function ActivityScreen() {
         <h1 className="font-display text-[25px] font-semibold tracking-tight text-ink">Activité</h1>
         <div className="mt-0.5 text-[13px] text-muted">Ton historique de check-ins et badges</div>
         <div className="mt-3 inline-flex rounded-full border border-line bg-surface p-[3px]">
-          <FilterChip label="Tout" active={filter === 'all'} onClick={() => setFilter('all')} />
+          <FilterChip label="Tout" active={filter === 'all'} onClick={() => changeFilter('all')} />
           <FilterChip
             label="Check-ins"
             active={filter === 'completion'}
-            onClick={() => setFilter('completion')}
+            onClick={() => changeFilter('completion')}
           />
-          <FilterChip label="Badges" active={filter === 'badge'} onClick={() => setFilter('badge')} />
+          <FilterChip
+            label="Badges"
+            active={filter === 'badge'}
+            onClick={() => changeFilter('badge')}
+          />
         </div>
       </header>
 
@@ -66,22 +93,35 @@ export function ActivityScreen() {
               : 'Rien encore. Valide une habitude pour démarrer ton fil.'}
           </p>
         ) : (
-          groups.map((group) => (
-            <section key={group.day} className="mb-2">
-              <div className="mb-1 flex items-baseline gap-2 pt-2">
-                <span className="text-[13px] font-semibold text-ink">{dayLabel(group.day)}</span>
-                <span className="font-mono text-[10.5px] text-faint">
-                  {group.items.length} événement{group.items.length > 1 ? 's' : ''}
-                </span>
-              </div>
-              <div className="relative">
-                <div className="absolute bottom-[9px] left-[19px] top-[9px] w-px bg-line" />
-                {group.items.map((item) => (
-                  <ActivityRow key={item.key} item={item} />
-                ))}
-              </div>
-            </section>
-          ))
+          <>
+            {groups.map((group) => (
+              <section key={group.day} className="mb-2">
+                <div className="mb-1 flex items-baseline gap-2 pt-2">
+                  <span className="text-[13px] font-semibold text-ink">{dayLabel(group.day)}</span>
+                  <span className="font-mono text-[10.5px] text-faint">
+                    {group.items.length} événement{group.items.length > 1 ? 's' : ''}
+                  </span>
+                </div>
+                <div className="relative">
+                  <div className="absolute bottom-[9px] left-[19px] top-[9px] w-px bg-line" />
+                  {group.items.map((item) => (
+                    <ActivityRow key={item.key} item={item} />
+                  ))}
+                </div>
+              </section>
+            ))}
+
+            {hasMore ? (
+              <button
+                onClick={() => setLimit((l) => l + PAGE_SIZE)}
+                className="mt-3 w-full rounded-xl border border-dashed border-line py-3 text-sm font-medium text-muted hover:text-ink"
+              >
+                Charger plus
+              </button>
+            ) : (
+              <p className="mt-4 text-center text-[11px] text-faint">C’est le début de ton fil.</p>
+            )}
+          </>
         )}
       </div>
     </div>

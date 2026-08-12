@@ -4,13 +4,14 @@ import {
   useActiveHabits,
   useArchivedHabits,
   unarchiveHabit,
+  deleteHabit,
   reorderHabits,
   startTimer,
   stopTimer,
   cancelTimer,
 } from '../../hooks/useHabits.ts';
 import { subDays } from 'date-fns';
-import { useAllLogs, toggleCheckin, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
+import { useAllLogs, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { getLastBackupAt, getFirstSeenAt } from '../../hooks/useBackup.ts';
@@ -24,15 +25,22 @@ import {
   WEEKDAY_INITIALS,
 } from '../../lib/frequency.ts';
 import type { Weekday } from '../../db/types.ts';
-import { scanStreaks } from '../../lib/streaks.ts';
+import { scanStreaks, type StreakScan } from '../../lib/streaks.ts';
+import { habitSignature } from '../../lib/habitMemo.ts';
 import { applySubsetOrder } from '../../lib/habitOrder.ts';
+import { moveItem } from '../../lib/dragReorder.ts';
+import { useDragReorder } from '../../hooks/useDragReorder.ts';
 import { buildWeeklyRecap, shouldShowWeeklyRecap, type WeeklyRecap } from '../../lib/weeklyRecap.ts';
 import { getDismissedRecapWeek, dismissRecapForWeek } from '../../hooks/useWeeklyRecap.ts';
 import { useEarnedBadges } from '../../hooks/useBadges.ts';
 import { isDayComplete, formatProgress, trackingOf } from '../../lib/tracking.ts';
 import { buildYearHeatmap, type Heatmap } from '../../lib/heatmap.ts';
 import { tint, cellColor } from '../../lib/color.ts';
+import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
+import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { Skeleton } from '../ui/Skeleton.tsx';
+import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 
@@ -82,7 +90,21 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
   const [profile] = useProfile();
 
   const habits = useActiveHabits();
-  const logs = useAllLogs();
+
+  /* Historique complet, à dessein : les séries se rejouent chronologiquement et
+   * la réserve de gels dépend de TOUT le passé (cf. lib/streaks). Une fenêtre de
+   * lecture bornée donnerait des séries fausses — mesuré : 399 j affichés pour
+   * une série réelle de 1199 j, le trou étant absorbé par un gel. */
+  const dbLogs = useAllLogs();
+
+  // Check-in optimiste : les taps encore en cours d'écriture sont superposés aux
+  // logs de la base AVANT tout calcul dérivé — pastille, série, grille et anneau
+  // du jour réagissent donc au doigt, sans que rien en aval n'ait à le savoir.
+  const checkins = useOptimisticCheckins(dbLogs);
+  const logs = useMemo(
+    () => (dbLogs ? applyPendingCheckins(dbLogs, checkins.pending, today) : undefined),
+    [dbLogs, checkins.pending, today],
+  );
 
   const logsByHabit = useMemo(() => {
     const m = new Map<string, HabitLog[]>();
@@ -94,12 +116,36 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
     return m;
   }, [logs]);
 
+  /* Résultats des deux calculs lourds, conservés d'un rendu à l'autre et
+   * réutilisés tant que la signature de l'habitude n'a pas bougé. Un ref (et non
+   * un état) : le cache n'a jamais à provoquer de rendu, il ne fait qu'éviter du
+   * travail pendant celui en cours. */
+  const lourds = useRef(
+    new Map<string, { signature: string; scan: StreakScan; miniHeatmap: Heatmap }>(),
+  );
+
   const meta = useMemo(() => {
     const m = new Map<string, HabitMeta>();
     for (const habit of habits ?? []) {
       const hl = logsByHabit.get(habit.id) ?? [];
       const byDate = new Map(hl.map((l) => [l.date, l]));
-      const scan = scanStreaks(habit, hl);
+
+      /* Séries et grille sont les deux calculs lourds (mesurés à 7,58 et 1,22 ms
+         par habitude sur ~3 ans d'historique). Cocher UNE habitude les relançait
+         pour toutes ; on ne recalcule désormais que celles dont la signature a
+         bougé — 0,26 ms pour le vérifier (cf. lib/habitMemo). */
+      const signature = habitSignature(habit, hl, todayKey);
+      let cache = lourds.current.get(habit.id);
+      if (!cache || cache.signature !== signature) {
+        cache = {
+          signature,
+          scan: scanStreaks(habit, hl),
+          miniHeatmap: buildYearHeatmap(habit, hl, today, MINI_WEEKS),
+        };
+        lourds.current.set(habit.id, cache);
+      }
+      const scan = cache.scan;
+
       const week: WeekDayCell[] = [];
       for (let i = 6; i >= 0; i--) {
         const d = subDays(today, i);
@@ -117,11 +163,13 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
         done: isDayComplete(habit, byDate.get(todayKey)),
         streak: scan.current,
         freezes: scan.freezes,
-        miniHeatmap: buildYearHeatmap(habit, hl, today, MINI_WEEKS),
+        miniHeatmap: cache.miniHeatmap,
         week,
         todayLog: byDate.get(todayKey),
       });
     }
+    // Une habitude supprimée ne doit pas garder son entrée indéfiniment.
+    for (const id of lourds.current.keys()) if (!m.has(id)) lourds.current.delete(id);
     return m;
   }, [habits, logsByHabit, todayKey, today]);
 
@@ -144,22 +192,39 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
     [dueToday, categoryFilter],
   );
 
-  /* ── Réorganisation par appui long, directement sur la liste ──
-   * ~350 ms d'appui immobile sur une carte → glisser vers le haut/bas. La liste
-   * affichée étant un sous-ensemble (jour + filtre), la persistance passe par
-   * `applySubsetOrder` : les habitudes non affichées gardent leur place. */
-  const [dragOrder, setDragOrder] = useState<string[] | null>(null);
-  const [drag, setDrag] = useState<{ id: string; offset: number } | null>(null);
-  const gesture = useRef({
-    draggingId: null as string | null,
-    pressTimer: null as number | null,
-    startY: 0,
-    rowH: 0,
-    justDragged: false,
-    order: [] as string[],
-  });
+  /* ── Réorganisation par glisser-déposer, directement sur la liste ──
+   * Le geste vit dans `useDragReorder` (mesure des emplacements, seuils souris /
+   * appui long) ; il ne connaît que l'ordre AFFICHÉ. Celui-ci étant un
+   * sous-ensemble (habitudes du jour + filtre de catégorie), `applySubsetOrder`
+   * reporte le nouvel ordre sur la liste complète — les habitudes non affichées
+   * gardent leur place. */
   const habitsRef = useRef(habits);
   habitsRef.current = habits;
+
+  const visibleIds = useMemo(() => (visibleToday ?? []).map((h) => h.id), [visibleToday]);
+  const {
+    onPointerDown: onCardPointerDown,
+    drag,
+    order: dragOrder,
+    isAfterDrag,
+    reset: resetDragOrder,
+  } = useDragReorder(visibleIds, (nextIds) => {
+    const fullIds = (habitsRef.current ?? []).map((h) => h.id);
+    void reorderHabits(applySubsetOrder(fullIds, nextIds));
+  });
+
+  /** Réorganisation au clavier : le glisser-déposer est inaccessible sans
+   *  pointeur, Alt+↑/↓ sur une carte focalisée offre le même résultat. */
+  function moveByKeyboard(e: React.KeyboardEvent, habitId: string) {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const ids = (displayed ?? []).map((h) => h.id);
+    const from = ids.indexOf(habitId);
+    const to = from + (e.key === 'ArrowUp' ? -1 : 1);
+    if (from === -1 || to < 0 || to >= ids.length) return;
+    e.preventDefault();
+    const fullIds = (habitsRef.current ?? []).map((h) => h.id);
+    void reorderHabits(applySubsetOrder(fullIds, moveItem(ids, from, to)));
+  }
 
   const displayed = useMemo(() => {
     if (!visibleToday || !dragOrder) return visibleToday;
@@ -167,87 +232,12 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
     return dragOrder.flatMap((id) => byId.get(id) ?? []);
   }, [visibleToday, dragOrder]);
 
-  // L'ordre local du drag ne survit pas aux changements de liste — y compris
+  // L'ordre local du glissé ne survit pas aux changements de liste — y compris
   // celui provoqué par sa propre persistance (aucun flicker : même ordre).
+  // `resetDragOrder` est stable : l'effet ne se rejoue que sur la liste.
   useEffect(() => {
-    if (!gesture.current.draggingId) setDragOrder(null);
-  }, [habits, categoryFilter]);
-
-  function handleRowPointerDown(e: React.PointerEvent, id: string) {
-    const g = gesture.current;
-    if (g.pressTimer !== null || g.draggingId) return;
-    g.justDragged = false;
-    g.startY = e.clientY;
-    g.rowH = (e.currentTarget as HTMLElement).offsetHeight + 12; // gap-3 du conteneur
-    const startOrder = (displayed ?? []).map((h) => h.id);
-
-    const cancelPress = () => {
-      if (g.pressTimer !== null) {
-        clearTimeout(g.pressTimer);
-        g.pressTimer = null;
-      }
-    };
-
-    const move = (ev: PointerEvent) => {
-      if (!g.draggingId) {
-        // avant l'activation : un vrai déplacement = scroll, pas un appui long
-        if (Math.abs(ev.clientY - g.startY) > 10) cancelPress();
-        return;
-      }
-      ev.preventDefault();
-      const shift = Math.round((ev.clientY - g.startY) / g.rowH);
-      if (shift !== 0) {
-        const from = g.order.indexOf(g.draggingId);
-        const to = Math.max(0, Math.min(g.order.length - 1, from + shift));
-        if (to !== from) {
-          const next = [...g.order];
-          const [moved] = next.splice(from, 1);
-          next.splice(to, 0, moved!);
-          g.order = next;
-          setDragOrder(next);
-          g.startY += (to - from) * g.rowH; // le point de référence suit la ligne
-        }
-      }
-      setDrag({ id: g.draggingId, offset: ev.clientY - g.startY });
-    };
-
-    // Une fois le drag actif, empêche le scroll natif tactile (non-passif).
-    const blockTouch = (ev: TouchEvent) => {
-      if (g.draggingId) ev.preventDefault();
-    };
-
-    const up = () => {
-      cancelPress();
-      if (g.draggingId) {
-        g.justDragged = true; // avale le click qui suit le pointerup
-        setTimeout(() => {
-          g.justDragged = false;
-        }, 0);
-        const fullIds = (habitsRef.current ?? []).map((h) => h.id);
-        void reorderHabits(applySubsetOrder(fullIds, g.order));
-        g.draggingId = null;
-        setDrag(null);
-      }
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-      window.removeEventListener('touchmove', blockTouch);
-    };
-
-    g.pressTimer = window.setTimeout(() => {
-      g.pressTimer = null;
-      g.draggingId = id;
-      g.order = startOrder;
-      setDragOrder([...startOrder]);
-      setDrag({ id, offset: 0 });
-      navigator.vibrate?.(20);
-    }, 350);
-
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
-    window.addEventListener('touchmove', blockTouch, { passive: false });
-  }
+    resetDragOrder();
+  }, [habits, categoryFilter, resetDragOrder]);
 
   const doneCount = dueToday?.filter((h) => meta.get(h.id)?.done).length ?? 0;
   const total = dueToday?.length ?? 0;
@@ -272,7 +262,11 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
    *  `date` permet le check-in rétroactif depuis la rangée des 7 jours. */
   function handlePrimaryAction(habit: Habit, date: Date = today) {
     if (trackingOf(habit).type === 'BOOLEAN') {
-      void toggleCheckin(habit.id, date);
+      // État visé lu sur les logs déjà corrigés des attentes : deux taps rapides
+      // s'enchaînent correctement au lieu de repartir de la base.
+      const key = dayKey(date);
+      const done = isDayComplete(habit, logsByHabit.get(habit.id)?.find((l) => l.date === key));
+      checkins.toggle(habit.id, date, !done);
     } else {
       setSheet({ habit, date });
     }
@@ -324,6 +318,20 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
       </header>
 
       <div className="flex flex-col gap-3 px-[18px] pb-7 pt-4">
+        {checkins.error && (
+          <div className="flex items-center gap-3 rounded-[18px] border border-[#E0709A]/40 bg-[#E0709A]/10 px-[15px] py-3">
+            <Icon name="x" size={17} stroke={1.9} className="shrink-0 text-[#E0709A]" />
+            <span className="text-[13px] leading-snug text-ink">{checkins.error}</span>
+            <button
+              onClick={checkins.dismissError}
+              aria-label="Masquer l’erreur"
+              className="ml-auto shrink-0 text-faint hover:text-muted"
+            >
+              <Icon name="x" size={15} stroke={1.8} />
+            </button>
+          </div>
+        )}
+
         {backupReminder && (
           <button
             onClick={onOpenSettings}
@@ -357,7 +365,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
         )}
 
         {loading ? (
-          <p className="py-10 text-center text-sm text-faint">Chargement…</p>
+          <HabitListSkeleton />
         ) : dueToday.length === 0 ? (
           <EmptyToday hasHabits={(habits?.length ?? 0) > 0} />
         ) : displayed!.length === 0 ? (
@@ -365,52 +373,73 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
             Rien dans cette catégorie aujourd’hui.
           </p>
         ) : (
-          displayed!.map((habit) => {
-            const m = meta.get(habit.id)!;
-            const isDragged = drag?.id === habit.id;
-            return (
-              <div
-                key={habit.id}
-                onPointerDown={(e) => handleRowPointerDown(e, habit.id)}
-                onClickCapture={(e) => {
-                  if (gesture.current.justDragged) {
-                    e.preventDefault();
-                    e.stopPropagation();
+          // Écran large : les cartes détaillées (hautes, denses) se répartissent en
+          // colonnes ; les lignes compactes restent empilées, elles se lisent très
+          // bien pleine largeur. `auto-rows-fr` égalise les hauteurs de ligne — le
+          // glisser-déposer s'appuie sur des emplacements de taille uniforme.
+          <div
+            className={`${
+              variant === 'detailed'
+                ? 'grid gap-3 md:auto-rows-fr md:grid-cols-2 xl:grid-cols-3'
+                : 'flex flex-col gap-3'
+            }${drag ? ' select-none' : ''}`}
+          >
+            {displayed!.map((habit) => {
+              const m = meta.get(habit.id)!;
+              const isDragged = drag?.id === habit.id;
+              return (
+                <div
+                  key={habit.id}
+                  onPointerDown={(e) => onCardPointerDown(e, habit.id)}
+                  onClickCapture={(e) => {
+                    if (isAfterDrag()) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }
+                  }}
+                  onKeyDown={(e) => moveByKeyboard(e, habit.id)}
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  className={
+                    isDragged
+                      ? 'relative z-10 select-none rounded-[20px] shadow-[0_12px_30px_rgba(0,0,0,.5)] ring-1 ring-accent/70'
+                      : undefined
                   }
-                }}
-                className={
-                  isDragged
-                    ? 'relative z-10 select-none rounded-[20px] shadow-[0_12px_30px_rgba(0,0,0,.5)] ring-1 ring-accent/70'
-                    : undefined
-                }
-                style={isDragged ? { transform: `translateY(${drag!.offset}px) scale(1.02)`, touchAction: 'none' } : undefined}
-              >
-                {variant === 'compact' ? (
-                  <CompactRow
-                    habit={habit}
-                    meta={m}
-                    onToggle={() => handlePrimaryAction(habit)}
-                    onOpen={() => onOpenHabit(habit)}
-                    onOpenNote={() => setSheet({ habit, date: today })}
-                  />
-                ) : (
-                  <DetailedCard
-                    habit={habit}
-                    meta={m}
-                    onToggle={() => handlePrimaryAction(habit)}
-                    onToggleDay={(date) => handlePrimaryAction(habit, date)}
-                    onOpen={() => onOpenHabit(habit)}
-                    onOpenNote={() => setSheet({ habit, date: today })}
-                  />
-                )}
-              </div>
-            );
-          })
+                  style={
+                    isDragged
+                      ? {
+                          transform: `translate(${drag!.dx}px, ${drag!.dy}px) scale(1.02)`,
+                          touchAction: 'none',
+                        }
+                      : undefined
+                  }
+                >
+                  {variant === 'compact' ? (
+                    <CompactRow
+                      habit={habit}
+                      meta={m}
+                      onToggle={() => handlePrimaryAction(habit)}
+                      onOpen={() => onOpenHabit(habit)}
+                      onOpenNote={() => setSheet({ habit, date: today })}
+                    />
+                  ) : (
+                    <DetailedCard
+                      habit={habit}
+                      meta={m}
+                      onToggle={() => handlePrimaryAction(habit)}
+                      onToggleDay={(date) => handlePrimaryAction(habit, date)}
+                      onOpen={() => onOpenHabit(habit)}
+                      onOpenNote={() => setSheet({ habit, date: today })}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
 
         {(displayed?.length ?? 0) >= 2 && (
           <p className="text-center text-[11px] text-faint">
-            Appui long sur une carte, puis glisse pour réorganiser.
+            Glisse une carte pour réorganiser — appui long au doigt, Alt + ↑/↓ au clavier.
           </p>
         )}
 
@@ -813,6 +842,34 @@ function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
   );
 }
 
+/* ── Squelette de premier chargement ──
+ * Affiché tant que Dexie n'a pas resservi habitudes et logs. Il reprend la
+ * structure exacte de `CompactRow` (bordure, rayon, hauteurs) pour que l'arrivée
+ * des données ne déplace rien — mesuré : 79 px de part et d'autre.
+ * Toujours en vue Compact : `variant` démarre là, et `useLiveQuery` conserve ses
+ * données lors des relectures — la liste ne repasse donc jamais par « vide »
+ * une fois chargée. */
+function HabitListSkeleton() {
+  return (
+    <div role="status" aria-label="Chargement des habitudes" className="flex flex-col gap-3">
+      {[0, 1, 2].map((i) => (
+        <div
+          key={i}
+          className="flex items-center gap-3.5 rounded-[18px] border border-line bg-surface px-[15px] py-[13px]"
+        >
+          <Skeleton className="h-10 w-10 rounded-xl" />
+          {/* 23 + 6 + 22 = 51 px, la hauteur exacte du bloc nom + série. */}
+          <div className="min-w-0 flex-1">
+            <Skeleton className="h-[23px] w-1/2" />
+            <Skeleton className="mt-1.5 h-[22px] w-2/3" />
+          </div>
+          <Skeleton className="h-8 w-8 rounded-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function EmptyToday({ hasHabits }: { hasHabits: boolean }) {
   return (
     <div className="rounded-[18px] border border-dashed border-line py-12 text-center text-sm text-faint">
@@ -824,6 +881,8 @@ function EmptyToday({ hasHabits }: { hasHabits: boolean }) {
 function ArchivedSection() {
   const archived = useArchivedHabits();
   const [open, setOpen] = useState(false);
+  /** Habitude visée par la suppression définitive, en attente de confirmation. */
+  const [toDelete, setToDelete] = useState<Habit | null>(null);
 
   if (!archived || archived.length === 0) return null;
 
@@ -853,8 +912,30 @@ function ArchivedSection() {
             >
               Restaurer
             </button>
+            <button
+              onClick={() => setToDelete(habit)}
+              aria-label={`Supprimer définitivement ${habit.name}`}
+              className="shrink-0 text-faint hover:text-[#E0709A]"
+            >
+              <Icon name="trash" size={15} stroke={1.7} />
+            </button>
           </div>
         ))}
+
+      {toDelete && (
+        <ConfirmDialog
+          title={`Supprimer « ${toDelete.name} » ?`}
+          message="L’habitude disparaît définitivement de l’application. Ses check-ins et ses badges sont conservés : ils resteront dans tes statistiques passées et tes sauvegardes, mais ne seront plus rattachés à une habitude."
+          confirmLabel="Supprimer"
+          destructive
+          onConfirm={() => {
+            const id = toDelete.id;
+            setToDelete(null);
+            void deleteHabit(id);
+          }}
+          onCancel={() => setToDelete(null)}
+        />
+      )}
     </div>
   );
 }

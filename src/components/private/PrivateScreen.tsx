@@ -20,12 +20,14 @@ import {
 } from '../../hooks/usePrivateHabitLogs.ts';
 import { useVault } from '../../hooks/useVault.tsx';
 import { useToday } from '../../hooks/useToday.ts';
+import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
 import { exportPrivateBackup } from '../../hooks/usePrivateBackup.ts';
 import { getCurrentStreak } from '../../lib/streaks.ts';
 import { isDayComplete, formatProgress, trackingOf } from '../../lib/tracking.ts';
 import { describeFrequency, dayKey } from '../../lib/frequency.ts';
 import { tint } from '../../lib/color.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { Spinner } from '../ui/Spinner.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
 import { HabitForm } from '../habits/HabitForm.tsx';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
@@ -56,6 +58,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
   const logs = usePrivateLogs();
   const today = useToday();
   const todayKey = dayKey(today);
+  const exportAction = useAsyncAction();
 
   const logsByHabit = useMemo(() => {
     const m = new Map<string, HabitLog[]>();
@@ -183,11 +186,17 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
             de passe.
           </p>
           <button
-            onClick={() => void exportPrivateBackup()}
-            className="mt-3.5 rounded-xl border border-line px-4 py-2.5 text-sm font-medium text-ink"
+            onClick={() => exportAction.run(exportPrivateBackup)}
+            disabled={exportAction.busy}
+            aria-busy={exportAction.busy}
+            className="mt-3.5 inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-60"
           >
-            Exporter
+            {exportAction.busy && <Spinner size={14} />}
+            {exportAction.busy ? 'Export en cours…' : 'Exporter'}
           </button>
+          {exportAction.error && (
+            <p className="mt-3 text-[13px] text-[#E0709A]">{exportAction.error}</p>
+          )}
         </div>
       </div>
 

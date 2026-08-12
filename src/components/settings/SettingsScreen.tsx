@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { exportBackup, importBackup, getLastBackupAt } from '../../hooks/useBackup.ts';
@@ -13,8 +13,11 @@ import {
 } from '../../lib/validation.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
+import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { Spinner } from '../ui/Spinner.tsx';
+import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -35,6 +38,8 @@ type ImportState =
 export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsScreenProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [importState, setImportState] = useState<ImportState>({ status: 'idle' });
+  /** Fichier choisi, en attente de confirmation (l'import écrase tout). */
+  const [pendingImport, setPendingImport] = useState<File | null>(null);
   const [profile, saveProfile] = useProfile();
   // Brouillon local : on ne persiste que des valeurs valides (prénom/nom non
   // vides), sinon vider un champ relancerait l'onboarding au prochain démarrage.
@@ -43,6 +48,12 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
   const [birthDate, setBirthDate] = useState(profile?.birthDate ?? '');
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(getLastBackupAt);
   const storagePersisted = useStoragePersisted();
+  const exportAction = useAsyncAction();
+  /** Confirmation fugace du profil. Pas de spinner ici : l'enregistrement est
+   *  synchrone (localStorage) — un indicateur d'attente serait un mensonge. */
+  const [profileSaved, setProfileSaved] = useState(false);
+  const savedTimer = useRef<number | null>(null);
+  useEffect(() => () => window.clearTimeout(savedTimer.current ?? undefined), []);
 
   const today = useToday();
   const age = computeAge(birthDate || undefined, today);
@@ -65,6 +76,9 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         lastName: sanitizeText(nextLast, NAME_MAX_LENGTH),
         ...(nextBirth ? { birthDate: nextBirth } : {}),
       });
+      setProfileSaved(true);
+      window.clearTimeout(savedTimer.current ?? undefined);
+      savedTimer.current = window.setTimeout(() => setProfileSaved(false), 1800);
     }
   }
 
@@ -73,16 +87,14 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
     setLastBackupAt(getLastBackupAt());
   }
 
-  async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = ''; // permet de resélectionner le même fichier ensuite
-    if (!file) return;
+    if (file) setPendingImport(file);
+  }
 
-    const confirmed = window.confirm(
-      'Importer ce fichier va remplacer toutes tes habitudes, check-ins, badges, objectifs et défis actuels. Cette action est irréversible. Continuer ?',
-    );
-    if (!confirmed) return;
-
+  async function runImport(file: File) {
+    setPendingImport(null);
     setImportState({ status: 'busy' });
     try {
       const summary = await importBackup(file);
@@ -117,6 +129,15 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           <div className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Icon name="user" size={16} stroke={1.8} />
             Profil
+            {profileSaved && (
+              <span
+                role="status"
+                className="ml-auto inline-flex items-center gap-1 text-[11.5px] font-medium text-accent"
+              >
+                <Icon name="check" size={12} stroke={2.4} />
+                Enregistré
+              </span>
+            )}
           </div>
           <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
             Ton prénom apparaît dans la salutation de l'accueil.
@@ -178,11 +199,17 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             Utile avant de changer de navigateur ou d'appareil.
           </p>
           <button
-            onClick={() => void handleExport()}
-            className="mt-3.5 rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-frame"
+            onClick={() => exportAction.run(handleExport)}
+            disabled={exportAction.busy}
+            aria-busy={exportAction.busy}
+            className="mt-3.5 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-frame disabled:opacity-60"
           >
-            Exporter
+            {exportAction.busy && <Spinner size={14} />}
+            {exportAction.busy ? 'Export en cours…' : 'Exporter'}
           </button>
+          {exportAction.error && (
+            <p className="mt-3 text-[13px] text-[#E0709A]">{exportAction.error}</p>
+          )}
           <p className="mt-3 text-[12px] text-faint">
             {lastBackupAt
               ? `Dernière sauvegarde : ${format(new Date(lastBackupAt), 'd MMMM yyyy', { locale: fr })}`
@@ -199,17 +226,29 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           <button
             onClick={() => fileInput.current?.click()}
             disabled={importState.status === 'busy'}
-            className="mt-3.5 rounded-xl border border-line px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-50"
+            aria-busy={importState.status === 'busy'}
+            className="mt-3.5 inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-50"
           >
+            {importState.status === 'busy' && <Spinner size={14} />}
             {importState.status === 'busy' ? 'Import en cours…' : 'Choisir un fichier'}
           </button>
           <input
             ref={fileInput}
             type="file"
             accept="application/json"
-            onChange={(e) => void handleFileSelected(e)}
+            onChange={handleFileSelected}
             className="hidden"
           />
+          {pendingImport && (
+            <ConfirmDialog
+              title="Remplacer toutes tes données ?"
+              message={`« ${pendingImport.name} » va écraser tes habitudes, check-ins, badges, objectifs et défis actuels. Cette action est irréversible — exporte une sauvegarde d’abord si tu as un doute.`}
+              confirmLabel="Remplacer"
+              destructive
+              onConfirm={() => void runImport(pendingImport)}
+              onCancel={() => setPendingImport(null)}
+            />
+          )}
           {importState.status === 'done' && (
             <p className="mt-3 text-[13px] text-accent">{importState.summary}</p>
           )}

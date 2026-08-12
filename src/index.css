@@ -13,7 +13,12 @@
   --color-accent: #7c8bff;
   --color-ink: #f4f4f6;
   --color-muted: #a5a7ae;
-  --color-faint: #6e7079;
+  /* Éclairci depuis le #6E7079 de la maquette : celui-ci ne donnait que 3,34:1
+     sur `surface`, sous le seuil WCAG AA (4,5:1) alors qu'il porte tout le texte
+     secondaire en 11-13px. #848691 garde la tonalité et atteint 4,55:1 sur
+     `surface`, 5:1 sur `frame`, 5,37:1 sur `bg` — et reste nettement en retrait
+     de `muted` (6,86:1), donc la hiérarchie visuelle tient. */
+  --color-faint: #848691;
   --color-ring-empty: #3a3f4a;
 
   --font-sans: "DM Sans", system-ui, sans-serif;
@@ -51,6 +56,29 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+/* Mouvement réduit (WCAG 2.3.3) : l'app anime à chaque geste — fondu montant au
+   changement d'écran, `pop` à la validation, pulsation des squelettes, rotation
+   des spinners. Sous ce réglage système, tout est ramené à l'instantané. Aucune
+   information n'est perdue : les spinners sont doublés d'un libellé (« Export en
+   cours… ») et les squelettes gardent leur forme. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Navigation clavier : anneau de focus visible partout. `:focus-visible` ne se
+   déclenche pas au clic pointeur — le rendu à la souris reste celui du design.
+   Règle hors `@layer` : elle l'emporte donc sur les `outline-none` de Tailwind. */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 /* Masque les scrollbars dans les zones défilantes (cf. .scrollarea du design). */

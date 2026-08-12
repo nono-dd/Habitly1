@@ -78,20 +78,24 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
             Aucun objectif. Touche « Nouvel objectif » pour commencer.
           </div>
         ) : (
-          goals.map((goal) => {
-            const habit = goal.tracking.type === 'QUALITATIVE' ? habitsById.get(goal.tracking.habitId) : undefined;
-            const habitLogs = habit ? logsByHabit.get(habit.id) ?? [] : [];
-            const pct = goalProgress(goal, {
-              milestones: milestonesByGoal.get(goal.id) ?? [],
-              measurements: measurementsByGoal.get(goal.id) ?? [],
-              habit,
-              habitLogs,
-              today,
-            });
-            return (
-              <GoalCard key={goal.id} goal={goal} pct={pct} today={today} onOpen={() => onOpenGoal(goal)} />
-            );
-          })
+          // Cadre élargi (md) : les fiches d'objectif passent sur deux colonnes ;
+          // le reste de l'écran (création, défis, terminés) garde la pleine largeur.
+          <div className="grid gap-3 md:grid-cols-2">
+            {goals.map((goal) => {
+              const habit = goal.tracking.type === 'QUALITATIVE' ? habitsById.get(goal.tracking.habitId) : undefined;
+              const habitLogs = habit ? logsByHabit.get(habit.id) ?? [] : [];
+              const pct = goalProgress(goal, {
+                milestones: milestonesByGoal.get(goal.id) ?? [],
+                measurements: measurementsByGoal.get(goal.id) ?? [],
+                habit,
+                habitLogs,
+                today,
+              });
+              return (
+                <GoalCard key={goal.id} goal={goal} pct={pct} today={today} onOpen={() => onOpenGoal(goal)} />
+              );
+            })}
+          </div>
         )}
 
         <button

@@ -76,6 +76,23 @@ export async function unarchiveHabit(id: string): Promise<void> {
   await awardGlobal();
 }
 
+/**
+ * Supprime définitivement une habitude — et ELLE SEULE.
+ *
+ * Ses check-ins et ses badges restent en base : les `EarnedBadge` sont
+ * append-only (cf. CLAUDE.md), et effacer l'historique reviendrait à réécrire le
+ * passé — le fil d'activité et les compteurs d'une année changeraient
+ * rétroactivement parce qu'on a fait le ménage aujourd'hui.
+ *
+ * Les données ainsi orphelines sont ignorées partout où elles n'ont plus de sens
+ * (le fil saute les logs sans habitude, les défis et badges affichent
+ * « Habitude supprimée »), et restent incluses dans les sauvegardes.
+ */
+export async function deleteHabit(id: string): Promise<void> {
+  await db.habits.delete(id);
+  await awardGlobal();
+}
+
 /** Démarre un chronomètre pour une habitude `QUANTITY` en mode `timer`. */
 export async function startTimer(habitId: string): Promise<void> {
   await db.habits.update(habitId, { activeTimerStartedAt: new Date().toISOString() });

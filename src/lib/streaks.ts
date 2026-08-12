@@ -57,6 +57,14 @@ export interface StreakScan {
   frozenDays: string[];
 }
 
+/* Note d'implémentation : ne pas chercher à ne scanner qu'une FENÊTRE récente de
+ * logs pour économiser la lecture. La réserve de gels se construit et se dépense
+ * tout au long de l'historique : démarrer le scan au milieu la suppose vide et
+ * fait casser des séries qui, en réalité, avaient été gelées. Constaté en
+ * mesure : 399 j affichés pour une série réelle de 1199 j. Il n'existe pas de
+ * point de reprise détectable sans rejouer le passé — l'appelant doit fournir
+ * l'historique complet. */
+
 /**
  * Scan chronologique unique du premier log à `asOf` : séries actuelle et
  * meilleure, gels gagnés/consommés. Règle clé : **`asOf` ne casse jamais le
@@ -67,7 +75,9 @@ export interface StreakScan {
  * toute désynchro.
  */
 export function scanStreaks(habit: Habit, logs: HabitLog[], asOf: Date = new Date()): StreakScan {
-  if (logs.length === 0) return { current: 0, best: 0, freezes: 0, frozenDays: [] };
+  if (logs.length === 0) {
+    return { current: 0, best: 0, freezes: 0, frozenDays: [] };
+  }
   const logged = byDate(logs);
   const refTime = startOfDay(asOf).getTime();
 

@@ -4,36 +4,85 @@ import {
   createHabit,
   updateHabit,
   archiveHabit,
+  deleteHabit,
   type HabitDraft,
 } from './hooks/useHabits.ts';
 import { createGoal, updateGoal, setGoalStatus, type GoalDraft } from './hooks/useGoals.ts';
 import { HomeScreen } from './components/checkin/HomeScreen.tsx';
-import { HabitForm } from './components/habits/HabitForm.tsx';
 import { HabitDetail } from './components/detail/HabitDetail.tsx';
 import { BadgesScreen } from './components/badges/BadgesScreen.tsx';
 import { ActivityScreen } from './components/activity/ActivityScreen.tsx';
-import { SettingsScreen } from './components/settings/SettingsScreen.tsx';
-import { PrivateGate } from './components/private/PrivateGate.tsx';
-import { PrivateScreen } from './components/private/PrivateScreen.tsx';
 import { GoalsScreen } from './components/goals/GoalsScreen.tsx';
-import { GoalForm } from './components/goals/GoalForm.tsx';
-import { BottomNav, type TabbedScreen } from './components/layout/BottomNav.tsx';
+import { BottomNav } from './components/layout/BottomNav.tsx';
+import { SideNav } from './components/layout/SideNav.tsx';
+import type { TabbedScreen } from './components/layout/tabs.ts';
 import { OnboardingScreen } from './components/onboarding/OnboardingScreen.tsx';
 import { useProfile } from './hooks/useProfile.ts';
 import { useBackButton } from './hooks/useBackButton.ts';
 import { useReminders } from './hooks/useReminders.ts';
 import { useTimerAutoStop } from './hooks/useTimerAutoStop.ts';
+import { useWriteErrors } from './hooks/useWriteErrors.ts';
+import { Icon } from './components/ui/Icon.tsx';
+import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 
-// Stats et le détail d'objectif chargent Recharts (lourd) → chargés à la
-// demande, hors du bundle initial.
+/* ── Écrans chargés à la demande ──
+ * Le bundle initial ne doit porter que le chemin courant : ouvrir l'app, voir
+ * ses habitudes, cocher. Tout le reste arrive au premier usage.
+ * - Stats et détail d'objectif tirent Recharts (lourd) ;
+ * - la section privée embarque la crypto du coffre (PBKDF2, chiffrement) alors
+ *   que la plupart des sessions ne l'ouvrent jamais ;
+ * - formulaires et réglages ne servent qu'à la création/édition, pas au
+ *   check-in quotidien. */
 const StatsScreen = lazy(() =>
   import('./components/stats/StatsScreen.tsx').then((m) => ({ default: m.StatsScreen })),
 );
 const GoalDetailScreen = lazy(() =>
   import('./components/goals/GoalDetailScreen.tsx').then((m) => ({ default: m.GoalDetailScreen })),
 );
+const HabitForm = lazy(() =>
+  import('./components/habits/HabitForm.tsx').then((m) => ({ default: m.HabitForm })),
+);
+const GoalForm = lazy(() =>
+  import('./components/goals/GoalForm.tsx').then((m) => ({ default: m.GoalForm })),
+);
+const SettingsScreen = lazy(() =>
+  import('./components/settings/SettingsScreen.tsx').then((m) => ({ default: m.SettingsScreen })),
+);
+const PrivateGate = lazy(() =>
+  import('./components/private/PrivateGate.tsx').then((m) => ({ default: m.PrivateGate })),
+);
+const PrivateScreen = lazy(() =>
+  import('./components/private/PrivateScreen.tsx').then((m) => ({ default: m.PrivateScreen })),
+);
 
 type Screen = TabbedScreen | 'detail' | 'form' | 'settings' | 'private' | 'goalDetail' | 'goalForm';
+
+/**
+ * Cadre de l'application, commun à l'onboarding et à l'app.
+ *
+ * Bord à bord sur TOUTES les tailles d'écran : c'est l'app, pas la maquette d'un
+ * téléphone posée sur un fond. Plus de cadre flottant, donc ni rayon, ni bordure,
+ * ni ombre — à ras des bords, ils ne dessineraient qu'une découpe arbitraire.
+ *
+ * Les `env(safe-area-inset-*)` (actifs grâce à `viewport-fit=cover`, cf.
+ * index.html) contournent l'encoche. Les insets HORIZONTAUX comptent désormais :
+ * ils valent 0 en portrait mais ~44 px en paysage sur un téléphone à encoche —
+ * largeur à laquelle on est déjà au-delà de `sm`, donc sans gouttière pour
+ * absorber la découpe. Le bas est traité par la barre de navigation elle-même
+ * (cf. BottomNav). Sur un écran sans découpe, tout vaut 0 : aucun effet.
+ *
+ * `h-full`/`w-full` et NON des dimensions en `vh`/`vw` : l'enveloppe (`h-dvh`)
+ * porte déjà la taille de l'écran. Une hauteur en `vh` ignorait le padding de
+ * l'enveloppe — cadre + padding dépassaient le viewport, qui se mettait à défiler
+ * derrière la zone défilante interne (mesuré : 6 px de trop en 1280×720).
+ *
+ * La largeur de LECTURE n'est pas portée par le cadre mais par la colonne de
+ * contenu (cf. `narrowColumn` plus bas) : le fond va d'un bord à l'autre, le texte
+ * garde une longueur de ligne lisible.
+ */
+const FRAME_BASE =
+  'relative flex h-full w-full flex-col overflow-hidden bg-frame ' +
+  'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]';
 
 /** Raccourci PWA (cf. `shortcuts` du manifeste) : `/?action=new` démarre
  *  directement sur le formulaire de création d'habitude. */
@@ -82,6 +131,10 @@ export default function App() {
     }
   }
 
+  // Filet des écritures « feu et oubli » (cf. useWriteErrors) : monté ici pour
+  // couvrir tous les écrans.
+  const writeErrors = useWriteErrors();
+
   useBackButton(screen, screen === 'home', goBack);
   // Actifs sur tous les écrans : rappels d'habitudes et arrêt auto des chronos.
   useReminders();
@@ -118,6 +171,14 @@ export default function App() {
 
   async function handleArchive() {
     if (editing) await archiveHabit(editing.id);
+    setEditing(null);
+    setDetail(null);
+    setScreen('home');
+  }
+
+  /** Suppression définitive : check-ins et badges sont conservés (cf. deleteHabit). */
+  async function handleDelete() {
+    if (editing) await deleteHabit(editing.id);
     setEditing(null);
     setDetail(null);
     setScreen('home');
@@ -169,92 +230,163 @@ export default function App() {
   const showTabbed =
     screen === 'home' || screen === 'stats' || screen === 'goals' || screen === 'badges' || screen === 'activity';
 
+  /** Colonne de lecture sur grand écran : les écrans de saisie (formulaires,
+   *  réglages) restent étroits — un champ de 850 px ne se lit pas — alors que les
+   *  listes et tableaux de bord exploitent toute la largeur disponible. */
+  const narrowColumn =
+    screen === 'form' || screen === 'goalForm' || screen === 'settings' || screen === 'private';
+
   if (!profile) {
     return (
-      <div className="flex min-h-full w-full items-center justify-center bg-[radial-gradient(120%_80%_at_50%_-10%,#15171F_0%,#0B0D11_60%)] p-5">
-        <div className="relative flex h-[min(880px,94vh)] w-[420px] max-w-full flex-col overflow-hidden rounded-[34px] border border-line-soft bg-frame shadow-[0_30px_80px_rgba(0,0,0,.55)]">
-          <div className="scrollarea flex-1 animate-fadeup overflow-y-auto overflow-x-hidden">
-            <OnboardingScreen onDone={saveProfile} />
-          </div>
+      <div className="h-dvh w-full overflow-hidden">
+        <div className={FRAME_BASE}>
+          <main className="scrollarea flex-1 animate-fadeup overflow-y-auto overflow-x-hidden">
+            {/* Le fond va d'un bord à l'autre, le formulaire non : étiré sur toute
+                la largeur d'un écran de bureau, il deviendrait illisible.
+                `h-full` : hauteur définie, sans quoi le `min-h-full` qui centre
+                verticalement le formulaire retomberait à zéro. */}
+            <div className="mx-auto h-full w-full max-w-[440px]">
+              <OnboardingScreen onDone={saveProfile} />
+            </div>
+          </main>
         </div>
       </div>
     );
   }
 
+  /* Enveloppe : `h-dvh` + `overflow-hidden` — elle fait exactement la hauteur de
+     l'écran (`dvh` suit la barre d'URL rétractable des navigateurs mobiles) et ne
+     défile jamais. Tout le défilement a lieu dans `<main>`, une seule zone, sur
+     toutes les tailles d'écran. */
   return (
-    <div className="flex min-h-full w-full items-center justify-center bg-[radial-gradient(120%_80%_at_50%_-10%,#15171F_0%,#0B0D11_60%)] p-5">
-      <div className="relative flex h-[min(880px,94vh)] w-[420px] max-w-full flex-col overflow-hidden rounded-[34px] border border-line-soft bg-frame shadow-[0_30px_80px_rgba(0,0,0,.55)]">
-        {/* `key={screen}` : remonte la zone défilante à chaque changement d'écran —
-            le scroll repart en haut et l'entrée en fondu (fadeup) est rejouée. */}
-        <div key={screen} className="scrollarea flex-1 animate-fadeup overflow-y-auto overflow-x-hidden">
-          {screen === 'home' && (
-            <HomeScreen onOpenHabit={openDetail} onOpenSettings={() => setScreen('settings')} />
-          )}
+    <div className="h-dvh w-full overflow-hidden">
+      {/* Jusqu'à `lg` : une seule colonne, navigation en bas (zone du pouce).
+          ≥ lg : le rail latéral prend le relais, d'où le passage en ligne. */}
+      <div className={`${FRAME_BASE} lg:flex-row`}>
+        <SideNav
+          current={showTabbed ? (screen as TabbedScreen) : null}
+          onNavigate={(s) => setScreen(s)}
+          onCreate={screen === 'goals' ? openGoalCreate : openCreate}
+          onOpenSettings={() => setScreen('settings')}
+          settingsActive={screen === 'settings'}
+          firstName={profile.firstName}
+        />
 
-          {screen === 'detail' && detail && (
-            <HabitDetail
-              habit={detail}
-              onBack={goBack}
-              onEdit={openEdit}
-            />
-          )}
-
-          {screen === 'form' && (
-            <HabitForm
-              {...(editing ? { habit: editing, onArchive: handleArchive } : {})}
-              onSubmit={handleSubmit}
-              onCancel={goBack}
-            />
-          )}
-
-          {screen === 'stats' && (
-            <Suspense
-              fallback={<p className="py-16 text-center text-sm text-faint">Chargement…</p>}
+        {/* `min-h-0` (et `min-w-0` pour la colonne large) : sans lui, la taille
+            minimale automatique d'un élément flex vaut la hauteur de son CONTENU.
+            La colonne débordait alors du cadre, qui la rognait (`overflow-hidden`)
+            — sur téléphone la barre de navigation partait sous l'écran et `<main>`
+            ne défilait plus du tout, faute d'être borné. `<main>` échappe à la
+            règle grâce à son `overflow-y-auto`, pas cette colonne intermédiaire. */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* `key={screen}` : remonte la zone défilante à chaque changement d'écran —
+              le scroll repart en haut et l'entrée en fondu (fadeup) est rejouée. */}
+          {/* `<main>` : point de saut du lecteur d'écran, qui n'a sinon aucun moyen
+              d'atteindre le contenu sans retraverser la navigation à chaque écran. */}
+          <main
+            key={screen}
+            className="scrollarea flex-1 animate-fadeup overflow-y-auto overflow-x-hidden"
+          >
+            {/* Seule barrière de largeur de l'app depuis que le cadre va d'un bord
+                à l'autre : les plafonds `md` reprennent la largeur qu'avait le
+                cadre à cette taille (720 px), pour que le passage au bord à bord
+                n'étire pas les listes sur une tablette. */}
+            <div
+              className={`mx-auto w-full ${
+                narrowColumn
+                  ? 'md:max-w-[620px]'
+                  : 'md:max-w-[720px] lg:max-w-[900px] xl:max-w-[1000px]'
+              }`}
             >
-              <StatsScreen />
-            </Suspense>
+              {/* Frontière d'erreur PAR ÉCRAN, hors de la navigation : un écran qui
+                  casse n'emporte plus l'app entière. `key={screen}` la réarme au
+                  changement d'onglet — sinon l'erreur survivrait à la navigation.
+                  Une seule frontière de suspense pour tous les écrans différés. */}
+              <ErrorBoundary key={screen} variant="ecran">
+                <Suspense
+                  fallback={<p className="py-16 text-center text-sm text-faint">Chargement…</p>}
+                >
+              {screen === 'home' && (
+                <HomeScreen onOpenHabit={openDetail} onOpenSettings={() => setScreen('settings')} />
+              )}
+
+              {screen === 'detail' && detail && (
+                <HabitDetail habit={detail} onBack={goBack} onEdit={openEdit} />
+              )}
+
+              {screen === 'form' && (
+                <HabitForm
+                  {...(editing
+                    ? { habit: editing, onArchive: handleArchive, onDelete: handleDelete }
+                    : {})}
+                  onSubmit={handleSubmit}
+                  onCancel={goBack}
+                />
+              )}
+
+              {screen === 'stats' && <StatsScreen />}
+              {screen === 'badges' && <BadgesScreen />}
+              {screen === 'activity' && <ActivityScreen />}
+
+              {screen === 'settings' && (
+                <SettingsScreen
+                  onBack={goBack}
+                  onImported={handleImported}
+                  onOpenPrivate={() => setScreen('private')}
+                />
+              )}
+
+              {screen === 'private' && (
+                <PrivateGate onBack={goBack}>
+                  <PrivateScreen onBack={goBack} />
+                </PrivateGate>
+              )}
+
+              {screen === 'goals' && (
+                <GoalsScreen onOpenGoal={openGoalDetail} onCreate={openGoalCreate} />
+              )}
+
+              {screen === 'goalDetail' && goalDetail && (
+                <GoalDetailScreen goal={goalDetail} onBack={goBack} onEdit={openGoalEdit} />
+              )}
+
+              {screen === 'goalForm' && (
+                <GoalForm
+                  {...(editingGoal ? { goal: editingGoal, onAbandon: handleAbandonGoal } : {})}
+                  onSubmit={handleGoalSubmit}
+                  onCancel={goBack}
+                />
+              )}
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          </main>
+
+          {writeErrors.message && (
+            <div
+              role="alert"
+              className="flex shrink-0 items-center gap-3 border-t border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-3"
+            >
+              <Icon name="x" size={16} stroke={1.9} className="shrink-0 text-[#E0709A]" />
+              <span className="text-[12.5px] leading-snug text-ink">{writeErrors.message}</span>
+              <button
+                onClick={writeErrors.dismiss}
+                aria-label="Masquer l’alerte"
+                className="ml-auto shrink-0 text-faint hover:text-muted"
+              >
+                <Icon name="x" size={15} stroke={1.8} />
+              </button>
+            </div>
           )}
-          {screen === 'badges' && <BadgesScreen />}
-          {screen === 'activity' && <ActivityScreen />}
 
-          {screen === 'settings' && (
-            <SettingsScreen
-              onBack={goBack}
-              onImported={handleImported}
-              onOpenPrivate={() => setScreen('private')}
-            />
-          )}
-
-          {screen === 'private' && (
-            <PrivateGate onBack={goBack}>
-              <PrivateScreen onBack={goBack} />
-            </PrivateGate>
-          )}
-
-          {screen === 'goals' && <GoalsScreen onOpenGoal={openGoalDetail} onCreate={openGoalCreate} />}
-
-          {screen === 'goalDetail' && goalDetail && (
-            <Suspense fallback={<p className="py-16 text-center text-sm text-faint">Chargement…</p>}>
-              <GoalDetailScreen goal={goalDetail} onBack={goBack} onEdit={openGoalEdit} />
-            </Suspense>
-          )}
-
-          {screen === 'goalForm' && (
-            <GoalForm
-              {...(editingGoal ? { goal: editingGoal, onAbandon: handleAbandonGoal } : {})}
-              onSubmit={handleGoalSubmit}
-              onCancel={goBack}
+          {showTabbed && (
+            <BottomNav
+              current={screen}
+              onNavigate={(s) => setScreen(s)}
+              onCreate={screen === 'goals' ? openGoalCreate : openCreate}
             />
           )}
         </div>
-
-        {showTabbed && (
-          <BottomNav
-            current={screen}
-            onNavigate={(s) => setScreen(s)}
-            onCreate={screen === 'goals' ? openGoalCreate : openCreate}
-          />
-        )}
       </div>
     </div>
   );

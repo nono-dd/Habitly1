@@ -121,14 +121,16 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-8"
       onClick={onClose}
     >
+      {/* Feuille remontante tant que l'app remplit l'écran ; dès que le cadre flotte
+          (≥ sm), une feuille collée au bas du viewport en serait détachée → dialogue centré. */}
       <div
-        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8"
+        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-[24px] sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line" />
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
 
         <div className="mb-4 flex items-center gap-3">
           <span

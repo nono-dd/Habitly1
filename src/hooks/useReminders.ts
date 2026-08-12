@@ -3,6 +3,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dueReminders, reminderKey, pruneNotifiedKeys } from '../lib/reminders.ts';
+import { dayKey } from '../lib/frequency.ts';
+import { useLogsOn } from './useHabitLogs.ts';
+import { useToday } from './useToday.ts';
 
 /**
  * Déclenchement des rappels par habitude (cf. lib/reminders pour la logique
@@ -35,7 +38,11 @@ async function showReminderNotification(title: string, options: NotificationOpti
 
 export function useReminders(): void {
   const habits = useLiveQuery(() => db.habits.toArray(), []);
-  const logs = useLiveQuery(() => db.habitLogs.toArray(), []);
+  // Ce hook est monté sur TOUS les écrans, et `useLiveQuery` rejoue sa requête à
+  // chaque écriture : s'abonner à toute la table ferait relire l'historique
+  // complet à chaque check-in. `dueReminders` ne consulte que le log du jour.
+  const today = useToday();
+  const logs = useLogsOn(dayKey(today));
 
   useEffect(() => {
     if (!habits || !logs) return;

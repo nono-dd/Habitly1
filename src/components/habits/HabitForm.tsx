@@ -24,17 +24,20 @@ import {
 } from '../../constants/habitOptions.ts';
 import { requestReminderPermission } from '../../hooks/useReminders.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
+import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 interface HabitFormProps {
   /** Habitude à éditer ; absent = création. */
   habit?: Habit;
   onSubmit: (draft: HabitDraft) => void | Promise<void>;
   onArchive?: () => void | Promise<void>;
+  /** Suppression définitive (édition uniquement, cf. `deleteHabit`). */
+  onDelete?: () => void | Promise<void>;
   onCancel: () => void;
 }
 
 /** Écran plein page de création / édition d'une habitude (cf. design « Create »). */
-export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormProps) {
+export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: HabitFormProps) {
   const [name, setName] = useState(habit?.name ?? '');
   const [icon, setIcon] = useState<IconName>((habit?.icon as IconName) ?? DEFAULT_ICON);
   const [color, setColor] = useState(habit?.color ?? DEFAULT_COLOR);
@@ -61,6 +64,11 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
   );
   const [category, setCategory] = useState(habit?.category ?? '');
   const [reminderTime, setReminderTime] = useState(habit?.reminderTime ?? '');
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Le message « nom requis » n'apparaît qu'après une tentative d'envoi ou une
+   *  sortie du champ : reprocher un champ vide avant toute frappe est hostile. */
+  const [nameTouched, setNameTouched] = useState(false);
 
   // Catégories proposées : la liste prédéfinie, complétée par celles déjà
   // utilisées sur d'autres habitudes (les personnalisées restent à un tap).
@@ -86,6 +94,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
     isQuantity && (!(isTimer || unit.trim().length > 0) || !Number.isFinite(targetNum));
 
   const canSubmit = trimmed.length > 0 && !daysInvalid && !quantityInvalid;
+  const nameMissing = nameTouched && trimmed.length === 0;
 
   const previewFreq: Frequency = isCustom ? { type: 'SPECIFIC_DAYS', days } : { type: 'DAILY' };
 
@@ -96,7 +105,14 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
   }
 
   function handleSubmit() {
-    if (!canSubmit) return;
+    // Bouton laissé actif : un « Enregistrer » grisé sans explication ne dit pas
+    // ce qui manque (et n'est ni focalisable ni annoncé). On valide au clic et on
+    // affiche les messages.
+    if (!canSubmit) {
+      setNameTouched(true);
+      document.getElementById('habit-nom')?.focus();
+      return;
+    }
     const frequency: Frequency = isCustom
       ? { type: 'SPECIFIC_DAYS', days }
       : { type: 'DAILY' };
@@ -131,8 +147,8 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
         </div>
         <button
           onClick={handleSubmit}
-          disabled={!canSubmit}
-          className="px-2.5 py-2 text-[13px] font-semibold text-accent disabled:opacity-40"
+          aria-disabled={!canSubmit}
+          className={`px-2.5 py-2 text-[13px] font-semibold text-accent ${canSubmit ? '' : 'opacity-40'}`}
         >
           Enregistrer
         </button>
@@ -161,15 +177,26 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
         </div>
 
         {/* Nom */}
-        <Field label="Nom">
+        <Field label="Nom" htmlFor="habit-nom">
           <input
+            id="habit-nom"
             value={name}
             maxLength={HABIT_NAME_MAX_LENGTH}
             onChange={(e) => setName(e.target.value)}
+            onBlur={() => setNameTouched(true)}
             placeholder="ex. Méditation du matin"
             autoFocus
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint focus:border-accent"
+            aria-invalid={nameMissing}
+            aria-describedby={nameMissing ? 'habit-nom-erreur' : undefined}
+            className={`w-full rounded-xl border bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint ${
+              nameMissing ? 'border-[#E0709A]' : 'border-line focus:border-accent'
+            }`}
           />
+          {nameMissing && (
+            <p id="habit-nom-erreur" role="alert" className="mt-2 text-xs text-[#E0709A]">
+              Donne un nom à ton habitude.
+            </p>
+          )}
         </Field>
 
         {/* Icône */}
@@ -332,8 +359,9 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
         </Field>
 
         {/* Catégorie */}
-        <Field label="Catégorie (optionnel)">
+        <Field label="Catégorie (optionnel)" htmlFor="habit-categorie">
           <input
+            id="habit-categorie"
             value={category}
             maxLength={CATEGORY_MAX_LENGTH}
             onChange={(e) => setCategory(e.target.value)}
@@ -353,9 +381,10 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
         </Field>
 
         {/* Rappel */}
-        <Field label="Rappel quotidien (optionnel)">
+        <Field label="Rappel quotidien (optionnel)" htmlFor="habit-rappel">
           <div className="flex items-center gap-3">
             <input
+              id="habit-rappel"
               type="time"
               value={reminderTime}
               onChange={(e) => {
@@ -383,25 +412,89 @@ export function HabitForm({ habit, onSubmit, onArchive, onCancel }: HabitFormPro
           </p>
         </Field>
 
-        {/* Archivage (édition uniquement) */}
+        {/* Archivage / suppression (édition uniquement) */}
         {habit && onArchive && (
           <button
-            onClick={() => void onArchive()}
+            onClick={() => setConfirmArchive(true)}
             className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-line py-3 text-sm font-medium text-muted hover:text-ink"
           >
             <Icon name="archive" size={16} />
             Archiver l’habitude
           </button>
         )}
+        {habit && onDelete && (
+          <button
+            onClick={() => setConfirmDelete(true)}
+            className="flex items-center justify-center gap-2 rounded-xl border border-[#E0709A]/40 py-3 text-sm font-medium text-[#E0709A] hover:bg-[#E0709A]/10"
+          >
+            <Icon name="trash" size={16} />
+            Supprimer définitivement
+          </button>
+        )}
       </div>
+
+      {confirmDelete && habit && onDelete && (
+        <ConfirmDialog
+          title={`Supprimer « ${habit.name} » ?`}
+          message="L’habitude disparaît définitivement de l’application. Ses check-ins et ses badges sont conservés : ils resteront dans tes statistiques passées et tes sauvegardes, mais ne seront plus rattachés à une habitude."
+          confirmLabel="Supprimer"
+          destructive
+          onConfirm={() => {
+            setConfirmDelete(false);
+            void onDelete();
+          }}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
+
+      {confirmArchive && habit && onArchive && (
+        <ConfirmDialog
+          title={`Archiver « ${habit.name} » ?`}
+          message="L’habitude quitte l’accueil et ne compte plus dans les statistiques du jour. Son historique, ses séries et ses badges sont conservés — tu pourras la restaurer depuis l’accueil."
+          confirmLabel="Archiver"
+          onConfirm={() => {
+            setConfirmArchive(false);
+            void onArchive();
+          }}
+          onCancel={() => setConfirmArchive(false)}
+        />
+      )}
     </div>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/**
+ * Intitulé d'un champ. Avec `htmlFor` (champ à contrôle unique) c'est un vrai
+ * `<label>` : le lecteur d'écran annonce l'intitulé, et cliquer dessus donne le
+ * focus. Sans (groupes de boutons — icônes, couleurs, jours), un `<label>` serait
+ * invalide : on nomme alors le groupe via `role="group"` + `aria-labelledby`.
+ */
+function Field({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor?: string;
+  children: React.ReactNode;
+}) {
+  const style = 'mb-2.5 block text-[12.5px] font-semibold text-muted';
+  if (htmlFor) {
+    return (
+      <div>
+        <label htmlFor={htmlFor} className={style}>
+          {label}
+        </label>
+        {children}
+      </div>
+    );
+  }
+  const id = `groupe-${label.replace(/\W+/g, '-').toLowerCase()}`;
   return (
-    <div>
-      <div className="mb-2.5 text-[12.5px] font-semibold text-muted">{label}</div>
+    <div role="group" aria-labelledby={id}>
+      <div id={id} className={style}>
+        {label}
+      </div>
       {children}
     </div>
   );

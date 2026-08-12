@@ -12,6 +12,7 @@ import {
 } from '../../lib/validation.ts';
 import { UNIT_SUGGESTIONS, CATEGORY_SUGGESTIONS } from '../../constants/habitOptions.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 interface GoalFormProps {
   /** Objectif à éditer ; absent = création. */
@@ -36,6 +37,8 @@ const TRACKING_LABEL: Record<GoalTracking['type'], string> = {
 /** Écran plein page de création / édition d'un objectif, calqué sur `HabitForm.tsx`. */
 export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps) {
   const [title, setTitle] = useState(goal?.title ?? '');
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
   const [description, setDescription] = useState(goal?.description ?? '');
   const [category, setCategory] = useState(goal?.category ?? '');
   const [startDate, setStartDate] = useState(goal?.startDate ?? dayKey(new Date()));
@@ -79,8 +82,16 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
     !quantitativeInvalid &&
     !qualitativeInvalid;
 
+  const titleMissing = titleTouched && trimmedTitle.length === 0;
+
   function handleSubmit() {
-    if (!canSubmit) return;
+    // Cf. HabitForm : bouton actif, validation au clic — un bouton grisé ne dit
+    // pas ce qui manque.
+    if (!canSubmit) {
+      setTitleTouched(true);
+      document.getElementById('objectif-titre')?.focus();
+      return;
+    }
     const tracking: GoalTracking =
       trackingType === 'QUANTITATIVE'
         ? { type: 'QUANTITATIVE', unit: unit.trim(), startValue: startNum, targetValue: targetNum }
@@ -111,23 +122,34 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
         <div className="text-[15px] font-medium text-ink">{goal ? 'Modifier l’objectif' : 'Nouvel objectif'}</div>
         <button
           onClick={handleSubmit}
-          disabled={!canSubmit}
-          className="px-2.5 py-2 text-[13px] font-semibold text-accent disabled:opacity-40"
+          aria-disabled={!canSubmit}
+          className={`px-2.5 py-2 text-[13px] font-semibold text-accent ${canSubmit ? '' : 'opacity-40'}`}
         >
           Enregistrer
         </button>
       </header>
 
       <div className="flex flex-col gap-[22px] px-5 pb-8 pt-[22px]">
-        <Field label="Titre">
+        <Field label="Titre" htmlFor="objectif-titre">
           <input
+            id="objectif-titre"
             value={title}
             maxLength={HABIT_NAME_MAX_LENGTH}
             onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => setTitleTouched(true)}
             placeholder="ex. Courir un semi-marathon"
             autoFocus
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint focus:border-accent"
+            aria-invalid={titleMissing}
+            aria-describedby={titleMissing ? 'objectif-titre-erreur' : undefined}
+            className={`w-full rounded-xl border bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint ${
+              titleMissing ? 'border-[#E0709A]' : 'border-line focus:border-accent'
+            }`}
           />
+          {titleMissing && (
+            <p id="objectif-titre-erreur" role="alert" className="mt-2 text-xs text-[#E0709A]">
+              Donne un titre à ton objectif.
+            </p>
+          )}
         </Field>
 
         <Field label="Description">
@@ -323,7 +345,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
 
         {goal && onAbandon && goal.status === 'active' && (
           <button
-            onClick={() => void onAbandon()}
+            onClick={() => setConfirmAbandon(true)}
             className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-line py-3 text-sm font-medium text-muted hover:text-ink"
           >
             <Icon name="archive" size={16} />
@@ -331,14 +353,51 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
           </button>
         )}
       </div>
+
+      {confirmAbandon && goal && onAbandon && (
+        <ConfirmDialog
+          title={`Abandonner « ${goal.title} » ?`}
+          message="L’objectif passe en abandonné et quitte la liste des objectifs actifs. Ses étapes et relevés restent consultables dans la section des objectifs terminés."
+          confirmLabel="Abandonner"
+          onConfirm={() => {
+            setConfirmAbandon(false);
+            void onAbandon();
+          }}
+          onCancel={() => setConfirmAbandon(false)}
+        />
+      )}
     </div>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** Cf. `Field` de HabitForm : vrai `<label>` pour un contrôle unique, groupe
+ *  nommé pour un ensemble de boutons. */
+function Field({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor?: string;
+  children: React.ReactNode;
+}) {
+  const style = 'mb-2.5 block text-[12.5px] font-semibold text-muted';
+  if (htmlFor) {
+    return (
+      <div>
+        <label htmlFor={htmlFor} className={style}>
+          {label}
+        </label>
+        {children}
+      </div>
+    );
+  }
+  const id = `groupe-${label.replace(/\W+/g, '-').toLowerCase()}`;
   return (
-    <div>
-      <div className="mb-2.5 text-[12.5px] font-semibold text-muted">{label}</div>
+    <div role="group" aria-labelledby={id}>
+      <div id={id} className={style}>
+        {label}
+      </div>
       {children}
     </div>
   );

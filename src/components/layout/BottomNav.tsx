@@ -1,6 +1,7 @@
 import { Icon, type IconName } from '../ui/Icon.tsx';
+import { TABS, type TabbedScreen } from './tabs.ts';
 
-export type TabbedScreen = 'home' | 'stats' | 'goals' | 'badges' | 'activity';
+export type { TabbedScreen };
 
 interface BottomNavProps {
   current: TabbedScreen;
@@ -10,23 +11,18 @@ interface BottomNavProps {
   onCreate: () => void;
 }
 
-const TABS: { id: TabbedScreen; icon: IconName; label: string }[] = [
-  { id: 'home', icon: 'home', label: 'Aujourd’hui' },
-  { id: 'stats', icon: 'barChart', label: 'Stats' },
-  { id: 'goals', icon: 'target', label: 'Objectifs' },
-  { id: 'badges', icon: 'award', label: 'Réussites' },
-  { id: 'activity', icon: 'activity', label: 'Activité' },
-];
-
 /** Barre de navigation du bas (cf. design). Le bouton central « Ajouter » crée
  *  une habitude (ou un objectif depuis l'onglet Objectifs). L'onglet actif est
- *  souligné par une pastille accent — pas seulement un changement de gris. */
+ *  souligné par une pastille accent — pas seulement un changement de gris.
+ *  À partir de `lg`, elle cède la place au rail latéral (cf. SideNav). */
 export function BottomNav({ current, onNavigate, onCreate }: BottomNavProps) {
   const left = TABS.slice(0, 2);
   const right = TABS.slice(2);
 
   return (
-    <nav className="flex shrink-0 items-center justify-around border-t border-line-soft bg-frame px-3.5 pb-5 pt-2">
+    // pb : en plein écran (< sm) la barre touche le bord bas de l'écran — on
+    // dégage la zone du geste système/indicateur d'accueil.
+    <nav className="flex shrink-0 items-center justify-around border-t border-line-soft bg-frame px-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2 lg:hidden">
       {left.map((t) => (
         <NavItem key={t.id} {...t} active={current === t.id} onClick={() => onNavigate(t.id)} />
       ))}

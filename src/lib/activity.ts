@@ -16,9 +16,12 @@ import { badgeById } from './badges.ts';
  * (`earnedAt`).
  */
 
+/** Nature d'un événement du fil. */
+export type ActivityKind = 'completion' | 'badge';
+
 export interface ActivityItem {
   key: string;
-  kind: 'completion' | 'badge';
+  kind: ActivityKind;
   icon: IconName;
   /** Couleur de l'icône. */
   color: string;
@@ -50,6 +53,14 @@ export function buildActivityFeed(
   logs: HabitLog[],
   badges: EarnedBadge[],
   limit = 40,
+  /**
+   * Ne retenir qu'une nature d'événement. Le filtre s'applique AVANT le tri et
+   * la découpe : filtrer la page déjà découpée ne chercherait que dans les
+   * `limit` événements les plus récents — « Badges » y paraîtrait vide alors que
+   * l'historique en contient. Écarter une nature évite en prime de construire
+   * les éléments correspondants.
+   */
+  kind?: ActivityKind,
 ): ActivityItem[] {
   const byId = new Map(habits.map((h) => [h.id, h]));
   const logsByHabit = new Map<string, HabitLog[]>();
@@ -59,47 +70,53 @@ export function buildActivityFeed(
     else logsByHabit.set(log.habitId, [log]);
   }
 
+  /* Les check-ins sont d'abord décrits SANS leur `meta` : celui-ci demande un scan
+   * de série par élément (coût proportionnel à l'historique de l'habitude), et
+   * seuls les `limit` éléments les plus récents seront affichés. Calculer les
+   * autres serait du travail jeté — mesuré à ~20 s sur 3 600 logs. */
   const items: ActivityItem[] = [];
+  const differes: { item: ActivityItem; habit: Habit; log: HabitLog }[] = [];
 
-  for (const log of logs) {
+  for (const log of kind === 'badge' ? [] : logs) {
     const habit = byId.get(log.habitId);
     if (!habit) continue;
     // `createdAt` (instant exact) si présent, sinon repli sur le jour (logs anciens).
     const hasTime = Boolean(log.createdAt);
     const iso = log.createdAt ?? log.date;
     const tracking = trackingOf(habit);
-    const complete = isDayComplete(habit, log);
 
     const title =
       tracking.type === 'QUANTITY'
         ? `${habit.name} — ${formatValue(habit, log.value ?? 0)}`
         : `${habit.name} complétée`;
-    // Le streak n'a de sens que si le jour compte réellement ; sinon on affiche
-    // la progression plutôt qu'une série qui n'a pas (encore) été validée.
-    const meta = complete
-      ? streakLabel(getCurrentStreak(habit, logsByHabit.get(log.habitId)!, parseISO(log.date)))
-      : formatProgress(habit, log.value ?? 0);
 
-    items.push({
+    const item: ActivityItem = {
       key: `c-${log.id}`,
       kind: 'completion',
       icon: habit.icon as IconName,
       color: habit.color,
       accent: false,
       title,
-      meta,
+      meta: '', // rempli après la découpe, cf. plus bas
       ts: hasTime ? new Date(iso).getTime() : parseISO(log.date).getTime(),
       iso,
       hasTime,
       day: log.date,
       ...(log.note ? { note: log.note } : {}),
-    });
+    };
+    items.push(item);
+    differes.push({ item, habit, log });
   }
 
-  for (const badge of badges) {
+  for (const badge of kind === 'completion' ? [] : badges) {
     const def = badgeById(badge.badgeType);
     if (!def) continue;
     const habit = badge.habitId ? byId.get(badge.habitId) : undefined;
+    // Trois cas distincts : badge global (sans `habitId`), badge d'une habitude
+    // vivante, ou badge d'une habitude supprimée — les badges survivent à la
+    // suppression (append-only, cf. CLAUDE.md), les afficher « Toutes habitudes »
+    // serait faux.
+    const meta = habit ? habit.name : badge.habitId ? 'Habitude supprimée' : 'Toutes habitudes';
     items.push({
       key: `b-${badge.id}`,
       kind: 'badge',
@@ -107,7 +124,7 @@ export function buildActivityFeed(
       color: ACCENT,
       accent: true,
       title: `Badge débloqué — ${def.sub}`,
-      meta: habit ? habit.name : 'Toutes habitudes',
+      meta,
       ts: new Date(badge.earnedAt).getTime(),
       iso: badge.earnedAt,
       hasTime: true,
@@ -117,5 +134,17 @@ export function buildActivityFeed(
   }
 
   items.sort((a, b) => b.ts - a.ts);
-  return items.slice(0, limit);
+  const page = items.slice(0, limit);
+
+  // `meta` des seuls check-ins retenus : série du jour si le jour compte
+  // vraiment, progression sinon (une série non validée n'a rien à annoncer).
+  const retenus = new Set(page);
+  for (const { item, habit, log } of differes) {
+    if (!retenus.has(item)) continue;
+    item.meta = isDayComplete(habit, log)
+      ? streakLabel(getCurrentStreak(habit, logsByHabit.get(log.habitId)!, parseISO(log.date)))
+      : formatProgress(habit, log.value ?? 0);
+  }
+
+  return page;
 }

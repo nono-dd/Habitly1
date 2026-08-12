@@ -137,9 +137,13 @@ export function StatsScreen() {
         </div>
       </header>
 
-      <div className="flex flex-col gap-4 px-[18px] pb-7 pt-5">
+      {/* Dès que le cadre s'élargit (md) : tableau de bord sur deux colonnes — chaque
+          carte garde la largeur pour laquelle elle est dessinée (le calendrier mensuel
+          étiré sur 700 px donnerait des cellules énormes). `items-start` évite que les
+          cartes d'une même rangée s'étirent à la hauteur de la plus haute. */}
+      <div className="flex flex-col gap-4 px-[18px] pb-7 pt-5 md:grid md:grid-cols-2 md:items-start">
         {trend && (
-          <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+          <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px] md:col-span-2">
             <div className="text-sm font-semibold text-ink">Vue d’ensemble</div>
             <div className="mt-2 flex items-baseline gap-2.5">
               <span className="font-mono text-[30px] font-medium leading-none text-accent">
@@ -175,7 +179,7 @@ export function StatsScreen() {
         )}
 
         {summary && (
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2.5 md:col-span-2">
             <SummaryCard value={summary.checkins} label="Check-ins" icon="check" />
             <SummaryCard value={summary.perfectDays} label="Jours parfaits" icon="sparkles" accent />
             <SummaryCard value={summary.bestStreak} label="Record série" icon="flame" />

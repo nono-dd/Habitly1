@@ -2,8 +2,10 @@ import { useMemo, useRef, useEffect, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit } from '../../db/types.ts';
-import { useAllLogs, addQuantityValue, setNote, toggleCheckin } from '../../hooks/useHabitLogs.ts';
+import { useAllLogs, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
+import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
+import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
 import { startTimer, stopTimer, cancelTimer } from '../../hooks/useHabits.ts';
 import { getHabitStats } from '../../lib/streaks.ts';
 import { formatProgress, trackingOf } from '../../lib/tracking.ts';
@@ -21,13 +23,21 @@ interface HabitDetailProps {
 
 /** Écran Détail (Phase 2) : séries, complétions, heatmap 12 mois, valeur/note du jour. */
 export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
-  const allLogs = useAllLogs();
+  const dbLogs = useAllLogs();
   /** Jour ciblé par la saisie rapide (yyyy-MM-dd), `null` = fermée. Aujourd'hui
    *  via le bouton « + », n'importe quel jour passé via un tap sur la heatmap. */
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   const tracking = trackingOf(habit);
   const today = useToday();
   const todayKey = dayKey(today);
+
+  // Même check-in optimiste que l'accueil : cocher un jour de la heatmap doit
+  // répondre au doigt, séries et compteurs recalculés dans la foulée.
+  const checkins = useOptimisticCheckins(dbLogs);
+  const allLogs = useMemo(
+    () => (dbLogs ? applyPendingCheckins(dbLogs, checkins.pending, today) : undefined),
+    [dbLogs, checkins.pending, today],
+  );
 
   const { logs, stats, heatmap, todayLog } = useMemo(() => {
     const logs = (allLogs ?? []).filter((l) => l.habitId === habit.id);
@@ -43,7 +53,9 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
    *  d'un second tap), QUANTITY ouvre la saisie pour ce jour-là. */
   function handleCellTap(date: string) {
     if (tracking.type === 'BOOLEAN') {
-      void toggleCheckin(habit.id, parseISO(date));
+      // BOOLEAN : la seule présence d'un log fait la complétion. `logs` porte déjà
+      // les taps en attente, deux taps rapides s'enchaînent donc correctement.
+      checkins.toggle(habit.id, parseISO(date), !logs.some((l) => l.date === date));
     } else {
       setSheetFor(date);
     }
@@ -77,6 +89,12 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
       </header>
 
       <div className="px-5 pb-8 pt-[22px]">
+        {checkins.error && (
+          <p className="mb-4 rounded-[14px] border border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-2.5 text-[13px] text-ink">
+            {checkins.error}
+          </p>
+        )}
+
         <div className="mb-[22px] flex items-center gap-3.5">
           <span
             className="flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-2xl"

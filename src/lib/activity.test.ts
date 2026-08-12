@@ -79,3 +79,77 @@ describe('buildActivityFeed', () => {
     expect(feed[0]!.iso).toBe('2026-06-15');
   });
 });
+
+/* Le filtre doit s'appliquer AVANT la découpe : sinon un badge ancien reste
+   invisible tant que des check-ins récents saturent la page demandée. */
+describe('buildActivityFeed — filtre par nature', () => {
+  /** 5 check-ins récents, 1 badge nettement plus ancien. */
+  const logs = ['2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29'].map((d, i) =>
+    log(`l${i}`, d, `${d}T08:00:00.000Z`),
+  );
+  const badges: EarnedBadge[] = [
+    { id: 'b1', habitId: 'h', badgeType: 'streak_3', earnedAt: '2026-01-05T12:00:00.000Z' },
+  ];
+
+  it('sans filtre, une petite page ne montre que le plus récent', () => {
+    const feed = buildActivityFeed([habit], logs, badges, 2);
+    expect(feed.map((i) => i.key)).toEqual(['c-l4', 'c-l3']);
+  });
+
+  it('filtré sur les badges, le badge ancien remonte malgré la petite page', () => {
+    const feed = buildActivityFeed([habit], logs, badges, 2, 'badge');
+    expect(feed.map((i) => i.key)).toEqual(['b-b1']);
+    expect(feed.every((i) => i.kind === 'badge')).toBe(true);
+  });
+
+  it('filtré sur les check-ins, aucun badge ne passe', () => {
+    const feed = buildActivityFeed([habit], logs, badges, 10, 'completion');
+    expect(feed.every((i) => i.kind === 'completion')).toBe(true);
+    expect(feed).toHaveLength(5);
+  });
+
+  it('le filtre ne change ni le tri ni la pagination', () => {
+    const page1 = buildActivityFeed([habit], logs, badges, 2, 'completion');
+    expect(page1.map((i) => i.key)).toEqual(['c-l4', 'c-l3']);
+    const page2 = buildActivityFeed([habit], logs, badges, 4, 'completion');
+    expect(page2.map((i) => i.key)).toEqual(['c-l4', 'c-l3', 'c-l2', 'c-l1']);
+  });
+
+  it('les éléments retenus portent bien leur sous-texte (série)', () => {
+    const feed = buildActivityFeed([habit], logs, badges, 2, 'completion');
+    expect(feed.every((i) => i.meta.length > 0)).toBe(true);
+  });
+});
+
+/* Supprimer une habitude ne touche ni ses check-ins ni ses badges : le fil doit
+   rester lisible avec des données devenues orphelines. */
+describe('buildActivityFeed — habitude supprimée', () => {
+  const badgeHabitude: EarnedBadge = {
+    id: 'b1', habitId: 'disparue', badgeType: 'streak_3', earnedAt: '2026-06-29T12:00:00.000Z',
+  };
+  const badgeGlobal: EarnedBadge = {
+    id: 'b2', badgeType: 'multi_habit', earnedAt: '2026-06-29T13:00:00.000Z',
+  };
+
+  it('les check-ins orphelins sont écartés du fil', () => {
+    const orphelin = { ...log('l1', '2026-06-29', '2026-06-29T08:00:00.000Z'), habitId: 'disparue' };
+    const feed = buildActivityFeed([habit], [orphelin], []);
+    expect(feed).toHaveLength(0);
+  });
+
+  it('un badge d’habitude supprimée le dit, au lieu de se prétendre global', () => {
+    const feed = buildActivityFeed([habit], [], [badgeHabitude]);
+    expect(feed[0]?.meta).toBe('Habitude supprimée');
+  });
+
+  it('un badge réellement global reste « Toutes habitudes »', () => {
+    const feed = buildActivityFeed([habit], [], [badgeGlobal]);
+    expect(feed[0]?.meta).toBe('Toutes habitudes');
+  });
+
+  it('un badge dont l’habitude vit encore affiche son nom', () => {
+    const badge: EarnedBadge = { ...badgeHabitude, habitId: 'h' };
+    const feed = buildActivityFeed([habit], [], [badge]);
+    expect(feed[0]?.meta).toBe('Méditation');
+  });
+});
