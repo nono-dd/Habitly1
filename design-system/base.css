@@ -1,0 +1,69 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   RÈGLES DE BASE
+   ═══════════════════════════════════════════════════════════════════════════
+
+   À importer APRÈS `tokens.css`. Ce ne sont pas des préférences esthétiques :
+   chacune corrige un défaut constaté sur appareil réel, et se remet en place
+   toute seule si on l'oublie. Elles tiennent en 40 lignes ; les réécrire coûte
+   une journée de débogage.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Mouvement réduit (WCAG 2.3.3) ──
+   Sous ce réglage système, toute animation devient instantanée. À vérifier
+   avant de l'activer : aucune information ne doit vivre DANS le mouvement.
+   Un indicateur de chargement qui tourne doit être doublé d'un libellé, une
+   barre de progression doit afficher sa valeur. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── Zoom iOS sur les champs de saisie ──
+   Safari agrandit la page dès qu'un champ focalisé rend son texte sous 16 px,
+   et la vue reste décalée ensuite. Le symptôme se voit sur iPhone uniquement,
+   donc jamais pendant le développement sur ordinateur.
+   `pointer: coarse` limite la correction aux écrans tactiles : le design garde
+   ses tailles sur écran de bureau. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* ── Focus clavier ──
+   `:focus-visible` ne se déclenche pas au clic pointeur : le rendu à la souris
+   reste exactement celui du design, et la navigation au clavier redevient
+   possible.
+   IMPORTANT : garder cette règle HORS de tout `@layer`, sinon les `outline-none`
+   des frameworks utilitaires l'emportent. */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* ── Zones défilantes sans ascenseur visible ──
+   À réserver aux zones dont le débordement est évident (listes, carrousels).
+   Masquer l'ascenseur d'une zone dont rien n'indique qu'elle défile, c'est
+   cacher le contenu. */
+.scrollarea {
+  scrollbar-width: none;
+}
+.scrollarea::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}

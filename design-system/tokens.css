@@ -1,0 +1,154 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   JETONS — thème sombre « Suivi d'habitudes »
+   ═══════════════════════════════════════════════════════════════════════════
+
+   Extrait d'une app réelle, pas d'une palette théorique : chaque valeur ci-
+   dessous a été mesurée ou corrigée sur écran.
+
+   ── Installation ──
+   Tailwind v4 (config CSS-first) :
+       @import "tailwindcss";
+       @import "./design-system/tokens.css";
+       @import "./design-system/base.css";
+     Le bloc `@theme` génère les utilitaires (`bg-surface`, `text-muted`,
+     `rounded-card`…) ET expose les variables sur `:root`.
+
+   Sans Tailwind :
+     remplacer `@theme {` par `:root {`. Tout le reste fonctionne tel quel,
+     les variables s'utilisent en `var(--color-accent)`.
+
+   ── Ce qui n'est PAS ici ──
+   Les couleurs de données (couleur choisie par l'utilisateur pour une
+   catégorie, échelle d'intensité d'une heatmap) : ce sont des données, pas des
+   jetons. Les figer ici les rendrait impossibles à personnaliser.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@theme {
+  /* ── Surfaces ──
+     Quatre plans, du plus lointain au plus proche. En thème sombre, la
+     profondeur se dit par la CLARTÉ du fond, pas par des ombres : une ombre
+     portée sur du noir ne se voit pas.
+       bg        le fond derrière tout
+       frame     le châssis de l'app (barres, en-têtes)
+       surface   les cartes posées dessus
+       surface-2 ce qui est posé sur une carte (pastilles, encarts internes) */
+  --color-bg: #0b0d11;
+  --color-frame: #14161b;
+  --color-surface: #1c1f26;
+  --color-surface-2: #22252d;
+
+  /* ── Traits ──
+     `line` sépare deux contenus, `line-soft` souligne une structure (bordure
+     d'en-tête, de barre de navigation) sans découper la page. */
+  --color-line: #2a2e38;
+  --color-line-soft: #23262e;
+  /* Contour d'un état « vide » (case à cocher non cochée, anneau à 0 %). */
+  --color-ring-empty: #3a3f4a;
+
+  /* ── Texte ──
+     Trois niveaux, et pas un de plus. Contrastes vérifiés sur `surface` :
+       ink    15,0:1  — titres, valeurs, ce qu'on lit vraiment
+       muted   6,9:1  — texte secondaire, descriptions
+       faint   4,6:1  — méta, unités, libellés d'axes
+
+     `faint` vaut #848691 et non le #6E7079 de la maquette d'origine : celui-ci
+     ne donnait que 3,34:1, sous le seuil WCAG AA (4,5:1), alors qu'il portait
+     tout le texte secondaire en 11-13 px. La teinte est conservée, le niveau
+     remonté — et l'écart avec `muted` reste net, donc la hiérarchie tient.
+     Toute nouvelle nuance de gris doit passer le même test avant d'exister. */
+  --color-ink: #f4f4f6;
+  --color-muted: #a5a7ae;
+  --color-faint: #848691;
+
+  /* ── Accent et alerte ──
+     Un seul accent : il désigne l'action principale et l'état « fait ». S'il
+     sert à décorer, il ne désigne plus rien.
+     `danger` couvre erreur, action destructive et échec — trois sens proches,
+     un seul rouge rosé, jamais mélangé à l'accent. */
+  --color-accent: #7c8bff;
+  --color-danger: #e0709a;
+
+  /* ── Typographie ──
+     Trois familles, trois rôles stricts :
+       sans     tout le texte
+       display  les titres d'écran uniquement
+       mono     les CHIFFRES (séries, pourcentages, dates)
+
+     Le mono sur les chiffres n'est pas décoratif : ses glyphes ont la même
+     largeur, donc un compteur qui passe de 9 à 10 ne décale pas ce qui suit. */
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* ── Échelle typographique ──
+     12 · 14 · 16 · 18 · 20 · 24 · 30 (l'échelle Tailwind par défaut, donc non
+     redéclarée ici), plus un cran à 10 px.
+
+     Pourquoi une échelle courte : l'app d'origine avait 18 tailles distinctes,
+     dont six entre 11 et 15 px. Un écart d'un demi-pixel ne se voit pas — il
+     ne hiérarchise rien, il ajoute juste une décision à prendre à chaque
+     ligne de code.
+
+     Les valeurs sont en `rem` À DESSEIN : elles suivent le réglage de taille
+     de police du navigateur. Une taille en `px` l'ignore, ce qui exclut les
+     personnes qui l'ont augmenté.
+
+     10 px est le PLANCHER, réservé aux étiquettes de grille (axes, cellules de
+     heatmap). En dessous, ce n'est plus du texte, c'est de la texture. */
+  --text-2xs: 0.625rem;
+  --text-2xs--line-height: 1.3;
+
+  /* ── Rayons ──
+     Nommés par rôle, pas par taille : le choix se fait sur l'objet qu'on
+     dessine, ce qui évite de rouvrir le débat à chaque composant.
+     Une app qui empile 9 rayons différents n'a pas de langage de formes. */
+  --radius-chip: 12px; /* pastilles, champs, petits boutons */
+  --radius-card: 18px; /* cartes et encarts */
+  --radius-sheet: 24px; /* feuilles remontantes, dialogues */
+
+  /* ── Mouvement ──
+     Court et discret. Une animation d'entrée d'écran à 0,22 s se remarque à
+     peine ; à 0,4 s elle se subit à chaque navigation. */
+  --animate-fadeup: fadeup 0.22s ease both;
+}
+
+/* ── Animations ──
+   `pop` : confirmation d'une validation. Le dépassement à 1,1 puis le retour
+   donnent la sensation du geste enregistré, ce qu'un simple fondu ne donne pas.
+   `fadeup` : entrée d'un écran (6 px seulement — au-delà, ça glisse).
+   `glow` : attire l'œil sur un élément qui vient de changer d'état.
+   Toutes sont neutralisées sous `prefers-reduced-motion` (cf. base.css). */
+@keyframes pop {
+  0% {
+    transform: scale(0.55);
+  }
+  60% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes fadeup {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(124, 139, 255, 0.55);
+  }
+  50% {
+    box-shadow:
+      0 0 18px rgba(124, 139, 255, 0.5),
+      0 0 0 1px rgba(124, 139, 255, 0.8);
+  }
+}
