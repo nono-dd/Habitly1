@@ -69,9 +69,9 @@ export function ActivityScreen() {
   return (
     <div>
       <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-4 pt-6 backdrop-blur-xl">
-        <h1 className="font-display text-[25px] font-semibold tracking-tight text-ink">Activité</h1>
-        <div className="mt-0.5 text-[13px] text-muted">Ton historique de check-ins et badges</div>
-        <div className="mt-3 inline-flex rounded-full border border-line bg-surface p-[3px]">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Activité</h1>
+        <div className="mt-0.5 text-sm text-muted">Ton historique de check-ins et badges</div>
+        <div className="mt-3 inline-flex rounded-full border border-line bg-surface p-1">
           <FilterChip label="Tout" active={filter === 'all'} onClick={() => changeFilter('all')} />
           <FilterChip
             label="Check-ins"
@@ -86,7 +86,7 @@ export function ActivityScreen() {
         </div>
       </header>
 
-      <div className="px-5 pb-7 pt-[18px]">
+      <div className="px-5 pb-7 pt-5">
         {!groups ? (
           <p className="py-10 text-center text-sm text-faint">Chargement…</p>
         ) : groups.length === 0 ? (
@@ -100,13 +100,13 @@ export function ActivityScreen() {
             {groups.map((group) => (
               <section key={group.day} className="mb-2">
                 <div className="mb-1 flex items-baseline gap-2 pt-2">
-                  <span className="text-[13px] font-semibold text-ink">{dayLabel(group.day, today)}</span>
-                  <span className="font-mono text-[10.5px] text-faint">
+                  <span className="text-sm font-semibold text-ink">{dayLabel(group.day, today)}</span>
+                  <span className="font-mono text-2xs text-faint">
                     {group.items.length} événement{group.items.length > 1 ? 's' : ''}
                   </span>
                 </div>
                 <div className="relative">
-                  <div className="absolute bottom-[9px] left-[19px] top-[9px] w-px bg-line" />
+                  <div className="absolute bottom-[9px] left-[19px] top-2 w-px bg-line" />
                   {group.items.map((item) => (
                     <ActivityRow key={item.key} item={item} />
                   ))}
@@ -122,7 +122,7 @@ export function ActivityScreen() {
                 Charger plus
               </button>
             ) : (
-              <p className="mt-4 text-center text-[11px] text-faint">C’est le début de ton fil.</p>
+              <p className="mt-4 text-center text-xs text-faint">C’est le début de ton fil.</p>
             )}
           </>
         )}
@@ -136,7 +136,7 @@ function FilterChip({ label, active, onClick }: { label: string; active: boolean
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors ${
+      className={`rounded-full px-3 py-2 text-xs font-medium transition-colors ${
         active ? 'bg-ink text-frame' : 'text-muted'
       }`}
     >
@@ -157,7 +157,7 @@ function dayLabel(day: string, today: Date): string {
 
 function ActivityRow({ item }: { item: ActivityItem }) {
   return (
-    <div className="relative flex gap-3.5 py-[9px]">
+    <div className="relative flex gap-3.5 py-2">
       <span
         className="z-[1] flex h-10 w-10 shrink-0 items-center justify-center rounded-full border"
         style={{
@@ -170,14 +170,14 @@ function ActivityRow({ item }: { item: ActivityItem }) {
       </span>
       <div className="min-w-0 flex-1 pt-px">
         <div className="text-sm font-medium leading-snug text-ink">{item.title}</div>
-        <div className="mt-0.5 text-[12.5px] text-muted">{item.meta}</div>
+        <div className="mt-0.5 text-xs text-muted">{item.meta}</div>
         {item.note && (
-          <div className="mt-1.5 rounded-lg border-l-2 border-line bg-surface px-2.5 py-1.5 text-[12px] italic leading-relaxed text-muted">
+          <div className="mt-1.5 rounded-lg border-l-2 border-line bg-surface px-2.5 py-1.5 text-xs italic leading-relaxed text-muted">
             {item.note}
           </div>
         )}
         {item.hasTime && (
-          <div className="mt-1 font-mono text-[11px] text-faint">
+          <div className="mt-1 font-mono text-xs text-faint">
             {format(parseISO(item.iso), 'HH:mm')}
           </div>
         )}

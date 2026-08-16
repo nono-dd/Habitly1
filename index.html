@@ -8,10 +8,20 @@
     <meta name="theme-color" content="#0B0D11" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Suivi d'habitudes</title>
-    <!-- Aucune feuille de style externe : les polices sont auto-hébergées
-         (cf. src/fonts.css et public/fonts/). Rien ne doit sortir vers un
-         tiers — c'est la promesse faite à l'écran de bienvenue, et
-         e2e/confidentialite.spec.ts la vérifie à chaque exécution. -->
+    <!-- Les polices sont auto-hébergées (cf. src/fonts.css) : aucune requête ne
+         part vers un tiers, et la PWA les a hors ligne dès la première visite.
+         Préchargées ici parce que le navigateur ne les découvrirait qu'après
+         avoir analysé la feuille de styles — un aller-retour de retard sur du
+         texte visible immédiatement. Seules les plages `latin`, celles dont on
+         est sûr qu'elles serviront. -->
+    <link rel="preload" href="/fonts/DMSans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="/fonts/SpaceGrotesk-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
   </head>
   <body>
     <div id="root"></div>

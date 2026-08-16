@@ -54,24 +54,14 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Pas d'API réseau côté app (tout vit dans IndexedDB, cf. CLAUDE.md) : seules
-        // les polices Google externes ont besoin d'une stratégie de cache dédiée.
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: { cacheName: 'google-fonts-stylesheets' },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-webfonts',
-              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-        ],
+        // `woff2` ajouté aux motifs par défaut (js/css/html/ico/png/svg) : sans
+        // lui, les polices auto-hébergées ne seraient pas préchargées et l'app
+        // s'ouvrirait sans typographie hors ligne — précisément ce qu'on venait
+        // de corriger en quittant le CDN.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // Plus aucune stratégie de cache d'exécution : il n'y a plus de requête
+        // réseau du tout (pas d'API — tout vit dans IndexedDB, cf. CLAUDE.md —
+        // et les polices sont désormais servies par l'app elle-même).
       },
     }),
   ],

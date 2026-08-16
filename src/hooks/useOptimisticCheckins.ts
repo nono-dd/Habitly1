@@ -50,6 +50,14 @@ export function useOptimisticCheckins(logs: HabitLog[] | undefined): {
       setPending((prev) => new Map(prev).set(key, { habitId, date: day, done }));
       setError(null);
 
+      /* Petite secousse à la VALIDATION seulement, pas à l'annulation : c'est le
+         geste que l'app récompense, et une vibration sur un décochage
+         ressemblerait à une erreur. Même durée que l'appui long du
+         glisser-déposer (cf. useDragReorder), pour que l'app ait un seul
+         vocabulaire haptique. Ignoré silencieusement là où l'API n'existe pas
+         (iOS Safari, écrans de bureau). */
+      if (done) navigator.vibrate?.(20);
+
       void toggleCheckin(habitId, date)
         .catch(() => {
           // Écriture refusée (quota, base fermée…) : on annule l'affichage

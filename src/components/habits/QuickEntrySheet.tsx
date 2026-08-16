@@ -174,7 +174,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
         role="dialog"
         aria-modal="true"
         aria-labelledby="saisie-titre"
-        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-[24px] sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
+        className="w-full max-w-[420px] rounded-t-sheet border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-sheet sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
@@ -262,7 +262,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
           </div>
         )}
         {tracking.type === 'QUANTITY' && amount.trim() !== '' && !amountValid && (
-          <p className="-mt-2 mb-4 text-[12px] text-[#E0709A]">
+          <p className="-mt-2 mb-4 text-xs text-[#E0709A]">
             Nombre entre 0 et {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} attendu.
           </p>
         )}
@@ -271,16 +271,16 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
           <div className="mb-4 flex flex-col items-center gap-3 rounded-xl border border-line bg-surface py-6">
             {finished ? (
               <>
-                <div className="font-mono text-[36px] font-medium text-accent">
+                <div className="font-mono text-3xl font-medium text-accent">
                   {formatElapsed(targetMs)}
                 </div>
                 <div className="text-sm font-semibold text-ink">Objectif atteint 🎉</div>
               </>
             ) : (
               <>
-                <div className="font-mono text-[36px] font-medium text-ink">
+                <div className="font-mono text-3xl font-medium text-ink">
                   {formatElapsed(elapsedMs)}
-                  <span className="text-[20px] text-faint"> / {formatElapsed(targetMs)}</span>
+                  <span className="text-xl text-faint"> / {formatElapsed(targetMs)}</span>
                 </div>
                 {(running || paused) && (
                   <div className="h-1.5 w-40 overflow-hidden rounded-full bg-line">

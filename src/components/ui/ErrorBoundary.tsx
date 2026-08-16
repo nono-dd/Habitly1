@@ -43,7 +43,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <h2 className="mt-3 font-display text-lg font-semibold text-ink">
             Cet écran n’a pas pu s’afficher
           </h2>
-          <p className="mx-auto mt-2 max-w-[340px] text-[13px] leading-relaxed text-muted">
+          <p className="mx-auto mt-2 max-w-[340px] text-sm leading-relaxed text-muted">
             Tes données sont intactes. Passe à un autre onglet, ou recharge si le problème
             revient.
           </p>

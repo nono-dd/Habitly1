@@ -82,7 +82,7 @@ describe('StatsScreen — taux et record de série', () => {
     etat.habits = [habit()];
     etat.logs = lastDays(5).map((d) => log('h1', d));
 
-    render(<StatsScreen />);
+    render(<StatsScreen onOpenActivity={vi.fn()} />);
 
     const row = screen.getByText('Sport').closest('div')!;
     expect(within(row).getByText('17%')).toBeTruthy();
@@ -94,7 +94,7 @@ describe('StatsScreen — taux et record de série', () => {
     etat.habits = [habit()];
     etat.logs = lastDays(5).map((d) => log('h1', d));
 
-    render(<StatsScreen />);
+    render(<StatsScreen onOpenActivity={vi.fn()} />);
     await act(async () => {
       screen.getByText('7 j').click();
     });
@@ -106,7 +106,7 @@ describe('StatsScreen — taux et record de série', () => {
   it('sans aucune habitude, affiche les états vides plutôt que de planter', () => {
     etat.habits = [];
     etat.logs = [];
-    render(<StatsScreen />);
+    render(<StatsScreen onOpenActivity={vi.fn()} />);
     expect(screen.getByText('Aucune habitude.')).toBeTruthy();
   });
 });
@@ -121,7 +121,7 @@ describe('StatsScreen — corrélations', () => {
     const together = lastDays(15);
     etat.logs = [...together.map((d) => log('a', d)), ...together.map((d) => log('b', d))];
 
-    render(<StatsScreen />);
+    render(<StatsScreen onOpenActivity={vi.fn()} />);
 
     expect(
       screen.getByText((_, el) => el?.textContent === 'Quand tu fais « Sport », tu fais aussi « Protéines » 100 % du temps (contre 0 % sinon).'),
