@@ -49,6 +49,12 @@ const HABITUDES = Array.from({ length: 12 }, (_, i) => ({
  * dériver.
  */
 async function ouvrir(page: Page) {
+  /* Horloge figée, comme dans `app.ts`. Sans elle, la salutation suit l'heure
+     réelle (`greeting` : « Bonne nuit » avant 6 h, « Bonjour » avant 18 h,
+     « Bonsoir » ensuite) : ces tests passaient donc la journée et échouaient
+     tous à partir de 18 h, sur une attente qui n'acceptait que « Bonjour ». */
+  await page.clock.setFixedTime(new Date('2026-08-12T10:30:00'));
+
   await page.addInitScript(() => {
     localStorage.setItem(
       'habit-tracker:profile',

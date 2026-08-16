@@ -17,54 +17,106 @@ function isExpectedDay(date: Date, habit: Habit) {
 }
 ```
 
-## Streak actuel
+## Jour « complet »
 
-Règle clé : **aujourd'hui ne casse jamais le streak**, même sans check-in — la
-journée n'est pas terminée. On remonte les jours attendus depuis aujourd'hui ; le
-premier jour attendu manqué *dans le passé* arrête le comptage.
+Un jour attendu ne compte pour le streak que s'il est **complet**, au sens
+suivant — seule source de vérité, réutilisée par le scan ci-dessous, la heatmap et
+les stats :
 
 ```ts
-function getCurrentStreak(habit: Habit, logs: HabitLog[]) {
-  const logged = new Set(logs.map(l => toDateKey(l.date)));
-  let cursor = startOfDay(new Date());
-  let streak = 0;
-  let isToday = true;
+function isDayComplete(habit: Habit, log: HabitLog | undefined) {
+  if (!log) return false;
+  return habit.tracking.type === "BOOLEAN"
+    ? true                          // BOOLEAN : la seule présence du log suffit
+    : log.value >= habit.tracking.target; // QUANTITY : il faut atteindre l'objectif
+}
+```
 
-  while (true) {
-    if (isExpectedDay(cursor, habit)) {
-      if (logged.has(toDateKey(cursor))) streak++;
-      else if (!isToday) break; // jour attendu manqué dans le passé -> streak cassé ici
-      // sinon (isToday sans log) : grâce, on continue sans casser ni incrémenter
+Un log `QUANTITY` en dessous de l'objectif existe mais ne complète pas le jour —
+il ne casse rien de plus qu'un jour sans log (voir la grâce ci-dessous), mais ne
+fait pas non plus avancer la série.
+
+## Scan des séries — actuelle, meilleure et gels
+
+Série actuelle, meilleure série et gels de série sont calculés en **un seul
+passage chronologique** (premier log → `asOf`), pas par trois fonctions
+indépendantes : la réserve de gels dépend de la totalité de l'historique (combien
+ont été gagnés, combien dépensés), donc on ne peut ni la reconstituer en repartant
+d'une fenêtre récente, ni la calculer séparément de la série. Repartir du milieu du
+passé la suppose vide à tort, et casse des séries qui, en réalité, avaient été
+sauvées par un gel — écart mesuré en usage réel : 399 jours affichés pour une série
+réelle de 1199 jours, le trou ayant été absorbé par un gel jamais rejoué.
+
+`asOf` (par défaut `new Date()`) est un paramètre, jamais un appel à l'horloge en
+dur dans la fonction : tout appelant React doit y passer la date de `useToday()`.
+Sans ça, un écran ouvert à cheval sur minuit calcule ses séries sur une date
+différente du reste de son contenu — et devient impossible à tester sans dépendre
+de l'horloge réelle de la machine qui fait tourner les tests.
+
+**Gagner un gel** — tous les `FREEZE_EARN_EVERY` (7) jours consécutifs complets,
++1 gel, plafonné à `FREEZE_BANK_CAP` (2) : un gel gagné réserve pleine est perdu.
+
+**Dépenser un gel** — un jour attendu incomplet *avant* `asOf` consomme un gel s'il
+en reste un : le jour ne compte pas dans la série, mais elle ne casse pas et
+l'écart est journalisé dans `frozenDays`. Sans gel disponible, la série retombe à 0.
+
+**Grâce sur le jour de référence** — `asOf` lui-même ne casse jamais rien, gel ou
+pas : sa journée n'est pas terminée, un jour incomplet à cette date ne compte ni ne
+consomme de gel.
+
+```ts
+const FREEZE_EARN_EVERY = 7;
+const FREEZE_BANK_CAP = 2;
+
+interface StreakScan {
+  current: number;
+  best: number;
+  freezes: number;       // gels en réserve à `asOf`
+  frozenDays: string[];  // jours sauvés par un gel, chronologique
+}
+
+function scanStreaks(habit: Habit, logs: HabitLog[], asOf = new Date()): StreakScan {
+  if (logs.length === 0) return { current: 0, best: 0, freezes: 0, frozenDays: [] };
+
+  const logged = new Map(logs.map(l => [l.date, l]));
+  const ref = startOfDay(asOf).getTime();
+
+  let current = 0, best = 0, freezes = 0;
+  const frozenDays: string[] = [];
+  let d = startOfDay(earliestLogDate(logs)); // premier LOG, pas la création de l'habitude
+
+  while (d.getTime() <= ref) {
+    if (isExpectedDay(d, habit)) {
+      if (isDayComplete(habit, logged.get(toDateKey(d)))) {
+        current++;
+        best = Math.max(best, current);
+        if (current % FREEZE_EARN_EVERY === 0 && freezes < FREEZE_BANK_CAP) freezes++;
+      } else if (d.getTime() < ref) {
+        // jour attendu incomplet dans le passé : un gel le sauve, sinon la série casse
+        if (freezes > 0) { freezes--; frozenDays.push(toDateKey(d)); }
+        else current = 0;
+      }
+      // sinon (jour de référence incomplet) : grâce, sans casser ni consommer
     }
-    cursor = subDays(cursor, 1);
-    isToday = false;
+    d = addDays(d, 1);
   }
-  return streak;
+  return { current, best, freezes, frozenDays };
 }
+
+// `getCurrentStreak` / `getBestStreak` ne sont que des raccourcis sur le scan —
+// même `asOf`, à faire suivre depuis `useToday()` par tout appelant React.
+const getCurrentStreak = (habit: Habit, logs: HabitLog[], asOf = new Date()) =>
+  scanStreaks(habit, logs, asOf).current;
+
+const getBestStreak = (habit: Habit, logs: HabitLog[], asOf = new Date()) =>
+  scanStreaks(habit, logs, asOf).best;
 ```
 
-## Meilleur streak (historique)
-
-Pas de cache — rescan complet depuis le premier log jusqu'à aujourd'hui à chaque
-appel. À l'échelle perso (quelques milliers de logs max sur plusieurs années),
-c'est instantané côté client et ça évite tout bug de désynchro entre une valeur
-mise en cache et la réalité des logs.
-
-```ts
-function getBestStreak(habit: Habit, logs: HabitLog[]) {
-  const logged = new Set(logs.map(l => toDateKey(l.date)));
-  if (!logs.length) return 0;
-  const today = startOfDay(new Date());
-  let best = 0, current = 0;
-
-  for (let d = startOfDay(min(logs.map(l => l.date))); d <= today; d = addDays(d, 1)) {
-    if (!isExpectedDay(d, habit)) continue;
-    if (logged.has(toDateKey(d))) { current++; best = Math.max(best, current); }
-    else if (d < today) current = 0;
-  }
-  return best;
-}
-```
+`getHabitStats` regroupe ces quatre chiffres pour l'écran Détail (`current`,
+`best`, `total`, `freezes`) en un seul scan plutôt que d'en relancer un par
+compteur — `total` compte les jours **complets** (`countCompleteDays`, basé sur
+`isDayComplete`), pas simplement `logs.length` : un log `QUANTITY` sous l'objectif
+existe sans compter.
 
 ## Jours manqués avant reprise (pour le badge comeback)
 
@@ -136,7 +188,9 @@ const BADGE_CATALOG = [
 ```
 
 `BadgeContext` est construit avant évaluation :
-- `currentStreak` / `totalCompletions` (= `logs.length`) → via les fonctions ci-dessus
+- `currentStreak` → `getCurrentStreak` (ou `scanStreaks(...).current`)
+- `totalCompletions` → `countCompleteDays` (jours **complets**, pas `logs.length` —
+  un log `QUANTITY` sous l'objectif ne compte pas)
 - `missedExpectedDays` → `missedExpectedDaysBeforeLastLog`
 - `activeHabitsCount` → nombre d'habitudes non archivées
 

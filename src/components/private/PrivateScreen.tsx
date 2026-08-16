@@ -9,6 +9,8 @@ import {
   archivePrivateHabit,
   unarchivePrivateHabit,
   startPrivateTimer,
+  pausePrivateTimer,
+  resumePrivateTimer,
   cancelPrivateTimer,
 } from '../../hooks/usePrivateHabits.ts';
 import {
@@ -17,13 +19,14 @@ import {
   addPrivateQuantityValue,
   setPrivateNote,
   stopPrivateTimer,
+  togglePrivateChecklistItem,
 } from '../../hooks/usePrivateHabitLogs.ts';
 import { useVault } from '../../hooks/useVault.tsx';
 import { useToday } from '../../hooks/useToday.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
 import { exportPrivateBackup } from '../../hooks/usePrivateBackup.ts';
 import { getCurrentStreak } from '../../lib/streaks.ts';
-import { isDayComplete, formatProgress, trackingOf } from '../../lib/tracking.ts';
+import { isDayComplete, formatProgress, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
 import { describeFrequency, dayKey } from '../../lib/frequency.ts';
 import { tint } from '../../lib/color.ts';
 import { Icon } from '../ui/Icon.tsx';
@@ -136,19 +139,22 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
           ) : (
             habits.map((habit) => {
               const hl = logsByHabit.get(habit.id) ?? [];
-              const byDate = new Map(hl.map((l) => [l.date, l]));
+              const byDate = logsByDate(hl);
               const todayLog = byDate.get(todayKey);
-              const isQuantity = trackingOf(habit).type === 'QUANTITY';
+              // CHECKLIST comme QUANTITY : le tap ouvre la saisie. Sans ce cas,
+              // une habitude à étapes serait basculée comme un booléen — jour
+              // validé d'un coup, étapes jamais cochées.
+              const opensSheet = trackingOf(habit).type !== 'BOOLEAN';
               return (
                 <PrivateHabitRow
                   key={habit.id}
                   habit={habit}
                   done={isDayComplete(habit, todayLog)}
-                  streak={getCurrentStreak(habit, hl)}
+                  streak={getCurrentStreak(habit, hl, today)}
                   todayLog={todayLog}
                   onToggle={() => {
                     if (!key) return;
-                    if (isQuantity) setSheetHabit(habit);
+                    if (opensSheet) setSheetHabit(habit);
                     else void togglePrivateCheckin(key, habit.id, today);
                   }}
                   onOpenNote={() => setSheetHabit(habit)}
@@ -208,6 +214,8 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
             addQuantityValue: (amount, note) => addPrivateQuantityValue(key, sheetHabit.id, today, amount, note),
             setNote: (note) => setPrivateNote(key, sheetHabit.id, today, note),
             startTimer: () => startPrivateTimer(sheetHabit.id),
+            pauseTimer: () => pausePrivateTimer(sheetHabit.id),
+            resumeTimer: () => resumePrivateTimer(sheetHabit.id),
             stopTimer: (note) =>
               stopPrivateTimer(
                 key,
@@ -216,6 +224,16 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
                 note,
               ),
             cancelTimer: () => cancelPrivateTimer(sheetHabit.id),
+            // `sheetHabit` est l'habitude DÉCHIFFRÉE : c'est donc ici, et pas
+            // dans le hook, qu'on sait combien d'étapes compte la checklist.
+            toggleChecklistItem: (itemId) =>
+              togglePrivateChecklistItem(
+                key,
+                sheetHabit.id,
+                today,
+                itemId,
+                sheetHabit.tracking?.type === 'CHECKLIST' ? sheetHabit.tracking.items.length : 0,
+              ),
           }}
           onClose={() => setSheetHabit(null)}
         />
@@ -241,7 +259,10 @@ function PrivateHabitRow({
   onOpenNote: () => void;
   onEdit: () => void;
 }) {
-  const isQuantity = trackingOf(habit).type === 'QUANTITY';
+  const tracking = trackingOf(habit);
+  // QUANTITY et CHECKLIST : anneau qui se remplit et progression chiffrée.
+  const isQuantity = tracking.type !== 'BOOLEAN';
+  const pct = progressPct(tracking, todayLog?.value);
   return (
     <div
       role="button"
@@ -301,8 +322,13 @@ function PrivateHabitRow({
             <Icon name="check" size={16} stroke={2.5} />
           </span>
         ) : isQuantity ? (
-          <span className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-ring-empty text-muted">
-            <Icon name="plus" size={16} stroke={2} />
+          <span
+            className="flex h-8 w-8 items-center justify-center rounded-full"
+            style={{ background: `conic-gradient(var(--color-accent) ${pct}%, var(--color-ring-empty) 0)` }}
+          >
+            <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full bg-surface text-muted">
+              <Icon name="plus" size={16} stroke={2} />
+            </span>
           </span>
         ) : (
           <span className="block h-8 w-8 rounded-full border-2 border-ring-empty" />

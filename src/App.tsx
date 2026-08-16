@@ -1,5 +1,7 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import type { Habit, Goal } from './db/types.ts';
+import type { Profile } from './lib/profile.ts';
+import type { HabitTemplate } from './constants/habitTemplates.ts';
 import {
   createHabit,
   updateHabit,
@@ -42,6 +44,11 @@ const GoalDetailScreen = lazy(() =>
 const HabitForm = lazy(() =>
   import('./components/habits/HabitForm.tsx').then((m) => ({ default: m.HabitForm })),
 );
+const HabitTemplateGallery = lazy(() =>
+  import('./components/habits/HabitTemplateGallery.tsx').then((m) => ({
+    default: m.HabitTemplateGallery,
+  })),
+);
 const GoalForm = lazy(() =>
   import('./components/goals/GoalForm.tsx').then((m) => ({ default: m.GoalForm })),
 );
@@ -55,7 +62,15 @@ const PrivateScreen = lazy(() =>
   import('./components/private/PrivateScreen.tsx').then((m) => ({ default: m.PrivateScreen })),
 );
 
-type Screen = TabbedScreen | 'detail' | 'form' | 'settings' | 'private' | 'goalDetail' | 'goalForm';
+type Screen =
+  | TabbedScreen
+  | 'detail'
+  | 'habitTemplates'
+  | 'form'
+  | 'settings'
+  | 'private'
+  | 'goalDetail'
+  | 'goalForm';
 
 /**
  * Cadre de l'application, commun à l'onboarding et à l'app.
@@ -85,9 +100,12 @@ const FRAME_BASE =
   'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]';
 
 /** Raccourci PWA (cf. `shortcuts` du manifeste) : `/?action=new` démarre
- *  directement sur le formulaire de création d'habitude. */
+ *  directement sur la création d'habitude — donc la galerie de modèles, même
+ *  point d'entrée que le bouton « Nouvelle habitude » (cf. `openCreate`). */
 function initialScreen(): Screen {
-  return new URLSearchParams(window.location.search).get('action') === 'new' ? 'form' : 'home';
+  return new URLSearchParams(window.location.search).get('action') === 'new'
+    ? 'habitTemplates'
+    : 'home';
 }
 
 export default function App() {
@@ -102,6 +120,10 @@ export default function App() {
     if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
   }, []);
   const [editing, setEditing] = useState<Habit | null>(null);
+  /** Modèle choisi dans la galerie, prérempli dans le formulaire de création.
+   *  `null` = « partir de zéro ». Purement transitoire : rien n'en subsiste une
+   *  fois l'habitude créée. */
+  const [template, setTemplate] = useState<HabitTemplate | null>(null);
   const [detail, setDetail] = useState<Habit | null>(null);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [goalDetail, setGoalDetail] = useState<Goal | null>(null);
@@ -111,8 +133,14 @@ export default function App() {
   function goBack() {
     switch (screen) {
       case 'form':
-        setScreen(editing ? 'detail' : 'home');
+        // En création, le parent est la galerie de modèles qu'on vient de
+        // traverser — pas l'accueil : revenir en arrière doit permettre de
+        // choisir un autre modèle sans repartir du bouton « Nouvelle habitude ».
+        setScreen(editing ? 'detail' : 'habitTemplates');
         setEditing(null);
+        break;
+      case 'habitTemplates':
+        setScreen('home');
         break;
       case 'goalForm':
         setScreen(editingGoal ? 'goalDetail' : 'goals');
@@ -145,9 +173,12 @@ export default function App() {
     setScreen('detail');
   }
 
+  /** Création : passe d'abord par la galerie de modèles (elle porte aussi
+   *  « Partir de zéro », donc rien n'oblige à en choisir un). */
   function openCreate() {
     setEditing(null);
-    setScreen('form');
+    setTemplate(null);
+    setScreen('habitTemplates');
   }
 
   function openEdit(habit: Habit) {
@@ -184,11 +215,17 @@ export default function App() {
     setScreen('home');
   }
 
-  function handleImported() {
+  function handleImported(importedProfile: Profile | null) {
     // Toutes les données ont été remplacées : les ids déjà ouverts ne sont plus fiables.
     setEditing(null);
     setDetail(null);
     setScreen('home');
+    // Le profil, lui, ne se rafraîchit pas tout seul avec l'écran : `SettingsScreen`
+    // a sa PROPRE instance de `useProfile()`, sur le point d'être démontée (l'écran
+    // repasse à `home` juste au-dessus) — écrire depuis là-bas ne mettrait à jour
+    // qu'un état qui va disparaître. Seule CETTE instance-ci, dont dépendent le rail
+    // latéral (`firstName`) et la garde d'onboarding, doit être réécrite ici.
+    if (importedProfile) saveProfile(importedProfile);
   }
 
   function openGoalDetail(goal: Goal) {
@@ -314,11 +351,27 @@ export default function App() {
                 <HabitDetail habit={detail} onBack={goBack} onEdit={openEdit} />
               )}
 
+              {screen === 'habitTemplates' && (
+                <HabitTemplateGallery
+                  onPick={(t) => {
+                    setTemplate(t);
+                    setScreen('form');
+                  }}
+                  onScratch={() => {
+                    setTemplate(null);
+                    setScreen('form');
+                  }}
+                  onCancel={goBack}
+                />
+              )}
+
               {screen === 'form' && (
                 <HabitForm
                   {...(editing
                     ? { habit: editing, onArchive: handleArchive, onDelete: handleDelete }
-                    : {})}
+                    : template
+                      ? { template }
+                      : {})}
                   onSubmit={handleSubmit}
                   onCancel={goBack}
                 />

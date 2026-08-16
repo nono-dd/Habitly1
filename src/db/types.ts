@@ -25,9 +25,23 @@ export type Frequency =
  *   streak. `inputMode: 'timer'` fige `unit` à des minutes et remplace la saisie
  *   manuelle par un chronomètre start/stop.
  */
+/** Étape d'une habitude CHECKLIST. L'`id` est stable et ne change jamais :
+ *  c'est lui que les check-ins mémorisent (cf. `HabitLog.checkedItems`), donc
+ *  renommer une étape n'efface pas l'historique de ce qui a été coché. */
+export interface ChecklistItem {
+  id: string;
+  label: string;
+}
+
 export type TrackingType =
   | { type: 'BOOLEAN' }
-  | { type: 'QUANTITY'; unit: string; target: number; inputMode: 'manual' | 'timer' };
+  | { type: 'QUANTITY'; unit: string; target: number; inputMode: 'manual' | 'timer' }
+  /** Petite routine cochable, remise à zéro chaque jour (échauffement / cardio /
+   *  étirements). Le jour compte quand TOUTES les étapes sont cochées : la cible
+   *  vaut donc `items.length`, ce qui laisse `isDayComplete` répondre avec la
+   *  même règle « atteint-on la cible ? » que QUANTITY — séries, gels, heatmap,
+   *  badges et défis n'ont rien à savoir de ce type. */
+  | { type: 'CHECKLIST'; items: ChecklistItem[] };
 
 export interface Habit {
   id: string;
@@ -55,13 +69,30 @@ export interface Habit {
    *  — aucune notification push possible appli fermée). Même logique
    *  d'effacement que `category`. */
   reminderTime?: string | undefined;
-  /** Instant de démarrage (ISO 8601) d'un chronomètre en cours pour cette
-   *  habitude, `null` sinon. Un timestamp de départ suffit — l'écoulé se
-   *  recalcule à l'arrêt (`now - activeTimerStartedAt`), pas besoin d'un minuteur
-   *  qui « tourne » réellement en arrière-plan (survit à la fermeture de l'onglet).
+  /** Instant de démarrage (ISO 8601) du SEGMENT de chronomètre en cours, `null`
+   *  si rien ne tourne. Un timestamp suffit — l'écoulé se recalcule à la volée
+   *  (`now - activeTimerStartedAt`), pas besoin d'un minuteur qui tourne
+   *  réellement en arrière-plan : le compte survit à la fermeture de l'onglet.
    *  Toujours présent (jamais `undefined`) pour rester une simple mise à jour
    *  Dexie plutôt qu'un champ optionnel à ajouter/retirer. */
   activeTimerStartedAt: string | null;
+  /**
+   * Millisecondes déjà accumulées par les segments PRÉCÉDENTS du chronomètre,
+   * c'est-à-dire le temps mis en banque à chaque pause.
+   *
+   * Avec `activeTimerStartedAt`, il encode les trois états sans énumération
+   * supplémentaire à tenir cohérente (cf. `timerState`) :
+   *   - au repos  : pas de départ, et CHAMP ABSENT ;
+   *   - en marche : `activeTimerStartedAt` non null (total = banque + segment) ;
+   *   - en pause  : pas de départ, mais champ PRÉSENT — même à 0.
+   *
+   * C'est la présence qui distingue la pause du repos, jamais la valeur : mettre
+   * en pause juste après avoir démarré met 0 ms de côté, et cela reste une pause.
+   * Le champ est donc explicitement retiré au démarrage, à l'arrêt et à
+   * l'annulation. Absent aussi sur toutes les habitudes d'avant la pause, qui se
+   * comportent donc exactement comme avant.
+   */
+  timerAccumulatedMs?: number;
 }
 
 export interface HabitLog {
@@ -72,10 +103,32 @@ export interface HabitLog {
   /** Instant du dernier changement sur ce log (ISO 8601). Sert à l'horodatage du
    *  fil d'activité ; l'unicité et les streaks restent basés sur `date`. */
   createdAt: string;
-  /** Valeur cumulée du jour, uniquement pour les habitudes `QUANTITY`. Chaque
-   *  nouvelle saisie s'ajoute à la valeur existante (pas de remplacement) —
-   *  l'unicité (une ligne par jour) est préservée, seul le total évolue. */
+  /** Avancement chiffré du jour. `QUANTITY` : valeur cumulée — chaque nouvelle
+   *  saisie s'ajoute à l'existante (pas de remplacement), l'unicité (une ligne
+   *  par jour) est préservée, seul le total évolue. `CHECKLIST` : nombre
+   *  d'étapes cochées, tenu en miroir de `checkedItems` (cf. ce champ). */
   value?: number;
+  /** Étapes cochées ce jour-là (ids de `ChecklistItem`), habitudes `CHECKLIST`
+   *  uniquement. `value` en est le simple compte, écrit dans la même
+   *  transaction : tout le reste de l'app (heatmap, stats, anneaux, badges) lit
+   *  déjà `value` et n'a donc rien à changer, la seule duplication vivant dans
+   *  la fonction d'écriture (cf. `toggleChecklistItem`). */
+  checkedItems?: string[];
+  /**
+   * Cible en vigueur le jour du check-in, FIGÉE à l'écriture — objectif d'une
+   * habitude `QUANTITY`, nombre d'étapes d'une `CHECKLIST`.
+   *
+   * Sans elle, `isDayComplete` relit toujours la cible COURANTE de l'habitude :
+   * ajouter une étape à sa routine, ou passer son objectif d'eau de 2 L à 3 L,
+   * rendait rétroactivement incomplets des mois déjà validés — série cassée et
+   * heatmap vidée, sans le moindre avertissement.
+   *
+   * Absente sur les check-ins écrits avant ce champ : `isDayComplete` retombe
+   * alors sur la cible courante, c'est-à-dire l'ancien comportement. Aucune
+   * migration de données n'est donc nécessaire, et rien ne change pour
+   * l'historique existant — seuls les nouveaux check-ins figent leur cible.
+   */
+  target?: number;
   note?: string;
 }
 
@@ -198,19 +251,25 @@ export interface VaultMeta {
   verifier: EncryptedPayload;
 }
 
-/** Ligne Dexie d'une habitude privée. `activeTimerStartedAt` reste en clair
- *  (comme `archived`) : un chrono en cours ne révèle rien de sensible en soi,
- *  seul le nom de l'habitude (chiffré) le ferait. */
+/** Ligne Dexie d'une habitude privée. L'état du chronomètre reste en clair
+ *  (comme `archived`) : un chrono en cours, en pause ou à l'arrêt ne révèle rien
+ *  de sensible en soi, seul le nom de l'habitude (chiffré) le ferait. */
 export interface StoredPrivateHabit extends EncryptedPayload {
   id: string;
   createdAt: string;
   archived: boolean;
   activeTimerStartedAt: string | null;
+  timerAccumulatedMs?: number;
 }
 
 /** Forme déchiffrée de `StoredPrivateHabit.cipher` — identique à `HabitDraft`
- *  (cf. `src/hooks/useHabits.ts`), réutilisé plutôt que redéfini. */
-export type PrivateHabitPayload = Omit<Habit, 'id' | 'createdAt' | 'archived' | 'activeTimerStartedAt'>;
+ *  (cf. `src/hooks/useHabits.ts`), réutilisé plutôt que redéfini. Les champs de
+ *  chronomètre en sont exclus : ils vivent en clair sur la ligne ci-dessus, les
+ *  inclure ici les stockerait deux fois, avec deux vérités possibles. */
+export type PrivateHabitPayload = Omit<
+  Habit,
+  'id' | 'createdAt' | 'archived' | 'activeTimerStartedAt' | 'timerAccumulatedMs'
+>;
 
 /** Ligne Dexie d'un check-in privé. `habitId`/`date` restent en clair
  *  (nécessaires pour `[habitId+date]` et les calculs de streak sans déchiffrer). */

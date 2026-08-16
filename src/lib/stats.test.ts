@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Habit, HabitLog } from '../db/types.ts';
 import { completionRates, weeklyCompletion, dailyCompletionRatio, weekdayCompletionRates, globalTrend } from './stats.ts';
+import { logsByDate } from './tracking.ts';
 
 const ref = new Date(2026, 5, 29); // lundi
 
@@ -29,15 +30,11 @@ const mkLog = (habitId: string, date: string): HabitLog => ({
   createdAt: `${date}T08:00:00.000Z`,
 });
 
-function byDateMap(logs: HabitLog[]): Map<string, HabitLog> {
-  return new Map(logs.map((l) => [l.date, l]));
-}
-
 describe('completionRates', () => {
   it('calcule le taux sur la fenêtre demandée (DAILY vs SPECIFIC_DAYS)', () => {
     const logsByHabit = new Map<string, Map<string, HabitLog>>([
-      ['a', byDateMap(['2026-06-29', '2026-06-26'].map((d) => mkLog('a', d)))], // 2 / 7 jours attendus
-      ['b', byDateMap(['2026-06-29'].map((d) => mkLog('b', d)))], // 1 / 3 jours attendus (lun/mer/ven)
+      ['a', logsByDate(['2026-06-29', '2026-06-26'].map((d) => mkLog('a', d)))], // 2 / 7 jours attendus
+      ['b', logsByDate(['2026-06-29'].map((d) => mkLog('b', d)))], // 1 / 3 jours attendus (lun/mer/ven)
     ]);
     const rates = completionRates([habitA, habitB], logsByHabit, ref, 7);
     expect(rates.find((r) => r.habit.id === 'a')!.pct).toBe(29); // round(2/7*100)
@@ -58,7 +55,7 @@ describe('globalTrend', () => {
   it('taux de la fenêtre courante et delta vs la fenêtre précédente', () => {
     // fenêtre 7 j (23 → 29) : 7/7 ; fenêtre d'avant (16 → 22) : 0/7 → delta +100
     const logsByHabit = new Map<string, Map<string, HabitLog>>([
-      ['a', byDateMap(['2026-06-23', '2026-06-24', '2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29'].map((d) => mkLog('a', d)))],
+      ['a', logsByDate(['2026-06-23', '2026-06-24', '2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29'].map((d) => mkLog('a', d)))],
     ]);
     expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 100, deltaPct: 100 });
   });
@@ -66,13 +63,13 @@ describe('globalTrend', () => {
   it('en baisse : delta négatif', () => {
     // courante (23 → 29) : 1/7 = 14 ; d'avant (16 → 22) : 7/7 = 100 → delta -86
     const days = ['2026-06-16', '2026-06-17', '2026-06-18', '2026-06-19', '2026-06-20', '2026-06-21', '2026-06-22', '2026-06-29'];
-    const logsByHabit = new Map([['a', byDateMap(days.map((d) => mkLog('a', d)))]]);
+    const logsByHabit = new Map([['a', logsByDate(days.map((d) => mkLog('a', d)))]]);
     expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 14, deltaPct: -86 });
   });
 
   it('SPECIFIC_DAYS : seuls les jours attendus comptent dans les deux fenêtres', () => {
     // lun/mer/ven — courante (23 → 29) : mer 24, ven 26, lun 29 → 3 attendus
-    const logsByHabit = new Map([['b', byDateMap([mkLog('b', '2026-06-24')])]]);
+    const logsByHabit = new Map([['b', logsByDate([mkLog('b', '2026-06-24')])]]);
     expect(globalTrend([habitB], logsByHabit, ref, 7)?.pct).toBe(33);
   });
 });
@@ -102,7 +99,7 @@ describe('dailyCompletionRatio', () => {
   it('ignore les habitudes non dues ce jour-là (SPECIFIC_DAYS)', () => {
     // 23 juin 2026 = mardi : A (DAILY) due, B (lun/mer/ven) non due -> exclue du ratio.
     const logsByHabit = new Map<string, Map<string, HabitLog>>([
-      ['a', byDateMap([mkLog('a', '2026-06-23')])],
+      ['a', logsByDate([mkLog('a', '2026-06-23')])],
     ]);
     expect(dailyCompletionRatio([habitA, habitB], logsByHabit, new Date(2026, 5, 23))).toBe(100);
   });
@@ -123,13 +120,13 @@ describe('jours antérieurs à la création (firstCountedDay)', () => {
   it('completionRates ne les compte pas comme attendus', () => {
     // Née le 27 juin : 3 jours d'existence sur la fenêtre de 7, tous faits → 100 %.
     const logsByHabit = new Map([
-      ['r', byDateMap(['2026-06-27', '2026-06-28', '2026-06-29'].map((d) => mkLog('r', d)))],
+      ['r', logsByDate(['2026-06-27', '2026-06-28', '2026-06-29'].map((d) => mkLog('r', d)))],
     ]);
     expect(completionRates([recent], logsByHabit, ref, 7)[0]!.pct).toBe(100);
   });
 
   it('globalTrend : fenêtre précédente sans existence → delta null', () => {
-    const logsByHabit = new Map([['r', byDateMap([mkLog('r', '2026-06-29')])]]);
+    const logsByHabit = new Map([['r', logsByDate([mkLog('r', '2026-06-29')])]]);
     // Courante (23 → 29) : 3 jours comptés (27, 28, 29), 1 fait → 33 %.
     expect(globalTrend([recent], logsByHabit, ref, 7)).toEqual({ pct: 33, deltaPct: null });
   });
@@ -146,7 +143,7 @@ describe('jours antérieurs à la création (firstCountedDay)', () => {
   });
 
   it('un log rétroactif antérieur à la création réintègre ces jours', () => {
-    const logsByHabit = new Map([['r', byDateMap([mkLog('r', '2026-06-23')])]]);
+    const logsByHabit = new Map([['r', logsByDate([mkLog('r', '2026-06-23')])]]);
     // Le log du 23 fait démarrer le comptage au 23 : 7 jours attendus, 1 fait.
     expect(completionRates([recent], logsByHabit, ref, 7)[0]!.pct).toBe(14);
   });
@@ -160,7 +157,7 @@ describe('weekdayCompletionRates', () => {
 
   it('calcule pct et sampleSize sur une fenêtre connue (7 derniers jours, un de chaque jour)', () => {
     const logsByHabit = new Map<string, Map<string, HabitLog>>([
-      ['a', byDateMap(['2026-06-23', '2026-06-29'].map((d) => mkLog('a', d)))], // mardi + lundi complets
+      ['a', logsByDate(['2026-06-23', '2026-06-29'].map((d) => mkLog('a', d)))], // mardi + lundi complets
     ]);
     const rates = weekdayCompletionRates([habitA], logsByHabit, ref, 7);
     expect(rates.find((r) => r.weekday === 1)).toMatchObject({ pct: 100, sampleSize: 1 }); // lundi 29

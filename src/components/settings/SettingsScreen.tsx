@@ -3,27 +3,33 @@ import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { exportBackup, importBackup, getLastBackupAt } from '../../hooks/useBackup.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
-import { computeAge } from '../../lib/profile.ts';
+import { computeAge, type Profile } from '../../lib/profile.ts';
 import {
   sanitizeText,
   isValidPersonName,
   isValidBirthDate,
   NAME_MAX_LENGTH,
   MIN_BIRTH_DATE,
+  MAX_AGE_YEARS,
 } from '../../lib/validation.ts';
 import { dayKey } from '../../lib/frequency.ts';
+import { tint } from '../../lib/color.ts';
+import { FIELD_COLOR } from '../../constants/habitOptions.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
 import { useToday } from '../../hooks/useToday.ts';
-import { Icon } from '../ui/Icon.tsx';
+import { Icon, type IconName } from '../ui/Icon.tsx';
 import { Spinner } from '../ui/Spinner.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 interface SettingsScreenProps {
   onBack: () => void;
   /** Appelé après un import réussi : les ids existants ne sont plus fiables
-   *  (toutes les données ont été remplacées), à l'appelant de revenir à un état sûr. */
-  onImported: () => void;
+   *  (toutes les données ont été remplacées), à l'appelant de revenir à un état sûr.
+   *  Porte aussi le profil trouvé dans le fichier (`null` si absent — sauvegarde
+   *  plus ancienne, ou profil trop malformé) : à l'appelant de le persister via
+   *  SON PROPRE `useProfile()`, cet écran étant démonté dans la foulée. */
+  onImported: (profile: Profile | null) => void;
   onOpenPrivate: () => void;
 }
 
@@ -83,7 +89,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
   }
 
   async function handleExport() {
-    await exportBackup();
+    await exportBackup(profile);
     setLastBackupAt(getLastBackupAt());
   }
 
@@ -102,7 +108,12 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         status: 'done',
         summary: `${summary.habits} habitude(s), ${summary.habitLogs} check-in(s), ${summary.earnedBadges} badge(s), ${summary.goals} objectif(s) restaurés.`,
       });
-      onImported();
+      // Le profil importé remonte à `App` plutôt que d'être persisté ici : cet
+      // écran est démonté dans la foulée (`onImported` fait changer d'écran),
+      // donc appeler NOTRE `saveProfile` mettrait à jour un état qui disparaît
+      // aussitôt — le rail latéral et la garde d'onboarding lisent LEUR propre
+      // `useProfile()` au niveau de `App`, qu'eux seuls peuvent rafraîchir.
+      onImported(summary.profile);
     } catch (err) {
       setImportState({
         status: 'error',
@@ -126,8 +137,8 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
 
       <div className="flex flex-col gap-4 px-5 pb-8 pt-[22px]">
         <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-            <Icon name="user" size={16} stroke={1.8} />
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
+            <SectionIcon name="user" color={FIELD_COLOR.identity} />
             Profil
             {profileSaved && (
               <span
@@ -180,23 +191,26 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           )}
           {!birthValid && (
             <p className="mt-2 text-[12px] text-[#E0709A]">
-              Date de naissance entre le 01/01/1900 et aujourd’hui.
+              Date de naissance entre le 01/01/1900 et aujourd’hui, {MAX_AGE_YEARS} ans maximum.
             </p>
           )}
         </section>
 
         <section className="rounded-[18px] border border-line bg-surface p-4">
           <button onClick={onOpenPrivate} className="flex w-full items-center gap-3 text-left">
-            <Icon name="book" size={18} stroke={1.7} />
+            <SectionIcon name="book" color={FIELD_COLOR.appearance} />
             <span className="text-sm font-medium text-ink">Notes</span>
           </button>
         </section>
 
         <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="text-sm font-semibold text-ink">Exporter mes données</div>
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
+            <SectionIcon name="archive" color={FIELD_COLOR.tracking} />
+            Exporter mes données
+          </div>
           <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
-            Télécharge un fichier JSON avec toutes tes habitudes, check-ins, badges, objectifs et défis.
-            Utile avant de changer de navigateur ou d'appareil.
+            Télécharge un fichier JSON avec toutes tes habitudes, check-ins, badges, objectifs, défis
+            et ton profil. Utile avant de changer de navigateur ou d'appareil.
           </p>
           <button
             onClick={() => exportAction.run(handleExport)}
@@ -218,7 +232,10 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         </section>
 
         <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="text-sm font-semibold text-ink">Importer une sauvegarde</div>
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
+            <SectionIcon name="repeat" color={FIELD_COLOR.schedule} />
+            Importer une sauvegarde
+          </div>
           <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
             Remplace toutes tes données actuelles par celles d'un fichier exporté
             précédemment. Cette action ne peut pas être annulée.
@@ -242,7 +259,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           {pendingImport && (
             <ConfirmDialog
               title="Remplacer toutes tes données ?"
-              message={`« ${pendingImport.name} » va écraser tes habitudes, check-ins, badges, objectifs et défis actuels. Cette action est irréversible — exporte une sauvegarde d’abord si tu as un doute.`}
+              message={`« ${pendingImport.name} » va écraser tes habitudes, check-ins, badges, objectifs et défis actuels (et ton profil, si le fichier en contient un). Cette action est irréversible — exporte une sauvegarde d’abord si tu as un doute.`}
               confirmLabel="Remplacer"
               destructive
               onConfirm={() => void runImport(pendingImport)}
@@ -258,7 +275,10 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         </section>
 
         <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="text-sm font-semibold text-ink">Stockage local</div>
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
+            <SectionIcon name="layers" color={FIELD_COLOR.organize} />
+            Stockage local
+          </div>
           <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
             {storagePersisted === true &&
               'Stockage protégé : le navigateur ne supprimera pas tes données automatiquement.'}
@@ -270,5 +290,20 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         </section>
       </div>
     </div>
+  );
+}
+
+/** Pastille colorée devant l'intitulé d'une section (cf. `FIELD_COLOR`) — même
+ *  technique que les champs de HabitForm/GoalForm, appliquée ici à l'échelle
+ *  de la section plutôt que du champ (les réglages n'ont pas de granularité
+ *  plus fine que « une carte = un réglage »). */
+function SectionIcon({ name, color }: { name: IconName; color: string }) {
+  return (
+    <span
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px]"
+      style={{ background: tint(color), color }}
+    >
+      <Icon name={name} size={14} stroke={2} />
+    </span>
   );
 }

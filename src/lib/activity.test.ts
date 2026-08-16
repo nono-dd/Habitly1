@@ -82,6 +82,36 @@ describe('buildActivityFeed', () => {
 
 /* Le filtre doit s'appliquer AVANT la découpe : sinon un badge ancien reste
    invisible tant que des check-ins récents saturent la page demandée. */
+describe('buildActivityFeed — CHECKLIST', () => {
+  const checklist: Habit = {
+    ...habit,
+    name: 'Routine sport',
+    tracking: {
+      type: 'CHECKLIST',
+      items: [
+        { id: 'i1', label: 'Échauffement' },
+        { id: 'i2', label: 'Cardio' },
+        { id: 'i3', label: 'Étirements' },
+      ],
+    },
+  };
+
+  it('annonce l’avancement, jamais « complétée » sur un jour partiel', () => {
+    // Le fil dirait sinon le contraire de la série et de la heatmap, qui
+    // comptent ce jour-là comme incomplet.
+    const partiel: HabitLog = { ...log('l1', '2026-06-29', '2026-06-29T08:00:00.000Z'), value: 2 };
+    const [item] = buildActivityFeed([checklist], [partiel], []);
+    expect(item!.title).toBe('Routine sport — 2 / 3 étapes');
+    expect(item!.title).not.toContain('complétée');
+  });
+
+  it('annonce aussi l’avancement quand toutes les étapes sont cochées', () => {
+    const complet: HabitLog = { ...log('l1', '2026-06-29', '2026-06-29T08:00:00.000Z'), value: 3 };
+    const [item] = buildActivityFeed([checklist], [complet], []);
+    expect(item!.title).toBe('Routine sport — 3 / 3 étapes');
+  });
+});
+
 describe('buildActivityFeed — filtre par nature', () => {
   /** 5 check-ins récents, 1 badge nettement plus ancien. */
   const logs = ['2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29'].map((d, i) =>

@@ -1,7 +1,7 @@
 import { format, parse, startOfMonth, endOfMonth, addDays, startOfDay, differenceInCalendarDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Challenge, Habit, HabitLog } from '../db/types.ts';
-import { isDayComplete } from './tracking.ts';
+import { isDayComplete, logsByDate } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
 /**
@@ -56,7 +56,7 @@ export function challengeProgress(
 
   let done = 0;
   if (habit) {
-    const byDate = new Map(logs.map((l) => [l.date, l]));
+    const byDate = logsByDate(logs);
     for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
       if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
     }

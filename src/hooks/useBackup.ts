@@ -1,9 +1,15 @@
 import { db } from '../db/db.ts';
 import { buildBackup, parseBackup } from '../lib/backup.ts';
+import type { Profile } from '../lib/profile.ts';
 
 /**
  * Export / import de toutes les données. Seule couche qui lit/écrit `db` pour la
  * sauvegarde — l'écran Réglages n'appelle jamais Dexie directement.
+ *
+ * Le profil, lui, ne vit pas dans `db` (c'est du localStorage, cf. useProfile) :
+ * cette couche le fait seulement TRANSITER — l'appelant le fournit à l'export et
+ * décide quoi faire du profil importé (l'écran Réglages a déjà son propre
+ * `useProfile()`, c'est lui qui persiste, pas ce module).
  */
 
 export interface ImportSummary {
@@ -15,6 +21,9 @@ export interface ImportSummary {
   measurements: number;
   goalReviews: number;
   challenges: number;
+  /** Profil trouvé dans le fichier importé, ou `null` (sauvegarde plus ancienne,
+   *  ou profil structurellement invalide) — à l'appelant de le persister. */
+  profile: Profile | null;
 }
 
 const LAST_BACKUP_KEY = 'habit-tracker:lastBackupAt';
@@ -37,8 +46,9 @@ export function getFirstSeenAt(): string {
 }
 
 /** Télécharge un fichier JSON contenant toutes les habitudes, check-ins, badges,
- *  objectifs (avec étapes, relevés et révisions) et défis mensuels. */
-export async function exportBackup(): Promise<void> {
+ *  objectifs (avec étapes, relevés et révisions), défis mensuels et le profil
+ *  (fourni par l'appelant, cf. note de tête de fichier). */
+export async function exportBackup(profile: Profile | null): Promise<void> {
   const [habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges] =
     await Promise.all([
       db.habits.toArray(),
@@ -50,7 +60,17 @@ export async function exportBackup(): Promise<void> {
       db.goalReviews.toArray(),
       db.challenges.toArray(),
     ]);
-  const backup = buildBackup(habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges);
+  const backup = buildBackup(
+    habits,
+    habitLogs,
+    earnedBadges,
+    goals,
+    milestones,
+    measurements,
+    goalReviews,
+    challenges,
+    profile,
+  );
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -76,7 +96,7 @@ export async function importBackup(file: File): Promise<ImportSummary> {
 
   const result = parseBackup(json);
   if (!result.ok) throw new Error(result.error);
-  const { habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges } =
+  const { habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges, profile } =
     result.data;
 
   await db.transaction(
@@ -124,5 +144,6 @@ export async function importBackup(file: File): Promise<ImportSummary> {
     measurements: measurements.length,
     goalReviews: goalReviews.length,
     challenges: challenges.length,
+    profile,
   };
 }

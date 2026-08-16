@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { format, isToday as isTodayDate } from 'date-fns';
+import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import { formatProgress, trackingOf, timerTargetMs } from '../../lib/tracking.ts';
 import { parseQuantity, MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 import { armTimerSound, playTimerDone } from '../../lib/sound.ts';
+import { dayKey } from '../../lib/frequency.ts';
 import { tryBeginTimerStop, endTimerStop } from '../../hooks/useTimerAutoStop.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { Icon } from '../ui/Icon.tsx';
 
 /**
@@ -18,8 +20,14 @@ export interface QuickEntrySheetActions {
   addQuantityValue: (amount: number, note?: string) => Promise<void>;
   setNote: (note: string) => Promise<void>;
   startTimer: () => Promise<void>;
+  /** Met en pause (le temps couru est mis en banque, cf. `Habit.timerAccumulatedMs`). */
+  pauseTimer: () => Promise<void>;
+  /** Repart d'une pause sans perdre le temps déjà acquis. */
+  resumeTimer: () => Promise<void>;
   stopTimer: (note?: string) => Promise<void>;
   cancelTimer: () => Promise<void>;
+  /** Coche / décoche une étape (habitudes CHECKLIST). */
+  toggleChecklistItem: (itemId: string) => Promise<void>;
 }
 
 interface QuickEntrySheetProps {
@@ -41,7 +49,12 @@ interface QuickEntrySheetProps {
  */
 export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: QuickEntrySheetProps) {
   const tracking = trackingOf(habit);
-  const isToday = forDate === undefined || isTodayDate(forDate);
+  // Comparé au jour de `useToday`, jamais à l'horloge système directement (cf.
+  // `useToday`) : sinon l'app ouverte à cheval sur minuit peut désaccorder ce
+  // panneau (chrono affiché/masqué, libellé de jour) du reste de l'écran qui
+  // l'a ouvert avec la même `forDate`.
+  const today = useToday();
+  const isToday = forDate === undefined || dayKey(forDate) === dayKey(today);
   const dayLabel = isToday ? 'aujourd’hui' : format(forDate!, 'EEEE d MMMM', { locale: fr });
   const [amount, setAmount] = useState('');
   const [note, setNoteText] = useState(todayLog?.note ?? '');
@@ -50,10 +63,16 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
   // démarrage/arrêt déclenché PAR ce panneau, le prop ne se rafraîchit pas tout
   // seul. On garde donc un état local optimiste plutôt que de dépendre du prop
   // pour refléter le chronomètre en cours pendant que ce panneau reste ouvert.
+  // Les DEUX champs d'état sont suivis : sans la banque, une pause remettrait
+  // l'affichage à zéro alors que le temps est bien acquis en base.
   const [localStartedAt, setLocalStartedAt] = useState(habit.activeTimerStartedAt);
+  /** `undefined` = pas de banque du tout (chrono au repos). Sa PRÉSENCE — même à
+   *  0 — signale la pause, exactement comme en base (cf. `timerState`). */
+  const [localBankedMs, setLocalBankedMs] = useState(habit.timerAccumulatedMs);
   const [finished, setFinished] = useState(false);
 
   const running = localStartedAt !== null && !finished;
+  const paused = localStartedAt === null && localBankedMs !== undefined && !finished;
 
   useEffect(() => {
     if (!running) return;
@@ -61,7 +80,11 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
     return () => clearInterval(id);
   }, [running]);
 
-  const elapsedMs = running ? now - new Date(localStartedAt!).getTime() : 0;
+  // Même calcul que la base (cf. `timerElapsedMs`), sur l'état local : en pause,
+  // seul le temps en banque compte ; en marche, on y ajoute le segment courant.
+  const elapsedMs = running
+    ? (localBankedMs ?? 0) + Math.max(0, now - new Date(localStartedAt!).getTime())
+    : (localBankedMs ?? 0);
   const targetMs =
     tracking.type === 'QUANTITY' && tracking.inputMode === 'timer' ? timerTargetMs(tracking) : 0;
   const reached = running && targetMs > 0 && elapsedMs >= targetMs;
@@ -89,6 +112,10 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
   const amountNum = parseQuantity(amount);
   const amountValid = amountNum !== null;
   const currentValue = todayLog?.value ?? 0;
+  /* `todayLog` est recalculé à chaque rendu depuis la requête live des logs
+     (contrairement à `habit`, instantané figé — cf. plus haut) : cocher une
+     étape se reflète donc ici sans état local optimiste. */
+  const checkedItems = todayLog?.checkedItems ?? [];
 
   async function handleAddManual() {
     if (amountNum === null) return;
@@ -96,17 +123,31 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
     onClose();
   }
 
-  async function handleStartStop() {
-    if (running) {
-      await actions.stopTimer(note.trim() || undefined);
-      onClose();
-    } else {
-      armTimerSound(); // geste utilisateur : débloque l'audio pour la sonnerie de fin
-      const startedAt = new Date().toISOString();
+  /** Démarrer (à zéro) ou reprendre après une pause — la banque n'est vidée que
+   *  par un vrai démarrage, `startTimer` s'en charge côté base. */
+  async function handleStartOrResume() {
+    armTimerSound(); // geste utilisateur : débloque l'audio pour la sonnerie de fin
+    const startedAt = new Date().toISOString();
+    setNow(new Date(startedAt).getTime()); // évite un affichage négatif avant le 1er tick
+    setLocalStartedAt(startedAt);
+    if (paused) await actions.resumeTimer();
+    else {
+      setLocalBankedMs(undefined); // vrai départ : aucune banque
       await actions.startTimer();
-      setNow(new Date(startedAt).getTime()); // évite un affichage négatif avant le 1er tick
-      setLocalStartedAt(startedAt);
     }
+  }
+
+  async function handlePause() {
+    // La banque locale est figée AVANT de couper le segment, sinon l'affichage
+    // retomberait à zéro le temps que l'écriture revienne.
+    setLocalBankedMs(elapsedMs);
+    setLocalStartedAt(null);
+    await actions.pauseTimer();
+  }
+
+  async function handleStop() {
+    await actions.stopTimer(note.trim() || undefined);
+    onClose();
   }
 
   async function handleCancelTimer() {
@@ -149,7 +190,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
             <div id="saisie-titre" className="text-base font-medium text-ink">
               {habit.name}
             </div>
-            {tracking.type === 'QUANTITY' ? (
+            {tracking.type === 'QUANTITY' || tracking.type === 'CHECKLIST' ? (
               <div className="text-xs text-faint">
                 {formatProgress(habit, currentValue)} {dayLabel}
               </div>
@@ -158,6 +199,46 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
             )}
           </div>
         </div>
+
+        {/* Checklist : les étapes se cochent une à une, le jour se valide tout
+            seul quand la dernière tombe (cf. `isDayComplete`). Pas de bouton
+            « Enregistrer » — chaque bascule est écrite immédiatement, comme un
+            check-in booléen. */}
+        {tracking.type === 'CHECKLIST' && (
+          <ul className="mb-4 flex flex-col gap-1.5">
+            {tracking.items.map((item) => {
+              const checked = checkedItems.includes(item.id);
+              return (
+                <li key={item.id}>
+                  <button
+                    onClick={() => void actions.toggleChecklistItem(item.id)}
+                    aria-pressed={checked}
+                    className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-colors hover:border-accent"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[7px] border-2 transition-colors"
+                      style={
+                        checked
+                          ? { background: habit.color, borderColor: habit.color, color: '#0F1115' }
+                          : { borderColor: 'var(--color-ring-empty)' }
+                      }
+                    >
+                      {checked && <Icon name="check" size={13} stroke={3} />}
+                    </span>
+                    <span
+                      className={`min-w-0 flex-1 text-sm ${
+                        checked ? 'text-faint line-through' : 'text-ink'
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
         {/* Saisie manuelle : mode manuel classique, OU rattrapage d'un jour passé
             pour une habitude chrono (on ne chronomètre pas hier — on saisit les minutes). */}
@@ -201,23 +282,49 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
                   {formatElapsed(elapsedMs)}
                   <span className="text-[20px] text-faint"> / {formatElapsed(targetMs)}</span>
                 </div>
-                {running && (
+                {(running || paused) && (
                   <div className="h-1.5 w-40 overflow-hidden rounded-full bg-line">
                     <div
-                      className="h-full rounded-full bg-accent transition-[width] duration-1000 ease-linear"
+                      className={`h-full rounded-full bg-accent ${
+                        running ? 'transition-[width] duration-1000 ease-linear' : ''
+                      }`}
                       style={{ width: `${Math.min(100, (elapsedMs / targetMs) * 100)}%` }}
                     />
                   </div>
                 )}
-                <button
-                  onClick={() => void handleStartStop()}
-                  className={`rounded-full px-6 py-2.5 text-sm font-semibold ${
-                    running ? 'bg-[#E0709A] text-frame' : 'bg-accent text-frame'
-                  }`}
-                >
-                  {running ? 'Arrêter' : 'Démarrer'}
-                </button>
-                {running && (
+                {paused && (
+                  <div className="text-xs font-medium text-faint">En pause</div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  {running ? (
+                    <button
+                      onClick={() => void handlePause()}
+                      className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold text-ink"
+                    >
+                      Pause
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => void handleStartOrResume()}
+                      className="rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-frame"
+                    >
+                      {paused ? 'Reprendre' : 'Démarrer'}
+                    </button>
+                  )}
+                  {/* Arrêter reste possible EN PAUSE : on doit pouvoir
+                      enregistrer son temps sans avoir à relancer le chrono. */}
+                  {(running || paused) && (
+                    <button
+                      onClick={() => void handleStop()}
+                      className="rounded-full bg-[#E0709A] px-6 py-2.5 text-sm font-semibold text-frame"
+                    >
+                      Arrêter
+                    </button>
+                  )}
+                </div>
+
+                {(running || paused) && (
                   <button
                     onClick={() => void handleCancelTimer()}
                     className="text-xs text-faint hover:text-muted"
@@ -245,7 +352,9 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
           >
             Fermer
           </button>
-          {tracking.type === 'BOOLEAN' && (
+          {/* CHECKLIST comme BOOLEAN : aucun bouton de validation ne porte la
+              note (les étapes s'écrivent au clic), il en faut donc un ici. */}
+          {(tracking.type === 'BOOLEAN' || tracking.type === 'CHECKLIST') && (
             <button
               onClick={() => void handleSaveNoteOnly()}
               className="flex-1 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame"

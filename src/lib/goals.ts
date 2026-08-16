@@ -1,7 +1,7 @@
 import { startOfDay, startOfWeek, addDays, parseISO, differenceInCalendarDays } from 'date-fns';
 import type { Goal, GoalPriority, GoalTracking, Milestone, Measurement, Habit, HabitLog } from '../db/types.ts';
 import { isExpectedDay } from './streaks.ts';
-import { isDayComplete } from './tracking.ts';
+import { isDayComplete, logsByDate } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
 /**
@@ -82,7 +82,7 @@ export function qualitativeProgress(
   today: Date,
 ): number {
   if (!habit) return 0;
-  const byDate = new Map(logs.map((l) => [l.date, l]));
+  const byDate = logsByDate(logs);
   const start = startOfDay(parseISO(bounds.startDate));
   const end = startOfDay(
     parseISO(bounds.targetDate) < startOfDay(today) ? bounds.targetDate : dayKey(today),
@@ -118,7 +118,7 @@ export function qualitativeWeeklySeries(
   logs: HabitLog[],
   today: Date,
 ): WeeklyQualitativePoint[] {
-  const byDate = new Map(logs.map((l) => [l.date, l]));
+  const byDate = logsByDate(logs);
   const start = startOfDay(parseISO(bounds.startDate));
   const targetEnd = startOfDay(parseISO(bounds.targetDate));
   const end = targetEnd < startOfDay(today) ? targetEnd : startOfDay(today);

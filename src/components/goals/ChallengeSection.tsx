@@ -10,7 +10,9 @@ import {
   currentMonth,
   type ChallengeStatus,
 } from '../../lib/challenges.ts';
-import { Icon } from '../ui/Icon.tsx';
+import { tint } from '../../lib/color.ts';
+import { FIELD_COLOR } from '../../constants/habitOptions.ts';
+import { Icon, type IconName } from '../ui/Icon.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 /** Défis mensuels (« 20 jours de méditation en novembre ») — section de l'écran
@@ -151,8 +153,9 @@ function ChallengeCard({
 
 function ChallengeForm({ onClose }: { onClose: () => void }) {
   const habits = useActiveHabits();
+  const today = useToday();
   const [habitId, setHabitId] = useState('');
-  const [month, setMonth] = useState(() => currentMonth(new Date()));
+  const [month, setMonth] = useState(() => currentMonth(today));
   const [targetDays, setTargetDays] = useState('20');
 
   const target = Number(targetDays);
@@ -177,9 +180,9 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
         <div className="mb-4 text-base font-medium text-ink">Nouveau défi mensuel</div>
 
-        <label className="mb-1.5 block text-xs text-faint" htmlFor="challenge-habit">
+        <FieldLabel htmlFor="challenge-habit" icon="target" color={FIELD_COLOR.tracking}>
           Habitude
-        </label>
+        </FieldLabel>
         <select
           id="challenge-habit"
           value={habitId}
@@ -196,9 +199,9 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
 
         <div className="mb-4 flex gap-3">
           <div className="flex-1">
-            <label className="mb-1.5 block text-xs text-faint" htmlFor="challenge-month">
+            <FieldLabel htmlFor="challenge-month" icon="calendar" color={FIELD_COLOR.schedule}>
               Mois
-            </label>
+            </FieldLabel>
             <input
               id="challenge-month"
               type="month"
@@ -208,9 +211,9 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
             />
           </div>
           <div className="w-28 shrink-0">
-            <label className="mb-1.5 block text-xs text-faint" htmlFor="challenge-days">
+            <FieldLabel htmlFor="challenge-days" icon="layers" color={FIELD_COLOR.organize}>
               Jours visés
-            </label>
+            </FieldLabel>
             <input
               id="challenge-days"
               inputMode="numeric"
@@ -236,5 +239,33 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Cf. `Field` de HabitForm/GoalForm : même pastille colorée devant l'intitulé
+ *  (cf. FIELD_COLOR), pour un champ à contrôle unique classique ici — pas
+ *  besoin de la variante `role="group"`, ce formulaire n'a pas de groupe de
+ *  boutons à nommer. */
+function FieldLabel({
+  htmlFor,
+  icon,
+  color,
+  children,
+}: {
+  htmlFor: string;
+  icon: IconName;
+  color: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label htmlFor={htmlFor} className="mb-1.5 flex items-center gap-1.5 text-xs text-faint">
+      <span
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px]"
+        style={{ background: tint(color), color }}
+      >
+        <Icon name={icon} size={10} stroke={2.4} />
+      </span>
+      {children}
+    </label>
   );
 }

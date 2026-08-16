@@ -8,6 +8,7 @@ import type {
   GoalReview,
   Challenge,
 } from '../db/types.ts';
+import type { Profile } from './profile.ts';
 
 /**
  * PHASE 2 — sauvegarde/restauration (pur). Pas de schéma lourd type zod : une
@@ -18,8 +19,20 @@ import type {
 
 export interface BackupFile {
   app: 'habit-tracker';
-  /** v1 : habitudes/check-ins/badges. v2 : + objectifs (phase 5). v3 : + défis mensuels. */
-  version: 3;
+  /**
+   * v1 : habitudes / check-ins / badges.
+   * v2 : + objectifs (phase 5).
+   * v3 : + défis mensuels.
+   * v4 : + profil — il ne vivait que dans localStorage, donc absent de toute
+   *      sauvegarde, et perdu à chaque changement d'appareil.
+   * v5 : + étapes des habitudes CHECKLIST, et cible figée sur chaque check-in
+   *      (`HabitLog.target`).
+   *
+   * Le numéro est purement documentaire : `parseBackup` ne le lit pas et
+   * accepte tous les millésimes, les champs manquants retombant sur des
+   * valeurs sûres. C'est ce qui rend un vieux fichier toujours restaurable.
+   */
+  version: 5;
   exportedAt: string;
   habits: Habit[];
   habitLogs: HabitLog[];
@@ -29,6 +42,10 @@ export interface BackupFile {
   measurements: Measurement[];
   goalReviews: GoalReview[];
   challenges: Challenge[];
+  /** `null` si l'appelant n'a rien à sauvegarder (ex. tests) — jamais absent :
+   *  contrairement aux tableaux ci-dessus, un profil n'a pas d'équivalent
+   *  « vide » qui aille de soi. */
+  profile: Profile | null;
 }
 
 export function buildBackup(
@@ -40,10 +57,11 @@ export function buildBackup(
   measurements: Measurement[],
   goalReviews: GoalReview[],
   challenges: Challenge[],
+  profile: Profile | null = null,
 ): BackupFile {
   return {
     app: 'habit-tracker',
-    version: 3,
+    version: 5,
     exportedAt: new Date().toISOString(),
     habits,
     habitLogs,
@@ -53,6 +71,7 @@ export function buildBackup(
     measurements,
     goalReviews,
     challenges,
+    profile,
   };
 }
 
@@ -98,6 +117,14 @@ function isValidChallenge(c: unknown): boolean {
     typeof c.habitId === 'string' &&
     typeof c.month === 'string' &&
     typeof c.targetDays === 'number'
+  );
+}
+function isValidProfile(p: unknown): p is Profile {
+  return (
+    isRecord(p) &&
+    typeof p.firstName === 'string' &&
+    typeof p.lastName === 'string' &&
+    (p.birthDate === undefined || typeof p.birthDate === 'string')
   );
 }
 
@@ -162,11 +189,18 @@ export function parseBackup(raw: unknown): ParseResult {
     return { ok: false, error: 'Un ou plusieurs défis sont invalides.' };
   }
 
+  // v4 : profil — absent sur v1/v2/v3, ou structurellement invalide → `null`,
+  // SANS bloquer l'import. Contrairement aux tableaux ci-dessus, un profil
+  // malformé ne signale pas un fichier corrompu (juste une sauvegarde plus
+  // ancienne) ; la donnée précieuse reste habitudes/logs, le profil se
+  // resaisit en 10 secondes dans les réglages.
+  const profile = isValidProfile(raw.profile) ? raw.profile : null;
+
   return {
     ok: true,
     data: {
       app: 'habit-tracker',
-      version: 3,
+      version: 5,
       exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : new Date().toISOString(),
       habits: habits as Habit[],
       habitLogs: habitLogs as HabitLog[],
@@ -176,6 +210,7 @@ export function parseBackup(raw: unknown): ParseResult {
       measurements: measurements as Measurement[],
       goalReviews: goalReviews as GoalReview[],
       challenges: challenges as Challenge[],
+      profile,
     },
   };
 }

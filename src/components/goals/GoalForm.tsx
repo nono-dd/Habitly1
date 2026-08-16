@@ -10,8 +10,8 @@ import {
   CATEGORY_MAX_LENGTH,
   MAX_QUANTITY_VALUE,
 } from '../../lib/validation.ts';
-import { UNIT_SUGGESTIONS, CATEGORY_SUGGESTIONS } from '../../constants/habitOptions.ts';
-import { Icon } from '../ui/Icon.tsx';
+import { UNIT_SUGGESTIONS, CATEGORY_SUGGESTIONS, FIELD_COLOR } from '../../constants/habitOptions.ts';
+import { Icon, type IconName } from '../ui/Icon.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 interface GoalFormProps {
@@ -130,7 +130,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
       </header>
 
       <div className="flex flex-col gap-[22px] px-5 pb-8 pt-[22px]">
-        <Field label="Titre" htmlFor="objectif-titre">
+        <Field label="Titre" htmlFor="objectif-titre" icon="user" color={FIELD_COLOR.identity}>
           <input
             id="objectif-titre"
             value={title}
@@ -145,85 +145,97 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
               titleMissing ? 'border-[#E0709A]' : 'border-line focus:border-accent'
             }`}
           />
-          {titleMissing && (
-            <p id="objectif-titre-erreur" role="alert" className="mt-2 text-xs text-[#E0709A]">
-              Donne un titre à ton objectif.
-            </p>
-          )}
-        </Field>
-
-        <Field label="Description">
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Optionnel"
-            rows={2}
-            className="w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-          />
-        </Field>
-
-        <Field label="Catégorie">
-          <input
-            value={category}
-            maxLength={CATEGORY_MAX_LENGTH}
-            onChange={(e) => setCategory(e.target.value)}
-            placeholder="ex. Santé, Finance, Sport"
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-          />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {CATEGORY_SUGGESTIONS.map((c) => (
-              <Chip
-                key={c}
-                small
-                label={c}
-                active={category.trim() === c}
-                onClick={() => setCategory(category.trim() === c ? '' : c)}
-              />
-            ))}
+          <div className="mt-1.5 flex items-center justify-between">
+            {titleMissing ? (
+              <p id="objectif-titre-erreur" role="alert" className="text-xs text-[#E0709A]">
+                Donne un titre à ton objectif.
+              </p>
+            ) : (
+              <span />
+            )}
+            <span className="font-mono text-[10.5px] text-faint">
+              {title.length}/{HABIT_NAME_MAX_LENGTH}
+            </span>
           </div>
         </Field>
 
-        <Field label="Dates">
-          <div className="flex gap-3">
-            <div className="flex-1">
-              <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-start-date">
-                Début
-              </label>
-              <input
-                id="goal-start-date"
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent"
-              />
+        <Section title="Détails">
+          <Field label="Description" icon="sparkles" color={FIELD_COLOR.appearance}>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Optionnel"
+              rows={2}
+              className="w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+            />
+          </Field>
+
+          <Field label="Catégorie" icon="layers" color={FIELD_COLOR.organize}>
+            <input
+              value={category}
+              maxLength={CATEGORY_MAX_LENGTH}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder="ex. Santé, Finance, Sport"
+              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+            />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {CATEGORY_SUGGESTIONS.map((c) => (
+                <Chip
+                  key={c}
+                  small
+                  label={c}
+                  active={category.trim() === c}
+                  onClick={() => setCategory(category.trim() === c ? '' : c)}
+                />
+              ))}
             </div>
-            <div className="flex-1">
-              <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-target-date">
-                Date cible
-              </label>
-              <input
-                id="goal-target-date"
-                type="date"
-                value={targetDate}
-                onChange={(e) => setTargetDate(e.target.value)}
-                className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent"
-              />
+          </Field>
+        </Section>
+
+        <Section title="Planification">
+          <Field label="Dates" icon="calendar" color={FIELD_COLOR.schedule}>
+            <div className="flex gap-3">
+              <div className="flex-1">
+                <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-start-date">
+                  Début
+                </label>
+                <input
+                  id="goal-start-date"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent"
+                />
+              </div>
+              <div className="flex-1">
+                <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-target-date">
+                  Date cible
+                </label>
+                <input
+                  id="goal-target-date"
+                  type="date"
+                  value={targetDate}
+                  onChange={(e) => setTargetDate(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent"
+                />
+              </div>
             </div>
-          </div>
-          {datesInvalid && (
-            <p className="mt-2 text-xs text-[#E0709A]">La date cible doit être après la date de début.</p>
-          )}
-        </Field>
+            {datesInvalid && (
+              <p className="mt-2 text-xs text-[#E0709A]">La date cible doit être après la date de début.</p>
+            )}
+          </Field>
 
-        <Field label="Priorité">
-          <div className="flex gap-2">
-            {PRIORITIES.map((p) => (
-              <Chip key={p.value} label={p.label} active={priority === p.value} onClick={() => setPriority(p.value)} />
-            ))}
-          </div>
-        </Field>
+          <Field label="Priorité" icon="target" color={FIELD_COLOR.tracking}>
+            <div className="flex gap-2">
+              {PRIORITIES.map((p) => (
+                <Chip key={p.value} label={p.label} active={priority === p.value} onClick={() => setPriority(p.value)} />
+              ))}
+            </div>
+          </Field>
+        </Section>
 
-        <Field label="Type de suivi">
+        <Section title="Suivi">
+        <Field label="Type de suivi" icon="target" color={FIELD_COLOR.tracking}>
           {goal ? (
             <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-muted">
               {TRACKING_LABEL[trackingType]}{' '}
@@ -342,6 +354,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
             </div>
           )}
         </Field>
+        </Section>
 
         {goal && onAbandon && goal.status === 'active' && (
           <button
@@ -371,22 +384,40 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
 }
 
 /** Cf. `Field` de HabitForm : vrai `<label>` pour un contrôle unique, groupe
- *  nommé pour un ensemble de boutons. */
+ *  nommé pour un ensemble de boutons. `icon`/`color` : pastille de catégorie
+ *  (cf. FIELD_COLOR), optionnelle. */
 function Field({
   label,
   htmlFor,
+  icon,
+  color,
   children,
 }: {
   label: string;
   htmlFor?: string;
+  icon?: IconName;
+  color?: string;
   children: React.ReactNode;
 }) {
-  const style = 'mb-2.5 block text-[12.5px] font-semibold text-muted';
+  const style = 'mb-2.5 flex items-center gap-2 text-[12.5px] font-semibold text-muted';
+  const labelContent = (
+    <>
+      {icon && color && (
+        <span
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[7px]"
+          style={{ background: tint(color), color }}
+        >
+          <Icon name={icon} size={12} stroke={2.2} />
+        </span>
+      )}
+      {label}
+    </>
+  );
   if (htmlFor) {
     return (
       <div>
         <label htmlFor={htmlFor} className={style}>
-          {label}
+          {labelContent}
         </label>
         {children}
       </div>
@@ -396,9 +427,21 @@ function Field({
   return (
     <div role="group" aria-labelledby={id}>
       <div id={id} className={style}>
-        {label}
+        {labelContent}
       </div>
       {children}
+    </div>
+  );
+}
+
+/** Cf. `Section` de HabitForm : encart bordé qui regroupe des champs apparentés. */
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-[18px] border border-line bg-surface p-4">
+      <div className="mb-[18px] font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
+        {title}
+      </div>
+      <div className="flex flex-col gap-[18px]">{children}</div>
     </div>
   );
 }

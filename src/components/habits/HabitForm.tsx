@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { Habit, Frequency, Weekday, TrackingType } from '../../db/types.ts';
+import type { Habit, Frequency, Weekday, TrackingType, ChecklistItem } from '../../db/types.ts';
 import { useAllHabits, type HabitDraft } from '../../hooks/useHabits.ts';
 import {
   sanitizeText,
@@ -14,6 +14,7 @@ import {
   describeFrequency,
 } from '../../lib/frequency.ts';
 import { tint } from '../../lib/color.ts';
+import { formatNumber } from '../../lib/tracking.ts';
 import {
   HABIT_ICONS,
   HABIT_COLORS,
@@ -21,14 +22,26 @@ import {
   DEFAULT_ICON,
   UNIT_SUGGESTIONS,
   CATEGORY_SUGGESTIONS,
+  FIELD_COLOR,
 } from '../../constants/habitOptions.ts';
+import type { HabitTemplate } from '../../constants/habitTemplates.ts';
 import { requestReminderPermission } from '../../hooks/useReminders.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
+/** Étape vierge. Id tiré tout de suite (et non à l'enregistrement) : il sert
+ *  déjà de clé de liste React pendant la saisie, et doit donc survivre au
+ *  réordonnancement des champs comme aux frappes. */
+function newItem(): ChecklistItem {
+  return { id: crypto.randomUUID(), label: '' };
+}
+
 interface HabitFormProps {
   /** Habitude à éditer ; absent = création. */
   habit?: Habit;
+  /** Valeurs de départ en création (modèle choisi dans la galerie, cf.
+   *  `HabitTemplateGallery`). Ignoré en édition — `habit` prime toujours. */
+  template?: HabitTemplate;
   onSubmit: (draft: HabitDraft) => void | Promise<void>;
   onArchive?: () => void | Promise<void>;
   /** Suppression définitive (édition uniquement, cf. `deleteHabit`). */
@@ -37,32 +50,47 @@ interface HabitFormProps {
 }
 
 /** Écran plein page de création / édition d'une habitude (cf. design « Create »). */
-export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: HabitFormProps) {
-  const [name, setName] = useState(habit?.name ?? '');
-  const [icon, setIcon] = useState<IconName>((habit?.icon as IconName) ?? DEFAULT_ICON);
-  const [color, setColor] = useState(habit?.color ?? DEFAULT_COLOR);
+export function HabitForm({ habit, template, onSubmit, onArchive, onDelete, onCancel }: HabitFormProps) {
+  /* Source des valeurs initiales : l'habitude en édition, sinon le modèle
+     éventuel, sinon rien (création vierge). `Habit` et `HabitTemplate` partagent
+     exactement les champs lus ci-dessous — d'où un seul objet plutôt qu'un
+     `??` répété à chaque état. Valeurs de DÉPART uniquement : une fois monté, le
+     formulaire ne resuit plus cette source (les états ci-dessous font foi). */
+  const base = habit ?? template;
+  const [name, setName] = useState(base?.name ?? '');
+  const [icon, setIcon] = useState<IconName>((base?.icon as IconName) ?? DEFAULT_ICON);
+  const [color, setColor] = useState(base?.color ?? DEFAULT_COLOR);
   const [freqType, setFreqType] = useState<Frequency['type']>(
-    habit?.frequency.type ?? 'DAILY',
+    base?.frequency.type ?? 'DAILY',
   );
   const [days, setDays] = useState<Weekday[]>(
-    habit?.frequency.type === 'SPECIFIC_DAYS' ? habit.frequency.days : [1, 3, 5],
+    base?.frequency.type === 'SPECIFIC_DAYS' ? base.frequency.days : [1, 3, 5],
   );
 
-  const habitTracking = habit?.tracking;
+  const baseTracking = base?.tracking;
   const [trackingType, setTrackingType] = useState<TrackingType['type']>(
-    habitTracking?.type ?? 'BOOLEAN',
+    baseTracking?.type ?? 'BOOLEAN',
   );
-  const [unit, setUnit] = useState(habitTracking?.type === 'QUANTITY' ? habitTracking.unit : '');
+  const [unit, setUnit] = useState(baseTracking?.type === 'QUANTITY' ? baseTracking.unit : '');
   const [target, setTarget] = useState(
-    habitTracking?.type === 'QUANTITY' ? String(habitTracking.target) : '',
+    baseTracking?.type === 'QUANTITY' ? String(baseTracking.target) : '',
   );
   const [inputMode, setInputMode] = useState<'manual' | 'timer'>(
-    habitTracking?.type === 'QUANTITY' ? habitTracking.inputMode : 'manual',
+    baseTracking?.type === 'QUANTITY' ? baseTracking.inputMode : 'manual',
   );
   const [timerUnit, setTimerUnit] = useState<'min' | 's'>(
-    habitTracking?.type === 'QUANTITY' && habitTracking.unit === 's' ? 's' : 'min',
+    baseTracking?.type === 'QUANTITY' && baseTracking.unit === 's' ? 's' : 'min',
   );
-  const [category, setCategory] = useState(habit?.category ?? '');
+  /* Étapes d'une CHECKLIST. Les ids existants sont CONSERVÉS à l'édition : ce
+     sont eux que les check-ins passés mémorisent (cf. `HabitLog.checkedItems`),
+     en regénérer effacerait l'historique de ce qui a été coché. Une étape
+     nouvellement ajoutée reçoit donc un id neuf, les autres gardent le leur. */
+  const [items, setItems] = useState<ChecklistItem[]>(() =>
+    baseTracking?.type === 'CHECKLIST' && baseTracking.items.length > 0
+      ? baseTracking.items.map((i) => ({ ...i }))
+      : [newItem(), newItem()],
+  );
+  const [category, setCategory] = useState(base?.category ?? '');
   const [reminderTime, setReminderTime] = useState(habit?.reminderTime ?? '');
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -87,13 +115,21 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
   const daysInvalid = isCustom && days.length === 0;
 
   const isQuantity = trackingType === 'QUANTITY';
+  const isChecklist = trackingType === 'CHECKLIST';
   const isTimer = isQuantity && inputMode === 'timer';
   // Bornée par lib/validation : nombre fini, > 0 et ≤ MAX_QUANTITY_VALUE.
   const targetNum = parseQuantity(target) ?? NaN;
   const quantityInvalid =
     isQuantity && (!(isTimer || unit.trim().length > 0) || !Number.isFinite(targetNum));
 
-  const canSubmit = trimmed.length > 0 && !daysInvalid && !quantityInvalid;
+  /** Étapes retenues à l'enregistrement : les libellés vides sont écartés (une
+   *  ligne laissée en blanc ne doit pas devenir une étape impossible à cocher). */
+  const filledItems = items
+    .map((i) => ({ ...i, label: sanitizeText(i.label, HABIT_NAME_MAX_LENGTH) }))
+    .filter((i) => i.label.length > 0);
+  const checklistInvalid = isChecklist && filledItems.length === 0;
+
+  const canSubmit = trimmed.length > 0 && !daysInvalid && !quantityInvalid && !checklistInvalid;
   const nameMissing = nameTouched && trimmed.length === 0;
 
   const previewFreq: Frequency = isCustom ? { type: 'SPECIFIC_DAYS', days } : { type: 'DAILY' };
@@ -118,7 +154,9 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
       : { type: 'DAILY' };
     const tracking: TrackingType = isQuantity
       ? { type: 'QUANTITY', unit: isTimer ? timerUnit : unit.trim(), target: targetNum, inputMode }
-      : { type: 'BOOLEAN' };
+      : isChecklist
+        ? { type: 'CHECKLIST', items: filledItems }
+        : { type: 'BOOLEAN' };
     // `undefined` explicite pour effacer la valeur en édition (Dexie retire la clé).
     void onSubmit({
       name: trimmed,
@@ -170,14 +208,14 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
             <div className="mt-0.5 text-xs text-faint">
               {describeFrequency(previewFreq)}
               {isQuantity && Number.isFinite(targetNum) && targetNum > 0
-                ? ` · Objectif ${targetNum} ${isTimer ? 'min' : unit.trim() || '?'}`
+                ? ` · Objectif ${formatNumber(targetNum)} ${isTimer ? 'min' : unit.trim() || '?'}`
                 : ''}
             </div>
           </div>
         </div>
 
         {/* Nom */}
-        <Field label="Nom" htmlFor="habit-nom">
+        <Field label="Nom" htmlFor="habit-nom" icon="user" color={FIELD_COLOR.identity}>
           <input
             id="habit-nom"
             value={name}
@@ -192,62 +230,69 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
               nameMissing ? 'border-[#E0709A]' : 'border-line focus:border-accent'
             }`}
           />
-          {nameMissing && (
-            <p id="habit-nom-erreur" role="alert" className="mt-2 text-xs text-[#E0709A]">
-              Donne un nom à ton habitude.
-            </p>
-          )}
-        </Field>
-
-        {/* Icône */}
-        <Field label="Icône">
-          <div className="grid grid-cols-8 gap-2">
-            {HABIT_ICONS.map((name) => {
-              const selected = name === icon;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => setIcon(name)}
-                  aria-pressed={selected}
-                  className="flex aspect-square items-center justify-center rounded-xl border transition-colors"
-                  style={{
-                    background: selected ? tint(DEFAULT_COLOR, 0.16) : 'var(--color-surface)',
-                    borderColor: selected ? 'var(--color-accent)' : 'var(--color-line)',
-                  }}
-                >
-                  <Icon name={name} size={20} color={selected ? '#7C8BFF' : '#8A8E98'} />
-                </button>
-              );
-            })}
+          <div className="mt-1.5 flex items-center justify-between">
+            {nameMissing ? (
+              <p id="habit-nom-erreur" role="alert" className="text-xs text-[#E0709A]">
+                Donne un nom à ton habitude.
+              </p>
+            ) : (
+              <span />
+            )}
+            <span className="font-mono text-[10.5px] text-faint">
+              {name.length}/{HABIT_NAME_MAX_LENGTH}
+            </span>
           </div>
         </Field>
 
-        {/* Couleur */}
-        <Field label="Couleur">
-          <div className="flex gap-3">
-            {HABIT_COLORS.map((c) => {
-              const selected = c === color;
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setColor(c)}
-                  aria-label={`Couleur ${c}`}
-                  aria-pressed={selected}
-                  className="h-[34px] w-[34px] rounded-full"
-                  style={{
-                    background: c,
-                    boxShadow: selected ? `0 0 0 2px var(--color-frame), 0 0 0 4px ${c}` : 'none',
-                  }}
-                />
-              );
-            })}
-          </div>
-        </Field>
+        <Section title="Apparence">
+          <Field label="Icône" icon="sparkles" color={FIELD_COLOR.appearance}>
+            <div className="grid grid-cols-8 gap-2">
+              {HABIT_ICONS.map((name) => {
+                const selected = name === icon;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setIcon(name)}
+                    aria-pressed={selected}
+                    className="flex aspect-square items-center justify-center rounded-xl border transition-colors"
+                    style={{
+                      background: selected ? tint(DEFAULT_COLOR, 0.16) : 'var(--color-surface)',
+                      borderColor: selected ? 'var(--color-accent)' : 'var(--color-line)',
+                    }}
+                  >
+                    <Icon name={name} size={20} color={selected ? '#7C8BFF' : '#8A8E98'} />
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
 
-        {/* Fréquence */}
-        <Field label="Fréquence">
+          <Field label="Couleur" icon="sparkles" color={FIELD_COLOR.appearance}>
+            <div className="flex gap-3">
+              {HABIT_COLORS.map((c) => {
+                const selected = c === color;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    aria-label={`Couleur ${c}`}
+                    aria-pressed={selected}
+                    className="h-[34px] w-[34px] rounded-full"
+                    style={{
+                      background: c,
+                      boxShadow: selected ? `0 0 0 2px var(--color-frame), 0 0 0 4px ${c}` : 'none',
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </Field>
+        </Section>
+
+        <Section title="Fréquence & suivi">
+          <Field label="Fréquence" icon="calendar" color={FIELD_COLOR.schedule}>
           <div className="mb-3.5 flex rounded-xl border border-line bg-surface p-[3px]">
             <SegItem label="Tous les jours" active={!isCustom} onClick={() => setFreqType('DAILY')} />
             <SegItem label="Jours précis" active={isCustom} onClick={() => setFreqType('SPECIFIC_DAYS')} />
@@ -278,14 +323,64 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
           {daysInvalid && (
             <p className="mt-2 text-xs text-[#E0709A]">Sélectionne au moins un jour.</p>
           )}
-        </Field>
+          </Field>
 
-        {/* Type de suivi */}
-        <Field label="Type de suivi">
+          <Field label="Type de suivi" icon="target" color={FIELD_COLOR.tracking}>
           <div className="mb-3.5 flex rounded-xl border border-line bg-surface p-[3px]">
-            <SegItem label="Fait / pas fait" active={!isQuantity} onClick={() => setTrackingType('BOOLEAN')} />
+            <SegItem
+              label="Fait / pas fait"
+              active={trackingType === 'BOOLEAN'}
+              onClick={() => setTrackingType('BOOLEAN')}
+            />
             <SegItem label="Valeur chiffrée" active={isQuantity} onClick={() => setTrackingType('QUANTITY')} />
+            <SegItem label="Étapes" active={isChecklist} onClick={() => setTrackingType('CHECKLIST')} />
           </div>
+
+          {isChecklist && (
+            <div className="flex flex-col gap-2">
+              <p className="text-[11.5px] leading-relaxed text-faint">
+                La journée est validée quand toutes les étapes sont cochées.
+              </p>
+              {items.map((item, index) => (
+                <div key={item.id} className="flex items-center gap-2">
+                  <input
+                    value={item.label}
+                    maxLength={HABIT_NAME_MAX_LENGTH}
+                    onChange={(e) =>
+                      setItems((prev) =>
+                        prev.map((it) => (it.id === item.id ? { ...it, label: e.target.value } : it)),
+                      )
+                    }
+                    placeholder={`Étape ${index + 1}`}
+                    aria-label={`Étape ${index + 1}`}
+                    className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setItems((prev) => prev.filter((it) => it.id !== item.id))}
+                    // Le dernier champ ne se retire pas : une checklist sans
+                    // aucune ligne n'offrirait plus de quoi en ressaisir une.
+                    disabled={items.length <= 1}
+                    aria-label={`Retirer l’étape ${index + 1}`}
+                    className="shrink-0 p-1.5 text-faint hover:text-[#E0709A] disabled:opacity-30 disabled:hover:text-faint"
+                  >
+                    <Icon name="trash" size={15} stroke={1.7} />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setItems((prev) => [...prev, newItem()])}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-line py-2.5 text-[13px] font-medium text-muted hover:border-accent hover:text-ink"
+              >
+                <Icon name="plus" size={15} stroke={2} />
+                Ajouter une étape
+              </button>
+              {checklistInvalid && (
+                <p className="text-xs text-[#E0709A]">Donne un intitulé à au moins une étape.</p>
+              )}
+            </div>
+          )}
 
           {isQuantity && (
             <div className="flex flex-col gap-3.5">
@@ -356,61 +451,62 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
               )}
             </div>
           )}
-        </Field>
+          </Field>
+        </Section>
 
-        {/* Catégorie */}
-        <Field label="Catégorie (optionnel)" htmlFor="habit-categorie">
-          <input
-            id="habit-categorie"
-            value={category}
-            maxLength={CATEGORY_MAX_LENGTH}
-            onChange={(e) => setCategory(e.target.value)}
-            placeholder="ex. Santé, Sport, Esprit"
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-          />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {categoryChips.map((c) => (
-              <UnitChip
-                key={c}
-                label={c}
-                active={category.trim() === c}
-                onClick={() => setCategory(category.trim() === c ? '' : c)}
-              />
-            ))}
-          </div>
-        </Field>
-
-        {/* Rappel */}
-        <Field label="Rappel quotidien (optionnel)" htmlFor="habit-rappel">
-          <div className="flex items-center gap-3">
+        <Section title="Organisation">
+          <Field label="Catégorie (optionnel)" htmlFor="habit-categorie" icon="layers" color={FIELD_COLOR.organize}>
             <input
-              id="habit-rappel"
-              type="time"
-              value={reminderTime}
-              onChange={(e) => {
-                setReminderTime(e.target.value);
-                // Demande la permission dans la foulée du geste utilisateur.
-                if (e.target.value) void requestReminderPermission();
-              }}
-              className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent [color-scheme:dark]"
+              id="habit-categorie"
+              value={category}
+              maxLength={CATEGORY_MAX_LENGTH}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder="ex. Santé, Sport, Esprit"
+              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
             />
-            {reminderTime ? (
-              <button
-                type="button"
-                onClick={() => setReminderTime('')}
-                className="text-xs font-medium text-faint hover:text-muted"
-              >
-                Désactiver
-              </button>
-            ) : (
-              <span className="text-xs text-faint">Aucun rappel</span>
-            )}
-          </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-faint">
-            Notification à l’heure choisie si l’app est ouverte et l’habitude pas encore faite
-            (pas de serveur : rien ne peut partir appli fermée).
-          </p>
-        </Field>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {categoryChips.map((c) => (
+                <UnitChip
+                  key={c}
+                  label={c}
+                  active={category.trim() === c}
+                  onClick={() => setCategory(category.trim() === c ? '' : c)}
+                />
+              ))}
+            </div>
+          </Field>
+
+          <Field label="Rappel quotidien (optionnel)" htmlFor="habit-rappel" icon="bell" color={FIELD_COLOR.schedule}>
+            <div className="flex items-center gap-3">
+              <input
+                id="habit-rappel"
+                type="time"
+                value={reminderTime}
+                onChange={(e) => {
+                  setReminderTime(e.target.value);
+                  // Demande la permission dans la foulée du geste utilisateur.
+                  if (e.target.value) void requestReminderPermission();
+                }}
+                className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent [color-scheme:dark]"
+              />
+              {reminderTime ? (
+                <button
+                  type="button"
+                  onClick={() => setReminderTime('')}
+                  className="text-xs font-medium text-faint hover:text-muted"
+                >
+                  Désactiver
+                </button>
+              ) : (
+                <span className="text-xs text-faint">Aucun rappel</span>
+              )}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-faint">
+              Notification à l’heure choisie si l’app est ouverte et l’habitude pas encore faite
+              (pas de serveur : rien ne peut partir appli fermée).
+            </p>
+          </Field>
+        </Section>
 
         {/* Archivage / suppression (édition uniquement) */}
         {habit && onArchive && (
@@ -468,22 +564,43 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
  * `<label>` : le lecteur d'écran annonce l'intitulé, et cliquer dessus donne le
  * focus. Sans (groupes de boutons — icônes, couleurs, jours), un `<label>` serait
  * invalide : on nomme alors le groupe via `role="group"` + `aria-labelledby`.
+ *
+ * `icon`/`color` : pastille de catégorie (cf. FIELD_COLOR) devant l'intitulé —
+ * optionnelle, tous les champs n'en ont pas besoin (ex. les champs libres à
+ * l'intérieur d'une `Section` déjà nommée n'en tirent rien de plus).
  */
 function Field({
   label,
   htmlFor,
+  icon,
+  color,
   children,
 }: {
   label: string;
   htmlFor?: string;
+  icon?: IconName;
+  color?: string;
   children: React.ReactNode;
 }) {
-  const style = 'mb-2.5 block text-[12.5px] font-semibold text-muted';
+  const style = 'mb-2.5 flex items-center gap-2 text-[12.5px] font-semibold text-muted';
+  const labelContent = (
+    <>
+      {icon && color && (
+        <span
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[7px]"
+          style={{ background: tint(color), color }}
+        >
+          <Icon name={icon} size={12} stroke={2.2} />
+        </span>
+      )}
+      {label}
+    </>
+  );
   if (htmlFor) {
     return (
       <div>
         <label htmlFor={htmlFor} className={style}>
-          {label}
+          {labelContent}
         </label>
         {children}
       </div>
@@ -493,9 +610,22 @@ function Field({
   return (
     <div role="group" aria-labelledby={id}>
       <div id={id} className={style}>
-        {label}
+        {labelContent}
       </div>
       {children}
+    </div>
+  );
+}
+
+/** Regroupe des champs apparentés sous un même encart bordé — repère visuel
+ *  dans un formulaire qui, sinon, s'égrène en une seule longue liste. */
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-[18px] border border-line bg-surface p-4">
+      <div className="mb-[18px] font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
+        {title}
+      </div>
+      <div className="flex flex-col gap-[18px]">{children}</div>
     </div>
   );
 }

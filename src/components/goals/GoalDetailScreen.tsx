@@ -18,6 +18,7 @@ import { useReviewsForGoal } from '../../hooks/useGoalReviews.ts';
 import { useGoal, setGoalStatus } from '../../hooks/useGoals.ts';
 import { goalProgress, daysRemaining, nextMilestone, qualitativeWeeklySeries } from '../../lib/goals.ts';
 import { getCurrentStreak } from '../../lib/streaks.ts';
+import { MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 import { tint } from '../../lib/color.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { GoalReviewSheet } from './GoalReviewSheet.tsx';
@@ -135,7 +136,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium text-ink">{linkedHabit.name}</div>
                   <div className="mt-0.5 text-xs text-faint">
-                    Série actuelle : {getCurrentStreak(linkedHabit, habitLogs)} j
+                    Série actuelle : {getCurrentStreak(linkedHabit, habitLogs, today)} j
                   </div>
                 </div>
               </div>
@@ -380,7 +381,9 @@ function MeasurementSection({ goalId, unit }: { goalId: string; unit: string }) 
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
   const valueNum = Number(value.replace(',', '.'));
-  const valid = Number.isFinite(valueNum);
+  // Contrairement à `parseQuantity` : 0 et le négatif sont légitimes ici (poids,
+  // solde d'une dette…), cf. GoalForm — on ne borne que la magnitude, pas le signe.
+  const valid = Number.isFinite(valueNum) && Math.abs(valueNum) <= MAX_QUANTITY_VALUE;
 
   async function handleAdd() {
     if (!valid) return;
@@ -408,6 +411,12 @@ function MeasurementSection({ goalId, unit }: { goalId: string; unit: string }) 
           Ajouter
         </button>
       </div>
+      {value.trim() !== '' && !valid && (
+        <p className="mt-2 text-xs text-[#E0709A]">
+          Valeur entre -{MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} et{' '}
+          {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')}.
+        </p>
+      )}
       <input
         value={note}
         onChange={(e) => setNote(e.target.value)}

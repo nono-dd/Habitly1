@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { subYears, format } from 'date-fns';
 import {
   sanitizeText,
   isValidPersonName,
@@ -6,9 +7,11 @@ import {
   parseQuantity,
   NAME_MAX_LENGTH,
   MAX_QUANTITY_VALUE,
+  MAX_AGE_YEARS,
 } from './validation.ts';
 
 const ref = new Date(2026, 6, 3); // 3 juillet 2026
+const isoYearsAgo = (years: number) => format(subYears(ref, years), 'yyyy-MM-dd');
 
 describe('sanitizeText', () => {
   it('compacte les espaces et retire les bords', () => {
@@ -57,7 +60,6 @@ describe('isValidBirthDate', () => {
 
   it('accepte une date plausible, bornes incluses', () => {
     expect(isValidBirthDate('2000-03-15', ref)).toBe(true);
-    expect(isValidBirthDate('1900-01-01', ref)).toBe(true);
     expect(isValidBirthDate('2026-07-03', ref)).toBe(true); // aujourd'hui
   });
 
@@ -65,6 +67,14 @@ describe('isValidBirthDate', () => {
     expect(isValidBirthDate('2026-07-04', ref)).toBe(false);
     expect(isValidBirthDate('1899-12-31', ref)).toBe(false);
     expect(isValidBirthDate('pas-une-date', ref)).toBe(false);
+  });
+
+  it('borne l’âge à MAX_AGE_YEARS : une faute de frappe sur l’année ne passe plus', () => {
+    // 1900-01-01 reste dans la fenêtre 1900→aujourd'hui, mais donne 126 ans —
+    // c'est justement ce que la borne d'âge doit maintenant intercepter.
+    expect(isValidBirthDate('1900-01-01', ref)).toBe(false);
+    expect(isValidBirthDate(isoYearsAgo(MAX_AGE_YEARS), ref)).toBe(true); // exactement la borne
+    expect(isValidBirthDate(isoYearsAgo(MAX_AGE_YEARS + 1), ref)).toBe(false); // un an de trop
   });
 });
 

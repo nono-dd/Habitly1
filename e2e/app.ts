@@ -109,8 +109,14 @@ export async function ouvrir(page: Page) {
 
   /* Le récap hebdomadaire dépend d'une requête distincte de celle de la liste :
      il peut donc se monter après elle. On attend qu'il soit là avant de mesurer
-     ou de photographier, sinon un test sur deux saisit l'état intermédiaire. */
-  await expect(page.getByText('Ta semaine dernière')).toBeVisible();
+     ou de photographier, sinon un test sur deux saisit l'état intermédiaire.
+
+     Repéré par son bouton de fermeture plutôt que par son texte : le libellé du
+     bandeau a déjà changé une fois (« Ta semaine dernière » → « Semaine
+     dernière — N % »), ce qui a fait échouer d'un coup les 31 tests de ce
+     dossier. L'intitulé accessible, lui, décrit ce que fait le bouton et ne
+     bouge pas avec la rédaction. */
+  await expect(page.getByRole('button', { name: 'Masquer le récap de la semaine' })).toBeVisible();
 }
 
 /**

@@ -4,6 +4,7 @@ import { fr } from 'date-fns/locale';
 import { useEarnedBadges } from '../../hooks/useBadges.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs } from '../../hooks/useHabitLogs.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { getHabitStats } from '../../lib/streaks.ts';
 import { BADGE_CATALOG, BADGE_GROUPS, type BadgeDef } from '../../lib/badges.ts';
 import { Icon } from '../ui/Icon.tsx';
@@ -23,6 +24,7 @@ export function BadgesScreen() {
   const earned = useEarnedBadges();
   const habits = useActiveHabits();
   const logs = useAllLogs();
+  const today = useToday();
   const [filter, setFilter] = useState<Filter>('all');
 
   const { unlockedTypes, recentTypes, earnedAtByType } = useMemo(() => {
@@ -53,12 +55,12 @@ export function BadgesScreen() {
     let maxStreak = 0;
     let maxTotal = 0;
     for (const habit of habits) {
-      const stats = getHabitStats(habit, byHabit.get(habit.id) ?? []);
+      const stats = getHabitStats(habit, byHabit.get(habit.id) ?? [], today);
       if (stats.current > maxStreak) maxStreak = stats.current;
       if (stats.total > maxTotal) maxTotal = stats.total;
     }
     return { maxStreak, maxTotal, activeCount: habits.length };
-  }, [habits, logs]);
+  }, [habits, logs, today]);
 
   /** Progression vers un badge verrouillé, `null` quand elle n'a pas de sens
    *  (badge « Reprise » : on ne progresse pas vers une pause). */
@@ -179,9 +181,13 @@ function BadgeCard({
           New
         </span>
       )}
+      {/* Écusson façon médaille (hexagone, plutôt que la pastille arrondie
+          générique) : les badges sont une récompense, pas un simple réglage —
+          la forme le distingue au premier coup d'œil dans la grille. */}
       <span
-        className="flex h-[46px] w-[46px] items-center justify-center rounded-[14px]"
+        className="flex h-[50px] w-[50px] items-center justify-center"
         style={{
+          clipPath: 'polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0% 50%)',
           background: unlocked ? 'rgba(124,139,255,.14)' : '#22252D',
           color: unlocked ? 'var(--color-accent)' : '#5A5E68',
         }}

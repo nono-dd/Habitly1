@@ -3,7 +3,7 @@ import { db } from '../db/db.ts';
 import type { Habit } from '../db/types.ts';
 import { awardGlobal } from './useBadges.ts';
 import { addQuantityValue } from './useHabitLogs.ts';
-import { computeElapsedValue, trackingOf } from '../lib/tracking.ts';
+import { elapsedValueFromMs, timerElapsedMs, timerState, trackingOf } from '../lib/tracking.ts';
 import { sortHabits } from '../lib/habitOrder.ts';
 
 /**
@@ -11,7 +11,10 @@ import { sortHabits } from '../lib/habitOrder.ts';
  * les composants n'appellent jamais `db` directement (cf. CLAUDE.md).
  */
 
-export type HabitDraft = Omit<Habit, 'id' | 'createdAt' | 'archived' | 'activeTimerStartedAt'>;
+export type HabitDraft = Omit<
+  Habit,
+  'id' | 'createdAt' | 'archived' | 'activeTimerStartedAt' | 'timerAccumulatedMs'
+>;
 
 /** Habitudes actives (non archivées), dans l'ordre manuel (`order`, cf.
  *  lib/habitOrder) avec repli sur la date de création. `archived` n'est pas
@@ -93,28 +96,65 @@ export async function deleteHabit(id: string): Promise<void> {
   await awardGlobal();
 }
 
-/** Démarre un chronomètre pour une habitude `QUANTITY` en mode `timer`. */
+/** Démarre à zéro le chronomètre d'une habitude `QUANTITY` en mode `timer` :
+ *  toute banque d'une session précédente est effacée, sans quoi « Démarrer »
+ *  repartirait du temps d'hier. */
 export async function startTimer(habitId: string): Promise<void> {
-  await db.habits.update(habitId, { activeTimerStartedAt: new Date().toISOString() });
-}
-
-/** Annule le chronomètre en cours sans enregistrer de valeur. */
-export async function cancelTimer(habitId: string): Promise<void> {
-  await db.habits.update(habitId, { activeTimerStartedAt: null });
+  await db.habits.update(habitId, (h) => {
+    h.activeTimerStartedAt = new Date().toISOString();
+    // La clé est RETIRÉE, pas mise à 0 : sa présence signale la pause.
+    delete h.timerAccumulatedMs;
+  });
 }
 
 /**
- * Arrête le chronomètre : calcule l'écoulé depuis `startTimer` dans l'unité de
- * l'habitude (minutes ou secondes, cf. lib/tracking), l'ajoute (cumul) au total
- * du jour, puis efface `activeTimerStartedAt`. No-op si aucun chronomètre
- * n'était en cours.
+ * Met le chronomètre en pause : le segment en cours est versé à la banque et
+ * `activeTimerStartedAt` repasse à `null`. Le temps déjà couru est donc figé —
+ * il ne dépend plus de l'horloge, et la pause survit à la fermeture de l'onglet.
+ * No-op si rien ne tourne (deux clics rapides sur « Pause »).
+ */
+export async function pauseTimer(habitId: string): Promise<void> {
+  const habit = await db.habits.get(habitId);
+  if (!habit?.activeTimerStartedAt) return;
+  await db.habits.update(habitId, {
+    activeTimerStartedAt: null,
+    timerAccumulatedMs: timerElapsedMs(habit, new Date()),
+  });
+}
+
+/** Reprend après une pause : un nouveau segment démarre, la banque est
+ *  conservée. No-op si le chrono tourne déjà. */
+export async function resumeTimer(habitId: string): Promise<void> {
+  const habit = await db.habits.get(habitId);
+  if (!habit || habit.activeTimerStartedAt) return;
+  await db.habits.update(habitId, { activeTimerStartedAt: new Date().toISOString() });
+}
+
+/** Annule le chronomètre sans enregistrer de valeur — y compris en pause, où il
+ *  reste du temps en banque à jeter. */
+export async function cancelTimer(habitId: string): Promise<void> {
+  await db.habits.update(habitId, (h) => {
+    h.activeTimerStartedAt = null;
+    delete h.timerAccumulatedMs;
+  });
+}
+
+/**
+ * Arrête le chronomètre : convertit le total écoulé (banque des pauses COMPRISE)
+ * dans l'unité de l'habitude (minutes ou secondes, cf. lib/tracking), l'ajoute
+ * (cumul) au total du jour, puis remet le chrono à zéro. Fonctionne aussi bien
+ * sur un chrono en marche qu'en pause — on doit pouvoir enregistrer sans avoir à
+ * reprendre d'abord. No-op si le chrono n'a jamais démarré.
  */
 export async function stopTimer(habitId: string, note?: string): Promise<void> {
   const habit = await db.habits.get(habitId);
-  if (!habit?.activeTimerStartedAt) return;
+  if (!habit || timerState(habit) === 'idle') return;
   const tracking = trackingOf(habit);
   const unit = tracking.type === 'QUANTITY' ? tracking.unit : 'min';
-  const elapsed = computeElapsedValue(unit, habit.activeTimerStartedAt, new Date());
-  await db.habits.update(habitId, { activeTimerStartedAt: null });
+  const elapsed = elapsedValueFromMs(unit, timerElapsedMs(habit, new Date()));
+  await db.habits.update(habitId, (h) => {
+    h.activeTimerStartedAt = null;
+    delete h.timerAccumulatedMs;
+  });
   if (elapsed > 0) await addQuantityValue(habitId, new Date(), elapsed, note);
 }

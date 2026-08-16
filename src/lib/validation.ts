@@ -1,4 +1,4 @@
-import { isValid, parseISO, startOfDay } from 'date-fns';
+import { isValid, parseISO, startOfDay, differenceInYears } from 'date-fns';
 import { dayKey } from './frequency.ts';
 
 /**
@@ -13,6 +13,9 @@ export const HABIT_NAME_MAX_LENGTH = 60;
 export const CATEGORY_MAX_LENGTH = 24;
 /** Borne basse plausible d'une date de naissance. */
 export const MIN_BIRTH_DATE = '1900-01-01';
+/** Âge maximum plausible : repère une faute de frappe sur l'année (ex. 1902 au
+ *  lieu de 2002) qu'une simple borne 1900→aujourd'hui laisserait passer. */
+export const MAX_AGE_YEARS = 120;
 /** Plafond d'une saisie quantitative (valeur d'un jour ou objectif). */
 export const MAX_QUANTITY_VALUE = 100_000;
 
@@ -39,12 +42,15 @@ export function isValidPersonName(raw: string): boolean {
 }
 
 /** Date de naissance : vide = OK (facultative) ; sinon une date réelle entre
- *  MIN_BIRTH_DATE et aujourd'hui (pas de futur, pas d'année fantaisiste). */
+ *  MIN_BIRTH_DATE et aujourd'hui (pas de futur, pas d'année fantaisiste), ET un
+ *  âge ≤ MAX_AGE_YEARS — la borne 1900 seule laisserait passer un âge de 126 ans,
+ *  bien plus probablement une faute de frappe qu'un profil réel. */
 export function isValidBirthDate(value: string, ref: Date): boolean {
   if (value === '') return true;
   const parsed = parseISO(value);
   if (!isValid(parsed)) return false;
-  return value >= MIN_BIRTH_DATE && dayKey(startOfDay(parsed)) <= dayKey(ref);
+  if (value < MIN_BIRTH_DATE || dayKey(startOfDay(parsed)) > dayKey(ref)) return false;
+  return differenceInYears(startOfDay(ref), startOfDay(parsed)) <= MAX_AGE_YEARS;
 }
 
 /** Parse une saisie quantitative (virgule ou point) et la borne : `null` si ce

@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog, StoredPrivateHabitLog, PrivateHabitLogPayload } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
-import { computeElapsedValue } from '../lib/tracking.ts';
+import { elapsedValueFromMs, timerElapsedMs, timerState } from '../lib/tracking.ts';
 import { encryptJson, decryptJson } from '../lib/vaultCrypto.ts';
 import { useVault } from './useVault.tsx';
 
@@ -83,6 +83,42 @@ export async function addPrivateQuantityValue(
   else await db.privateHabitLogs.add({ id: crypto.randomUUID(), habitId, date: dayKey(date), iv, cipher });
 }
 
+/**
+ * Coche / décoche une étape d'une habitude CHECKLIST privée — pendant chiffré de
+ * `toggleChecklistItem`. Comme pour le chronomètre, l'appelant fournit ce qu'il
+ * faut savoir de l'habitude DÉCHIFFRÉE (`itemCount`) : ce hook ne voit que le
+ * blob, il ne peut pas lire les étapes lui-même.
+ *
+ * `value` reste le miroir du nombre d'étapes cochées, exactement comme côté
+ * public — c'est ce qui laisse séries, heatmap et stats fonctionner sans savoir
+ * que ce type de suivi existe.
+ */
+export async function togglePrivateChecklistItem(
+  key: CryptoKey,
+  habitId: string,
+  date: Date,
+  itemId: string,
+  itemCount: number,
+): Promise<void> {
+  const existing = await findRow(habitId, date);
+  const current = existing ? await decryptJson<PrivateHabitLogPayload>(key, existing) : undefined;
+  const checked = current?.checkedItems ?? [];
+  const next = checked.includes(itemId)
+    ? checked.filter((i) => i !== itemId)
+    : [...checked, itemId];
+  const payload: PrivateHabitLogPayload = {
+    ...current,
+    createdAt: new Date().toISOString(),
+    checkedItems: next,
+    value: next.length,
+    // Cible figée au premier check-in du jour, jamais redéfinie ensuite.
+    target: current?.target ?? itemCount,
+  };
+  const { iv, cipher } = await encryptJson(key, payload);
+  if (existing) await db.privateHabitLogs.update(existing.id, { iv, cipher });
+  else await db.privateHabitLogs.add({ id: crypto.randomUUID(), habitId, date: dayKey(date), iv, cipher });
+}
+
 /** No-op si aucun log n'existe encore pour ce jour (cf. `setNote` public). */
 export async function setPrivateNote(key: CryptoKey, habitId: string, date: Date, note: string): Promise<void> {
   const existing = await findRow(habitId, date);
@@ -103,8 +139,12 @@ export async function stopPrivateTimer(
   note?: string,
 ): Promise<void> {
   const habit = await db.privateHabits.get(habitId);
-  if (!habit?.activeTimerStartedAt) return;
-  const elapsed = computeElapsedValue(unit, habit.activeTimerStartedAt, new Date());
-  await db.privateHabits.update(habitId, { activeTimerStartedAt: null });
+  if (!habit || timerState(habit) === 'idle') return;
+  // Total écoulé, banque des pauses comprise — comme côté public.
+  const elapsed = elapsedValueFromMs(unit, timerElapsedMs(habit, new Date()));
+  await db.privateHabits.update(habitId, (h) => {
+    h.activeTimerStartedAt = null;
+    delete h.timerAccumulatedMs;
+  });
   if (elapsed > 0) await addPrivateQuantityValue(key, habitId, new Date(), elapsed, note);
 }

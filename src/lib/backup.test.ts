@@ -9,6 +9,7 @@ import type {
   GoalReview,
   Challenge,
 } from '../db/types.ts';
+import type { Profile } from './profile.ts';
 import { buildBackup, parseBackup } from './backup.ts';
 
 const habit: Habit = {
@@ -31,9 +32,12 @@ const review: GoalReview = { id: 'r', goalId: 'g', date: '2026-06-20T08:00:00.00
 const challenge: Challenge = {
   id: 'c', habitId: 'h', month: '2026-06', targetDays: 20, createdAt: '2026-06-01T00:00:00.000Z',
 };
+const profile: Profile = { firstName: 'Alex', lastName: 'Durand', birthDate: '1990-05-12' };
 
 function build() {
-  return buildBackup([habit], [log], [badge], [goal], [milestone], [measurement], [review], [challenge]);
+  return buildBackup(
+    [habit], [log], [badge], [goal], [milestone], [measurement], [review], [challenge], profile,
+  );
 }
 
 describe('buildBackup / parseBackup', () => {
@@ -49,11 +53,12 @@ describe('buildBackup / parseBackup', () => {
       expect(result.data.measurements).toEqual([measurement]);
       expect(result.data.goalReviews).toEqual([review]);
       expect(result.data.challenges).toEqual([challenge]);
+      expect(result.data.profile).toEqual(profile);
     }
   });
 
-  it('produit un fichier version 3', () => {
-    expect(build().version).toBe(3);
+  it('produit un fichier version 5', () => {
+    expect(build().version).toBe(5);
   });
 
   it('rejette un fichier qui n’est pas un objet', () => {
@@ -129,6 +134,30 @@ describe('buildBackup / parseBackup', () => {
     const base = { app: 'habit-tracker', habits: [], habitLogs: [], earnedBadges: [] };
     expect(parseBackup({ ...base, challenges: 'oops' }).ok).toBe(false);
     expect(parseBackup({ ...base, challenges: [{ id: 'c', habitId: 'h' }] }).ok).toBe(false); // pas de month/targetDays
+  });
+
+  it('rétro-compat : un fichier v3 sans profil s’importe avec profil `null`', () => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      version: 3,
+      habits: [],
+      habitLogs: [],
+      earnedBadges: [],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.profile).toBeNull();
+  });
+
+  it('un profil malformé retombe sur `null` SANS bloquer l’import (contrairement aux tableaux)', () => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      habits: [],
+      habitLogs: [],
+      earnedBadges: [],
+      profile: { firstName: 'Alex' }, // pas de `lastName`
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.profile).toBeNull();
   });
 
   it('rejette si un champ objectifs présent n’est pas un tableau', () => {

@@ -7,6 +7,8 @@ import {
   deleteHabit,
   reorderHabits,
   startTimer,
+  pauseTimer,
+  resumeTimer,
   stopTimer,
   cancelTimer,
 } from '../../hooks/useHabits.ts';
@@ -16,6 +18,7 @@ import {
   groupLogsByHabit,
   addQuantityValue,
   setNote,
+  toggleChecklistItem,
 } from '../../hooks/useHabitLogs.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
 import { useToday } from '../../hooks/useToday.ts';
@@ -38,7 +41,7 @@ import { useDragReorder } from '../../hooks/useDragReorder.ts';
 import { buildWeeklyRecap, shouldShowWeeklyRecap, type WeeklyRecap } from '../../lib/weeklyRecap.ts';
 import { getDismissedRecapWeek, dismissRecapForWeek } from '../../hooks/useWeeklyRecap.ts';
 import { useEarnedBadges } from '../../hooks/useBadges.ts';
-import { isDayComplete, formatProgress, trackingOf } from '../../lib/tracking.ts';
+import { isDayComplete, formatProgress, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
 import { buildYearHeatmap, type Heatmap } from '../../lib/heatmap.ts';
 import { tint, cellColor } from '../../lib/color.ts';
 import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
@@ -125,7 +128,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
     const m = new Map<string, HabitMeta>();
     for (const habit of habits ?? []) {
       const hl = logsByHabit.get(habit.id) ?? [];
-      const byDate = new Map(hl.map((l) => [l.date, l]));
+      const byDate = logsByDate(hl);
 
       /* Séries et grille sont les deux calculs lourds (mesurés à 7,58 et 1,22 ms
          par habitude sur ~3 ans d'historique). Cocher UNE habitude les relançait
@@ -136,7 +139,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
       if (!cache || cache.signature !== signature) {
         cache = {
           signature,
-          scan: scanStreaks(habit, hl),
+          scan: scanStreaks(habit, hl, today),
           miniHeatmap: buildYearHeatmap(habit, hl, today, MINI_WEEKS),
         };
         lourds.current.set(habit.id, cache);
@@ -455,8 +458,12 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
               addQuantityValue(sheet.habit.id, sheet.date, amount, note),
             setNote: (note) => setNote(sheet.habit.id, sheet.date, note),
             startTimer: () => startTimer(sheet.habit.id),
+            pauseTimer: () => pauseTimer(sheet.habit.id),
+            resumeTimer: () => resumeTimer(sheet.habit.id),
             stopTimer: (note) => stopTimer(sheet.habit.id, note),
             cancelTimer: () => cancelTimer(sheet.habit.id),
+            toggleChecklistItem: (itemId) =>
+              toggleChecklistItem(sheet.habit.id, sheet.date, itemId),
           }}
           onClose={() => setSheet(null)}
         />
@@ -520,15 +527,35 @@ function IconChip({ habit, size }: { habit: Habit; size: number }) {
   );
 }
 
+/** Catégorie de l'habitude, en pastille — teintée par `habit.color` (même
+ *  couple tint/couleur que `IconChip`) : pas de mapping séparé catégorie →
+ *  couleur, la couleur reste celle choisie sur l'habitude elle-même. */
+function CategoryPill({ habit }: { habit: Habit }) {
+  if (!habit.category) return null;
+  return (
+    <span
+      className="shrink-0 truncate rounded-full px-2 py-0.5 text-[11px] font-medium"
+      style={{ background: tint(habit.color), color: habit.color }}
+    >
+      {habit.category}
+    </span>
+  );
+}
+
 function ToggleCircle({
   done,
   size,
   isQuantity,
+  pct,
   onClick,
 }: {
   done: boolean;
   size: number;
+  /** Suivi à progression (QUANTITY ou CHECKLIST) : l'anneau remplace la
+   *  pastille vide, et le tap ouvre la saisie au lieu de basculer l'état. */
   isQuantity: boolean;
+  /** Progression du jour (0-100, cf. `progressPct`) — ignoré hors progression. */
+  pct: number;
   onClick: () => void;
 }) {
   return (
@@ -549,11 +576,22 @@ function ToggleCircle({
           <Icon name="check" size={Math.round(size * 0.52)} stroke={2.5} />
         </span>
       ) : isQuantity ? (
+        // Anneau qui se remplit avec la valeur du jour, plutôt qu'un simple
+        // contour vide — la progression se lit sans ouvrir la saisie.
         <span
-          className="flex items-center justify-center rounded-full border-2 border-ring-empty text-muted"
-          style={{ width: size, height: size }}
+          className="flex items-center justify-center rounded-full"
+          style={{
+            width: size,
+            height: size,
+            background: `conic-gradient(var(--color-accent) ${pct}%, var(--color-ring-empty) 0)`,
+          }}
         >
-          <Icon name="plus" size={Math.round(size * 0.5)} stroke={2} />
+          <span
+            className="flex items-center justify-center rounded-full bg-surface text-muted"
+            style={{ width: size - 6, height: size - 6 }}
+          >
+            <Icon name="plus" size={Math.round(size * 0.5)} stroke={2} />
+          </span>
         </span>
       ) : (
         <span
@@ -565,56 +603,55 @@ function ToggleCircle({
   );
 }
 
-/** Bilan de la semaine écoulée, masquable pour la semaine (cf. lib/weeklyRecap). */
+/** Bilan de la semaine écoulée, masquable pour la semaine (cf. lib/weeklyRecap).
+ *  Bandeau une ligne, même gabarit que le rappel de sauvegarde ci-dessus
+ *  (pastille + texte), pour que les deux encarts d'info se lisent comme une
+ *  seule famille plutôt que comme deux styles de carte différents. */
 function RecapCard({ recap, onDismiss }: { recap: WeeklyRecap; onDismiss: () => void }) {
   const delta = recap.deltaPct;
   return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-semibold text-ink">Ta semaine dernière</div>
-        <button
-          onClick={onDismiss}
-          aria-label="Masquer le récap de la semaine"
-          className="flex h-7 w-7 items-center justify-center rounded-full text-faint hover:text-muted"
-        >
-          <Icon name="x" size={15} stroke={1.8} />
-        </button>
-      </div>
-      <div className="mt-1.5 flex items-baseline gap-2.5">
-        <span className="font-mono text-[26px] font-medium leading-none text-accent">{recap.pct}%</span>
+    <div className="flex items-center gap-3 rounded-[18px] border border-line bg-surface px-[15px] py-3">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">
+        <Icon name="barChart" size={15} stroke={1.7} />
+      </span>
+      <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted">
+        <span className="font-medium text-ink">Semaine dernière</span>
+        {' — '}
+        <span className="font-mono font-medium text-ink">{recap.pct} %</span>
         {delta !== null && delta !== 0 && (
-          <span
-            className={`inline-flex items-center gap-0.5 text-xs font-medium ${
-              delta > 0 ? 'text-accent' : 'text-faint'
-            }`}
-          >
-            <Icon name={delta > 0 ? 'chevronUp' : 'chevronDown'} size={13} stroke={2} className="self-center" />
+          <span className={delta > 0 ? 'text-accent' : 'text-faint'}>
+            {' · '}
             {delta > 0 ? '+' : ''}
             {delta} pts vs semaine d’avant
           </span>
         )}
-      </div>
-      <p className="mt-2 text-[13px] leading-relaxed text-muted">
-        {recap.done} check-in{recap.done > 1 ? 's' : ''} sur {recap.expected} prévu
-        {recap.expected > 1 ? 's' : ''}
         {recap.bestHabit && (
           <>
-            {' '}· Top : {recap.bestHabit.name} ({recap.bestHabit.pct} %)
+            {' · Top : '}
+            {recap.bestHabit.name} ({recap.bestHabit.pct} %)
           </>
         )}
         {recap.badgesEarned > 0 && (
           <>
-            {' '}· {recap.badgesEarned} badge{recap.badgesEarned > 1 ? 's' : ''}
+            {' · '}
+            {recap.badgesEarned} badge{recap.badgesEarned > 1 ? 's' : ''}
           </>
         )}
       </p>
+      <button
+        onClick={onDismiss}
+        aria-label="Masquer le récap de la semaine"
+        className="ml-auto shrink-0 text-faint hover:text-muted"
+      >
+        <Icon name="x" size={15} stroke={1.8} />
+      </button>
     </div>
   );
 }
 
 function StreakPill({ streak }: { streak: number }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 py-[3px] pl-1.5 pr-2.5 text-accent">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/15 py-[3px] pl-1.5 pr-2.5 text-accent">
       <Icon name="flame" size={12} stroke={1.9} />
       <span className="font-mono text-xs font-medium">{streak} j</span>
     </span>
@@ -626,7 +663,7 @@ function FreezePill({ count }: { count: number }) {
   return (
     <span
       title={count === 1 ? '1 gel de série en réserve' : `${count} gels de série en réserve`}
-      className="inline-flex items-center gap-1 rounded-full bg-surface-2 py-[3px] pl-1.5 pr-2 text-muted"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-2 py-[3px] pl-1.5 pr-2 text-muted"
     >
       <Icon name="snowflake" size={12} stroke={1.9} />
       <span className="font-mono text-xs font-medium">{count}</span>
@@ -643,7 +680,12 @@ function NoteButton({ onClick }: { onClick: () => void }) {
         onClick();
       }}
       aria-label="Ajouter une note"
-      className="shrink-0 text-faint hover:text-muted"
+      /* 28 px de zone cliquable pour une icône de 14 : au-dessus du minimum
+         WCAG 2.5.8 AA (24 px). L'exception d'espacement du critère ne peut pas
+         s'appliquer ici — la carte entière est elle-même une cible (`role`
+         button) et contient ce bouton, donc une voisine est toujours à distance
+         nulle. Seule la taille réelle peut le rendre conforme. */
+      className="flex h-6 w-6 shrink-0 items-center justify-center text-faint hover:text-muted"
     >
       <Icon name="pen" size={14} stroke={1.7} />
     </button>
@@ -664,7 +706,10 @@ function CompactRow({
   onOpenNote: () => void;
 }) {
   const tracking = trackingOf(habit);
-  const isQuantity = tracking.type === 'QUANTITY';
+  // QUANTITY et CHECKLIST partagent le meme traitement ici : un anneau qui se
+  // remplit, et un tap qui ouvre la saisie plutot que de basculer l'etat.
+  const isQuantity = tracking.type === 'QUANTITY' || tracking.type === 'CHECKLIST';
+  const pct = progressPct(tracking, meta.todayLog?.value);
   return (
     <div
       role="button"
@@ -675,24 +720,41 @@ function CompactRow({
     >
       <IconChip habit={habit} size={40} />
       <div className="min-w-0 flex-1">
-        <div className="text-[15px] font-medium text-ink">{habit.name}</div>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-[15px] font-medium text-ink">{habit.name}</span>
+          <CategoryPill habit={habit} />
+        </div>
         <div className="mt-1.5 flex items-center gap-2">
-          {meta.streak > 0 ? (
-            <StreakPill streak={meta.streak} />
+          {isQuantity ? (
+            <>
+              {meta.streak > 0 && <StreakPill streak={meta.streak} />}
+              {meta.freezes > 0 && <FreezePill count={meta.freezes} />}
+              <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2">
+                <div
+                  className="h-full rounded-full"
+                  style={{ width: `${pct}%`, background: habit.color }}
+                />
+              </div>
+              <span className="shrink-0 font-mono text-xs text-muted">
+                {formatProgress(habit, meta.todayLog?.value ?? 0)}
+              </span>
+            </>
           ) : (
-            <span className="text-xs text-faint">Aucune série</span>
-          )}
-          {meta.freezes > 0 && <FreezePill count={meta.freezes} />}
-          <span className="text-xs text-faint">·</span>
-          {isQuantity && meta.todayLog?.value ? (
-            <span className="font-mono text-xs text-muted">{formatProgress(habit, meta.todayLog.value)}</span>
-          ) : (
-            <span className="text-xs text-faint">{describeFrequency(habit.frequency)}</span>
+            <>
+              {meta.streak > 0 ? (
+                <StreakPill streak={meta.streak} />
+              ) : (
+                <span className="text-xs text-faint">Aucune série</span>
+              )}
+              {meta.freezes > 0 && <FreezePill count={meta.freezes} />}
+              <span className="text-xs text-faint">·</span>
+              <span className="text-xs text-faint">{describeFrequency(habit.frequency)}</span>
+            </>
           )}
         </div>
       </div>
       {!isQuantity && meta.done && <NoteButton onClick={onOpenNote} />}
-      <ToggleCircle done={meta.done} size={32} isQuantity={isQuantity} onClick={onToggle} />
+      <ToggleCircle done={meta.done} size={32} isQuantity={isQuantity} pct={pct} onClick={onToggle} />
     </div>
   );
 }
@@ -714,7 +776,10 @@ function DetailedCard({
   onOpenNote: () => void;
 }) {
   const tracking = trackingOf(habit);
-  const isQuantity = tracking.type === 'QUANTITY';
+  // QUANTITY et CHECKLIST partagent le meme traitement ici : un anneau qui se
+  // remplit, et un tap qui ouvre la saisie plutot que de basculer l'etat.
+  const isQuantity = tracking.type === 'QUANTITY' || tracking.type === 'CHECKLIST';
+  const pct = progressPct(tracking, meta.todayLog?.value);
   return (
     <div
       role="button"
@@ -727,13 +792,23 @@ function DetailedCard({
         <div className="flex min-w-0 items-center gap-3">
           <IconChip habit={habit} size={44} />
           <div className="min-w-0">
-            <div className="text-base font-medium text-ink">{habit.name}</div>
-            <div className="mt-0.5 text-xs text-faint">{describeFrequency(habit.frequency)}</div>
+            <div className="truncate text-base font-medium text-ink">{habit.name}</div>
+            {/* La pastille de catégorie prend la place de la fréquence : la
+                rangée des 7 jours plus bas montre déjà le rythme attendu, le
+                texte serait redondant. Repli sur la fréquence si l'habitude
+                n'a pas de catégorie, pour ne rien perdre. */}
+            <div className="mt-1">
+              {habit.category ? (
+                <CategoryPill habit={habit} />
+              ) : (
+                <span className="text-xs text-faint">{describeFrequency(habit.frequency)}</span>
+              )}
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2.5">
           {!isQuantity && meta.done && <NoteButton onClick={onOpenNote} />}
-          <ToggleCircle done={meta.done} size={34} isQuantity={isQuantity} onClick={onToggle} />
+          <ToggleCircle done={meta.done} size={34} isQuantity={isQuantity} pct={pct} onClick={onToggle} />
         </div>
       </div>
 

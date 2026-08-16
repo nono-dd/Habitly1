@@ -39,6 +39,30 @@ const ICONS = {
     { t: 'c', cx: 12, cy: 12, r: 6 },
     { t: 'c', cx: 12, cy: 12, r: 2 },
   ],
+  /* Quatre icônes d'habitude ajoutées pour les modèles (cf.
+     constants/habitTemplates) : sport, nutrition, musique et argent n'avaient
+     aucun équivalent, et retomber sur `target` rendait plusieurs modèles
+     visuellement identiques dans la galerie. */
+  dumbbell: [
+    { t: 'p', d: 'M4 9v6' }, { t: 'p', d: 'M7 6v12' },
+    { t: 'p', d: 'M17 6v12' }, { t: 'p', d: 'M20 9v6' },
+    { t: 'p', d: 'M7 12h10' },
+  ],
+  apple: [
+    { t: 'p', d: 'M12 7.5c-1.3-1.8-3.6-2.3-5.2-.9C5 8.1 5 11.2 6 13.6c1 2.4 2.4 3.9 3.9 3.9.8 0 1.3-.3 2.1-.3s1.3.3 2.1.3c1.5 0 2.9-1.5 3.9-3.9 1-2.4 1-5.5-.8-7-1.6-1.4-3.9-.9-5.2.9z' },
+    { t: 'p', d: 'M12 7.5V4' },
+    { t: 'p', d: 'M12 4.5c1-1.5 2.5-2 4-1.8-.2 1.5-.9 2.7-2.4 3.1' },
+  ],
+  music: [
+    { t: 'p', d: 'M9 18V5l12-2v13' },
+    { t: 'c', cx: 6, cy: 18, r: 3 },
+    { t: 'c', cx: 18, cy: 16, r: 3 },
+  ],
+  wallet: [
+    { t: 'p', d: 'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4' },
+    { t: 'p', d: 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4' },
+    { t: 'p', d: 'M18 12a2 2 0 0 0 0 4h4v-4z' },
+  ],
   // icônes d'interface
   check: [{ t: 'p', d: 'M20 6 9 17l-5-5' }],
   plus: [{ t: 'p', d: 'M12 5v14' }, { t: 'p', d: 'M5 12h14' }],
@@ -105,6 +129,17 @@ const ICONS = {
     { t: 'p', d: 'M9.9 15.5a2 2 0 0 0-1.4-1.4L2.4 12.5a.5.5 0 0 1 0-1L8.5 9.9a2 2 0 0 0 1.4-1.4l1.6-6.1a.5.5 0 0 1 1 0l1.6 6.1a2 2 0 0 0 1.4 1.4l6.1 1.6a.5.5 0 0 1 0 1l-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1a.5.5 0 0 1-1 0z' },
     { t: 'p', d: 'M20 3v4' },
     { t: 'p', d: 'M22 5h-4' },
+  ],
+  // icônes de champ (pastilles colorées des formulaires/réglages, cf. Field)
+  calendar: [
+    { t: 'r', x: 3, y: 4, w: 18, h: 18, rx: 2 },
+    { t: 'p', d: 'M16 2v4' },
+    { t: 'p', d: 'M8 2v4' },
+    { t: 'p', d: 'M3 10h18' },
+  ],
+  bell: [
+    { t: 'p', d: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9' },
+    { t: 'p', d: 'M10.3 21a1.94 1.94 0 0 0 3.4 0' },
   ],
 } satisfies Record<string, Spec[]>;
 

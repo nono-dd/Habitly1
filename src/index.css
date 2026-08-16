@@ -1,4 +1,9 @@
 @import "tailwindcss";
+/* Polices auto-hébergées (cf. fonts.css) — remplacent l'appel à Google Fonts
+   qui vivait dans index.html. Sans cet import, le fichier existait sans jamais
+   être servi : l'app promettait que rien ne sort de l'appareil tout en appelant
+   un CDN tiers à chaque chargement. */
+@import "./fonts.css";
 
 /* ── Design tokens (extraits de Suivi habitudes.dc.html) ──
    Tailwind v4 : tout le thème est déclaré ici en CSS-first, pas de tailwind.config.js.

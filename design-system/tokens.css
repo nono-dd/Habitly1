@@ -64,7 +64,15 @@
      Un seul accent : il désigne l'action principale et l'état « fait ». S'il
      sert à décorer, il ne désigne plus rien.
      `danger` couvre erreur, action destructive et échec — trois sens proches,
-     un seul rouge rosé, jamais mélangé à l'accent. */
+     un seul rouge rosé, jamais mélangé à l'accent.
+
+     Exception délibérée : les PASTILLES DE CHAMP des formulaires et des
+     réglages (cf. `FIELD_COLOR` dans constants/habitOptions.ts) sortent de
+     cette règle — une teinte par catégorie de champ (identité/apparence/
+     planification/suivi/organisation), pour repérer un champ au coup d'œil
+     dans une liste dense. Choix conscient : ça reste les 6 couleurs de
+     `HABIT_COLORS`, pas une palette séparée, et ça ne s'étend jamais aux
+     surfaces qui affichent un ÉTAT (le check du jour reste dans l'accent). */
   --color-accent: #7c8bff;
   --color-danger: #e0709a;
 

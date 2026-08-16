@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
+import { currentTarget, trackingOf } from '../lib/tracking.ts';
 import { awardForHabit } from './useBadges.ts';
 
 /**
@@ -131,13 +132,20 @@ export async function addQuantityValue(
   note?: string,
 ): Promise<void> {
   const key = dayKey(date);
-  await db.transaction('rw', db.habitLogs, async () => {
+  await db.transaction('rw', [db.habits, db.habitLogs], async () => {
+    const habit = await db.habits.get(habitId);
+    // Cible figée à l'écriture : changer l'objectif plus tard ne doit pas
+    // rétroactivement invalider ce jour (cf. `HabitLog.target`).
+    const target = habit ? currentTarget(trackingOf(habit)) : undefined;
     const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
     const nextValue = (existing?.value ?? 0) + amount;
     if (existing) {
       await db.habitLogs.update(existing.id, {
         value: nextValue,
         createdAt: new Date().toISOString(),
+        // La cible du jour reste celle du PREMIER apport : les saisies
+        // suivantes cumulent la valeur, elles ne redéfinissent pas la règle.
+        ...(existing.target === undefined && target !== undefined ? { target } : {}),
         ...(note !== undefined ? { note } : {}),
       });
     } else {
@@ -147,7 +155,66 @@ export async function addQuantityValue(
         date: key,
         createdAt: new Date().toISOString(),
         value: nextValue,
+        ...(target !== undefined ? { target } : {}),
         ...(note !== undefined ? { note } : {}),
+      });
+    }
+  });
+  await awardForHabit(habitId);
+}
+
+/**
+ * Coche / décoche UNE étape d'une habitude `CHECKLIST` pour un jour donné, et
+ * crée le check-in du jour au premier clic. No-op si l'habitude n'est pas une
+ * checklist — la garde vit ici plutôt que chez l'appelant, cette fonction étant
+ * le seul chemin d'écriture des étapes.
+ *
+ * Le log n'est jamais supprimé quand tout est décoché : il reste à 0/N, comme
+ * une habitude chiffrée sans valeur atteinte. Le supprimer emporterait la note
+ * du jour, et ferait disparaître du fil d'activité une journée où il s'est bien
+ * passé quelque chose.
+ */
+export async function toggleChecklistItem(
+  habitId: string,
+  date: Date,
+  itemId: string,
+): Promise<void> {
+  const key = dayKey(date);
+  await db.transaction('rw', [db.habits, db.habitLogs], async () => {
+    const habit = await db.habits.get(habitId);
+    const tracking = habit ? trackingOf(habit) : undefined;
+    if (!tracking || tracking.type !== 'CHECKLIST') return;
+    // Une étape supprimée de l'habitude depuis ne doit plus pouvoir être cochée.
+    if (!tracking.items.some((i) => i.id === itemId)) return;
+
+    const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
+    const current = existing?.checkedItems ?? [];
+    const next = current.includes(itemId)
+      ? current.filter((i) => i !== itemId)
+      : [...current, itemId];
+
+    /* `value` est tenu en miroir du nombre d'étapes cochées, dans la même
+       transaction : c'est la SEULE duplication de cette vérité, et elle vit ici,
+       au point d'écriture. Le prix est modeste au regard du gain — heatmap,
+       stats, anneaux, badges et défis lisent déjà `value` et n'ont pas une ligne
+       à changer pour connaître ce nouveau type de suivi. */
+    const patch = {
+      checkedItems: next,
+      value: next.length,
+      createdAt: new Date().toISOString(),
+    };
+    if (existing) {
+      await db.habitLogs.update(existing.id, {
+        ...patch,
+        ...(existing.target === undefined ? { target: tracking.items.length } : {}),
+      });
+    } else {
+      await db.habitLogs.add({
+        id: crypto.randomUUID(),
+        habitId,
+        date: key,
+        target: tracking.items.length,
+        ...patch,
       });
     }
   });

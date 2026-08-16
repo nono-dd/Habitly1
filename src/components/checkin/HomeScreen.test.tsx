@@ -15,6 +15,13 @@ import type { Habit, HabitLog } from '../../db/types.ts';
  */
 const AUJOURD_HUI = new Date(2026, 7, 12); // mercredi 12 août 2026
 
+/** Horloge système figée LOIN de `AUJOURD_HUI` (cf. `beforeEach`). Un calcul de
+ *  série qui retomberait sur `new Date()` au lieu de la date de `useToday` verrait
+ *  alors des mois de jours attendus manqués : la série tombe à zéro et le test
+ *  échoue. Sans cet écart imposé, la régression ne casserait le test que les jours
+ *  où l'horloge réelle s'éloigne assez du 12 août 2026. */
+const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
+
 const etat = vi.hoisted(() => ({
   habits: [] as unknown[],
   logs: [] as unknown[],
@@ -99,10 +106,17 @@ async function vueDetaillee() {
 }
 
 beforeEach(() => {
+  // Seul `Date` est simulé : les timers réels restent nécessaires à React et à
+  // Testing Library.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(HORLOGE_SYSTEME);
   ecrire.toggleCheckin.mockClear();
   ecrire.reorderHabits.mockClear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe('HomeScreen — check-in du jour', () => {
   it('valide aujourd’hui et bascule la pastille SANS attendre la base', async () => {

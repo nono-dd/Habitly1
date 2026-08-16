@@ -7,6 +7,7 @@ import {
   isValidBirthDate,
   NAME_MAX_LENGTH,
   MIN_BIRTH_DATE,
+  MAX_AGE_YEARS,
 } from '../../lib/validation.ts';
 import { legacyUserName } from '../../hooks/useProfile.ts';
 import { useToday } from '../../hooks/useToday.ts';
@@ -97,7 +98,7 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
             className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none [color-scheme:dark] focus:border-accent"
           />
           {!birthDateValid && (
-            <FieldError>Entre le 01/01/1900 et aujourd’hui.</FieldError>
+            <FieldError>Entre le 01/01/1900 et aujourd’hui, {MAX_AGE_YEARS} ans maximum.</FieldError>
           )}
         </Field>
 

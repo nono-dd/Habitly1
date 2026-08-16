@@ -2,11 +2,22 @@ import { useMemo, useRef, useEffect, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit } from '../../db/types.ts';
-import { useLogsOfHabit, addQuantityValue, setNote } from '../../hooks/useHabitLogs.ts';
+import {
+  useLogsOfHabit,
+  addQuantityValue,
+  setNote,
+  toggleChecklistItem,
+} from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
 import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
-import { startTimer, stopTimer, cancelTimer } from '../../hooks/useHabits.ts';
+import {
+  startTimer,
+  pauseTimer,
+  resumeTimer,
+  stopTimer,
+  cancelTimer,
+} from '../../hooks/useHabits.ts';
 import { getHabitStats } from '../../lib/streaks.ts';
 import { formatProgress, trackingOf } from '../../lib/tracking.ts';
 import { describeFrequency, dayKey } from '../../lib/frequency.ts';
@@ -49,7 +60,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
     const logs = allLogs ?? [];
     return {
       logs,
-      stats: getHabitStats(habit, logs),
+      stats: getHabitStats(habit, logs, today),
       heatmap: buildYearHeatmap(habit, logs, today),
       todayLog: logs.find((l) => l.date === todayKey),
     };
@@ -116,7 +127,10 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
           </div>
         </div>
 
-        {tracking.type === 'QUANTITY' && (
+        {/* CHECKLIST comme QUANTITY : sans ce cas, une habitude à étapes n'avait
+            aucun point d'entrée vers la saisie du jour depuis cette fiche — il
+            fallait passer par un tap sur la heatmap pour cocher ses étapes. */}
+        {tracking.type !== 'BOOLEAN' && (
           <button
             onClick={() => setSheetFor(todayKey)}
             className="mb-[22px] flex w-full items-center justify-between rounded-[18px] border border-line bg-surface p-4 text-left"
@@ -234,8 +248,12 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
               addQuantityValue(habit.id, parseISO(sheetFor), amount, note),
             setNote: (note) => setNote(habit.id, parseISO(sheetFor), note),
             startTimer: () => startTimer(habit.id),
+            pauseTimer: () => pauseTimer(habit.id),
+            resumeTimer: () => resumeTimer(habit.id),
             stopTimer: (note) => stopTimer(habit.id, note),
             cancelTimer: () => cancelTimer(habit.id),
+            toggleChecklistItem: (itemId) =>
+              toggleChecklistItem(habit.id, parseISO(sheetFor), itemId),
           }}
           onClose={() => setSheetFor(null)}
         />

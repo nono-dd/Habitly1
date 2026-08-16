@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
+import { timerElapsedMs } from '../lib/tracking.ts';
 import type { Habit, StoredPrivateHabit, PrivateHabitPayload } from '../db/types.ts';
 import type { HabitDraft } from './useHabits.ts';
 import { encryptJson, decryptJson } from '../lib/vaultCrypto.ts';
@@ -20,6 +21,9 @@ async function toHabit(row: StoredPrivateHabit, key: CryptoKey): Promise<Habit> 
     createdAt: row.createdAt,
     archived: row.archived,
     activeTimerStartedAt: row.activeTimerStartedAt,
+    ...(row.timerAccumulatedMs !== undefined
+      ? { timerAccumulatedMs: row.timerAccumulatedMs }
+      : {}),
     ...payload,
   };
 }
@@ -97,13 +101,36 @@ export async function unarchivePrivateHabit(id: string): Promise<void> {
   await db.privateHabits.update(id, { archived: false });
 }
 
-/** `activeTimerStartedAt` est en clair (cf. types.ts) : pas besoin de la clé pour
- *  démarrer/annuler un chronomètre, seulement pour l'arrêter (cf. usePrivateHabitLogs.ts,
- *  qui écrit la valeur cumulée chiffrée). */
+/** L'état du chronomètre est en clair (cf. types.ts) : pas besoin de la clé pour
+ *  démarrer / mettre en pause / reprendre / annuler, seulement pour l'arrêter
+ *  (cf. usePrivateHabitLogs.ts, qui écrit la valeur cumulée chiffrée). */
 export async function startPrivateTimer(habitId: string): Promise<void> {
+  await db.privateHabits.update(habitId, (h) => {
+    h.activeTimerStartedAt = new Date().toISOString();
+    // La clé est RETIRÉE, pas mise à 0 : sa présence signale la pause.
+    delete h.timerAccumulatedMs;
+  });
+}
+
+/** Pendant privé de `pauseTimer` — même encodage des trois états. */
+export async function pausePrivateTimer(habitId: string): Promise<void> {
+  const habit = await db.privateHabits.get(habitId);
+  if (!habit?.activeTimerStartedAt) return;
+  await db.privateHabits.update(habitId, {
+    activeTimerStartedAt: null,
+    timerAccumulatedMs: timerElapsedMs(habit, new Date()),
+  });
+}
+
+export async function resumePrivateTimer(habitId: string): Promise<void> {
+  const habit = await db.privateHabits.get(habitId);
+  if (!habit || habit.activeTimerStartedAt) return;
   await db.privateHabits.update(habitId, { activeTimerStartedAt: new Date().toISOString() });
 }
 
 export async function cancelPrivateTimer(habitId: string): Promise<void> {
-  await db.privateHabits.update(habitId, { activeTimerStartedAt: null });
+  await db.privateHabits.update(habitId, (h) => {
+    h.activeTimerStartedAt = null;
+    delete h.timerAccumulatedMs;
+  });
 }

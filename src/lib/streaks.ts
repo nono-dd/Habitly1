@@ -1,7 +1,7 @@
 import { startOfDay, addDays, parseISO } from 'date-fns';
 import type { Habit, HabitLog } from '../db/types.ts';
 import { isHabitDueOn, dayKey } from './frequency.ts';
-import { isDayComplete } from './tracking.ts';
+import { isDayComplete, logsByDate } from './tracking.ts';
 
 /**
  * PHASE 2 — logique de streaks (cf. docs/streak-badges-spec.md).
@@ -31,11 +31,6 @@ export function firstCountedDay(habit: Habit, logDates?: Iterable<string>): stri
 /** Plus ancienne date de log (les `date` sont des clés ISO triables lexicalement). */
 function earliestLogDate(logs: HabitLog[]): string {
   return logs.reduce((min, l) => (l.date < min ? l.date : min), logs[0]!.date);
-}
-
-/** `date` (yyyy-MM-dd) → log de ce jour, pour un accès O(1) dans les boucles. */
-function byDate(logs: HabitLog[]): Map<string, HabitLog> {
-  return new Map(logs.map((l) => [l.date, l]));
 }
 
 /* ── Gel de série ──
@@ -78,7 +73,7 @@ export function scanStreaks(habit: Habit, logs: HabitLog[], asOf: Date = new Dat
   if (logs.length === 0) {
     return { current: 0, best: 0, freezes: 0, frozenDays: [] };
   }
-  const logged = byDate(logs);
+  const logged = logsByDate(logs);
   const refTime = startOfDay(asOf).getTime();
 
   let current = 0;
@@ -118,9 +113,9 @@ export function getCurrentStreak(habit: Habit, logs: HabitLog[], asOf: Date = ne
   return scanStreaks(habit, logs, asOf).current;
 }
 
-/** Meilleur streak historique (du premier log à aujourd'hui). */
-export function getBestStreak(habit: Habit, logs: HabitLog[]): number {
-  return scanStreaks(habit, logs).best;
+/** Meilleur streak historique (du premier log à `asOf`, par défaut aujourd'hui). */
+export function getBestStreak(habit: Habit, logs: HabitLog[], asOf: Date = new Date()): number {
+  return scanStreaks(habit, logs, asOf).best;
 }
 
 /**
@@ -159,9 +154,14 @@ export interface HabitStats {
   freezes: number;
 }
 
-/** Raccourci : les métriques d'un coup (un seul scan pour séries et gels). */
-export function getHabitStats(habit: Habit, logs: HabitLog[]): HabitStats {
-  const scan = scanStreaks(habit, logs);
+/**
+ * Raccourci : les métriques d'un coup (un seul scan pour séries et gels).
+ * `asOf` se transmet au scan : un composant React doit y passer la date de
+ * `useToday()`, sinon ses séries se calculent sur une autre date que le reste de
+ * son contenu au passage de minuit — et ses tests dépendent de l'horloge réelle.
+ */
+export function getHabitStats(habit: Habit, logs: HabitLog[], asOf: Date = new Date()): HabitStats {
+  const scan = scanStreaks(habit, logs, asOf);
   return {
     current: scan.current,
     best: scan.best,

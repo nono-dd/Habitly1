@@ -85,10 +85,15 @@ export function buildActivityFeed(
     const iso = log.createdAt ?? log.date;
     const tracking = trackingOf(habit);
 
+    /* CHECKLIST : on annonce l'avancement (« 2 / 3 étapes »), jamais un simple
+       « complétée » — un jour à 2 étapes sur 3 ne l'est pas, et le fil dirait
+       le contraire de la série et de la heatmap pour la même journée. */
     const title =
       tracking.type === 'QUANTITY'
         ? `${habit.name} — ${formatValue(habit, log.value ?? 0)}`
-        : `${habit.name} complétée`;
+        : tracking.type === 'CHECKLIST'
+          ? `${habit.name} — ${formatProgress(habit, log.value ?? 0)}`
+          : `${habit.name} complétée`;
 
     const item: ActivityItem = {
       key: `c-${log.id}`,

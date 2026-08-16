@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import { stopTimer } from './useHabits.ts';
-import { trackingOf, timerTargetMs } from '../lib/tracking.ts';
+import { trackingOf, timerTargetMs, timerElapsedMs } from '../lib/tracking.ts';
 import { playTimerDone } from '../lib/sound.ts';
 
 /**
@@ -39,13 +39,15 @@ export function useTimerAutoStop(): void {
     if (!running || running.length === 0) return;
 
     function check() {
-      const now = Date.now();
+      const now = new Date();
       for (const habit of running!) {
         const tracking = trackingOf(habit);
         if (tracking.type !== 'QUANTITY' || tracking.inputMode !== 'timer') continue;
         if (!habit.activeTimerStartedAt) continue;
-        const elapsedMs = now - new Date(habit.activeTimerStartedAt).getTime();
-        if (elapsedMs < timerTargetMs(tracking)) continue;
+        // Total écoulé, banque des pauses COMPRISE : un chrono repris après
+        // pause doit s'arrêter à l'objectif cumulé, pas rejouer la durée entière
+        // depuis la reprise.
+        if (timerElapsedMs(habit, now) < timerTargetMs(tracking)) continue;
         if (!tryBeginTimerStop(habit.id)) continue;
 
         void stopTimer(habit.id)

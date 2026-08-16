@@ -1,0 +1,16 @@
+node_modules
+dist
+dist-ssr
+*.local
+.vite
+.DS_Store
+*.tsbuildinfo
+playwright-report
+test-results
+
+# Espace de travail de l'agent (worktrees temporaires, réglages locaux).
+.claude
+
+# Sauvegardes exportées depuis l'app pendant les essais — ce sont des données
+# personnelles, elles n'ont rien à faire dans le dépôt.
+suivi-habitudes-*.json

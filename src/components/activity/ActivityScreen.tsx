@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { parseISO, isToday, isYesterday, format } from 'date-fns';
+import { parseISO, subDays, format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { useAllHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs } from '../../hooks/useHabitLogs.ts';
 import { useEarnedBadges } from '../../hooks/useBadges.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { buildActivityFeed, type ActivityItem } from '../../lib/activity.ts';
+import { dayKey } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
 
 type Filter = 'all' | 'completion' | 'badge';
@@ -18,6 +20,7 @@ export function ActivityScreen() {
   const habits = useAllHabits();
   const logs = useAllLogs();
   const badges = useEarnedBadges();
+  const today = useToday();
   const [filter, setFilter] = useState<Filter>('all');
   /** Fil paginé : l'historique peut compter des milliers d'événements, tous les
    *  monter d'un coup coûte autant en calcul qu'en nœuds DOM. */
@@ -97,7 +100,7 @@ export function ActivityScreen() {
             {groups.map((group) => (
               <section key={group.day} className="mb-2">
                 <div className="mb-1 flex items-baseline gap-2 pt-2">
-                  <span className="text-[13px] font-semibold text-ink">{dayLabel(group.day)}</span>
+                  <span className="text-[13px] font-semibold text-ink">{dayLabel(group.day, today)}</span>
                   <span className="font-mono text-[10.5px] text-faint">
                     {group.items.length} événement{group.items.length > 1 ? 's' : ''}
                   </span>
@@ -142,12 +145,14 @@ function FilterChip({ label, active, onClick }: { label: string; active: boolean
   );
 }
 
-/** Étiquette de groupe : Aujourd'hui / Hier / « mer. 1 juil. ». */
-function dayLabel(day: string): string {
-  const d = parseISO(day);
-  if (isToday(d)) return 'Aujourd’hui';
-  if (isYesterday(d)) return 'Hier';
-  return format(d, 'EEEE d MMMM', { locale: fr });
+/** Étiquette de groupe : Aujourd'hui / Hier / « mer. 1 juil. ». Comparée à
+ *  `today` (la date de `useToday`), jamais à l'horloge système directement —
+ *  sinon l'app restée ouverte à cheval sur minuit garderait un groupe étiqueté
+ *  « Aujourd'hui » alors que le jour a changé. */
+function dayLabel(day: string, today: Date): string {
+  if (day === dayKey(today)) return 'Aujourd’hui';
+  if (day === dayKey(subDays(today, 1))) return 'Hier';
+  return format(parseISO(day), 'EEEE d MMMM', { locale: fr });
 }
 
 function ActivityRow({ item }: { item: ActivityItem }) {

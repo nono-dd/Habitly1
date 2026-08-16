@@ -13,7 +13,7 @@ import {
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../db/types.ts';
 import { dayKey } from './frequency.ts';
-import { isDayComplete, trackingOf } from './tracking.ts';
+import { isDayComplete, trackingOf, targetOf, logsByDate } from './tracking.ts';
 
 /**
  * PHASE 3 — grille annuelle par habitude (façon HabitKit) + grille calendrier
@@ -50,16 +50,25 @@ const WEEK_COL_PX = 14;
 
 /**
  * Niveau d'intensité d'affichage (0-4) pour le jour `log` d'une habitude.
- * BOOLEAN : 1 si le jour est complet, 0 sinon. QUANTITY : paliers sur le ratio
- * value/target (100–124% / 125–149% / 150–199% / ≥200% → niveaux 1 à 4), 0 si
- * le jour n'est pas complet (pas de log, ou valeur sous l'objectif) — ne
- * duplique pas la règle « jour complet », déléguée à `isDayComplete`.
+ * BOOLEAN : 1 si le jour est complet, 0 sinon. QUANTITY / CHECKLIST : paliers
+ * sur le ratio avancement/cible (100–124% / 125–149% / 150–199% / ≥200% →
+ * niveaux 1 à 4), 0 si le jour n'est pas complet (pas de log, ou valeur sous
+ * l'objectif) — ne duplique pas la règle « jour complet », déléguée à
+ * `isDayComplete`.
+ *
+ * La cible est celle qui faisait foi CE JOUR-LÀ (`targetOf`), comme pour la
+ * complétion : sans quoi une case pourrait pâlir alors que le jour reste
+ * validé, l'intensité et le verdict ne parlant plus de la même cible. Une
+ * CHECKLIST plafonne naturellement au niveau 1 — on ne coche pas plus d'étapes
+ * qu'il n'y en a.
  */
 export function cellIntensity(habit: Habit, log: HabitLog | undefined): 0 | 1 | 2 | 3 | 4 {
   if (!isDayComplete(habit, log)) return 0;
   const tracking = trackingOf(habit);
   if (tracking.type === 'BOOLEAN') return 1;
-  const ratio = (log!.value ?? 0) / tracking.target;
+  const target = targetOf(tracking, log);
+  if (target <= 0) return 1;
+  const ratio = (log!.value ?? 0) / target;
   if (ratio >= 2) return 4;
   if (ratio >= 1.5) return 3;
   if (ratio >= 1.25) return 2;
@@ -68,7 +77,7 @@ export function cellIntensity(habit: Habit, log: HabitLog | undefined): 0 | 1 | 
 
 /** `weeks` semaines (colonnes), 7 jours (lignes lun→dim), se terminant à `ref`. */
 export function buildYearHeatmap(habit: Habit, logs: HabitLog[], ref: Date, weeks = 53): Heatmap {
-  const byDate = new Map(logs.map((l) => [l.date, l]));
+  const byDate = logsByDate(logs);
   const today = startOfDay(ref);
   let start = subDays(today, (weeks - 1) * 7);
   // Aligner le début sur un lundi : getDay() 0=dim..6=sam → offset vers le lundi.

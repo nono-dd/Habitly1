@@ -1,0 +1,205 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup } from '@testing-library/react';
+import { act } from 'react';
+import type { Habit } from '../../db/types.ts';
+
+/**
+ * Saisie rapide (quantité, chrono, note) — réutilisée par Accueil, Détail et la
+ * section privée. `isToday` doit se calculer par rapport au jour de `useToday`,
+ * jamais à l'horloge système directement : c'est lui qui décide d'afficher le
+ * chrono ou le champ de rattrapage manuel, et le libellé « aujourd'hui ».
+ *
+ * Horloge système figée LOIN d'`AUJOURD_HUI` (cf. `beforeEach`) : un calcul qui
+ * retomberait sur l'horloge système ne reconnaîtrait plus jamais `forDate` comme
+ * « aujourd'hui », quelle que soit la date reçue.
+ */
+const AUJOURD_HUI = new Date(2026, 7, 12); // mercredi 12 août 2026
+const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
+
+vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
+vi.mock('../../lib/sound.ts', () => ({ armTimerSound: vi.fn(), playTimerDone: vi.fn() }));
+
+import { QuickEntrySheet, type QuickEntrySheetActions } from './QuickEntrySheet.tsx';
+
+const habit = (over: Partial<Habit> = {}): Habit => ({
+  id: 'h1',
+  name: 'Méditation',
+  icon: 'sun',
+  color: '#7C8BFF',
+  frequency: { type: 'DAILY' },
+  tracking: { type: 'BOOLEAN' },
+  createdAt: '2026-01-01T00:00:00.000Z',
+  archived: false,
+  activeTimerStartedAt: null,
+  ...over,
+});
+
+function actions(): QuickEntrySheetActions {
+  return {
+    addQuantityValue: vi.fn(async () => {}),
+    setNote: vi.fn(async () => {}),
+    startTimer: vi.fn(async () => {}),
+    pauseTimer: vi.fn(async () => {}),
+    resumeTimer: vi.fn(async () => {}),
+    stopTimer: vi.fn(async () => {}),
+    cancelTimer: vi.fn(async () => {}),
+    toggleChecklistItem: vi.fn(async () => {}),
+  };
+}
+
+function setInput(el: HTMLElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement : window.HTMLInputElement;
+  const nativeSetter = Object.getOwnPropertyDescriptor(proto.prototype, 'value')!.set!;
+  act(() => {
+    nativeSetter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(HORLOGE_SYSTEME);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('QuickEntrySheet — BOOLEAN', () => {
+  it('enregistre la note et ferme', async () => {
+    const a = actions();
+    render(<QuickEntrySheet habit={habit()} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+
+    setInput(screen.getByPlaceholderText('Ajouter une note (optionnel)'), '  Bien concentré  ');
+    await act(async () => {
+      screen.getByText('Enregistrer la note').click();
+    });
+
+    expect(a.setNote).toHaveBeenCalledWith('Bien concentré');
+  });
+});
+
+describe('QuickEntrySheet — QUANTITY manuelle', () => {
+  const quantityHabit = habit({ tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } });
+
+  it('bloque l’ajout tant que la valeur n’est pas un nombre valide', () => {
+    render(<QuickEntrySheet habit={quantityHabit} todayLog={undefined} actions={actions()} onClose={vi.fn()} />);
+    setInput(screen.getByPlaceholderText('Ajouter (L)'), 'abc');
+    expect(screen.getByText('Ajouter')).toHaveProperty('disabled', true);
+  });
+
+  it('ajoute la valeur saisie et ferme', async () => {
+    const a = actions();
+    const onClose = vi.fn();
+    render(<QuickEntrySheet habit={quantityHabit} todayLog={undefined} actions={a} onClose={onClose} />);
+
+    setInput(screen.getByPlaceholderText('Ajouter (L)'), '0.5');
+    await act(async () => {
+      screen.getByText('Ajouter').click();
+    });
+
+    expect(a.addQuantityValue).toHaveBeenCalledWith(0.5, undefined);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('QuickEntrySheet — chrono', () => {
+  const timerHabit = habit({ tracking: { type: 'QUANTITY', unit: 'min', target: 10, inputMode: 'timer' } });
+
+  it('Démarrer puis Arrêter appellent les actions du chrono', async () => {
+    const a = actions();
+    render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+
+    await act(async () => {
+      screen.getByText('Démarrer').click();
+    });
+    expect(a.startTimer).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      screen.getByText('Arrêter').click();
+    });
+    expect(a.stopTimer).toHaveBeenCalledTimes(1);
+  });
+
+  it('Pause remplace Démarrer par Reprendre, et appelle `resumeTimer` (pas `startTimer`)', async () => {
+    // La distinction est le cœur du sujet : repartir par `startTimer` remettrait
+    // la banque à zéro, donc effacerait le temps déjà couru avant la pause.
+    const a = actions();
+    render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+
+    await act(async () => {
+      screen.getByText('Démarrer').click();
+    });
+    await act(async () => {
+      screen.getByText('Pause').click();
+    });
+    expect(a.pauseTimer).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('En pause')).toBeTruthy();
+
+    await act(async () => {
+      screen.getByText('Reprendre').click();
+    });
+    expect(a.resumeTimer).toHaveBeenCalledTimes(1);
+    expect(a.startTimer).toHaveBeenCalledTimes(1); // toujours le seul démarrage initial
+  });
+
+  it('on peut arrêter EN PAUSE, sans avoir à reprendre d’abord', async () => {
+    const a = actions();
+    render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+
+    await act(async () => {
+      screen.getByText('Démarrer').click();
+    });
+    await act(async () => {
+      screen.getByText('Pause').click();
+    });
+    await act(async () => {
+      screen.getByText('Arrêter').click();
+    });
+    expect(a.stopTimer).toHaveBeenCalledTimes(1);
+  });
+
+  it('un chrono déjà en pause en base rouvre sur « Reprendre »', async () => {
+    // Le panneau est rouvert plus tard : l'état vient du prop, pas d'un état
+    // local — sans quoi une pause ne survivrait pas à la fermeture du panneau.
+    const enPause = habit({
+      tracking: { type: 'QUANTITY', unit: 'min', target: 10, inputMode: 'timer' },
+      activeTimerStartedAt: null,
+      timerAccumulatedMs: 120_000,
+    });
+    render(<QuickEntrySheet habit={enPause} todayLog={undefined} actions={actions()} onClose={vi.fn()} />);
+
+    expect(screen.getByText('Reprendre')).toBeTruthy();
+    expect(screen.getByText('En pause')).toBeTruthy();
+    expect(screen.queryByText('Démarrer')).toBeNull();
+    // 2 min en banque doivent s'afficher, pas 00:00.
+    expect(screen.getByText(/02:00/)).toBeTruthy();
+  });
+});
+
+describe('QuickEntrySheet — jour de référence (useToday, pas l’horloge système)', () => {
+  const timerHabit = habit({ tracking: { type: 'QUANTITY', unit: 'min', target: 10, inputMode: 'timer' } });
+
+  it('`forDate` = aujourd’hui (useToday) : chrono affiché, pas de champ manuel', () => {
+    render(
+      <QuickEntrySheet habit={timerHabit} todayLog={undefined} forDate={AUJOURD_HUI} actions={actions()} onClose={vi.fn()} />,
+    );
+
+    expect(screen.getByText('Démarrer')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Ajouter (min)')).toBeNull();
+    expect(screen.getByText(/aujourd’hui/)).toBeTruthy();
+  });
+
+  it('`forDate` = un jour passé : champ de rattrapage manuel, pas de chrono', () => {
+    const hier = new Date(2026, 7, 10); // lundi 10 août 2026, avant AUJOURD_HUI
+    render(
+      <QuickEntrySheet habit={timerHabit} todayLog={undefined} forDate={hier} actions={actions()} onClose={vi.fn()} />,
+    );
+
+    expect(screen.queryByText('Démarrer')).toBeNull();
+    expect(screen.getByPlaceholderText('Ajouter (min)')).toBeTruthy();
+    expect(screen.queryByText(/aujourd’hui/)).toBeNull();
+    expect(screen.getByText(/10 août/)).toBeTruthy();
+  });
+});
