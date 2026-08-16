@@ -25,8 +25,8 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
   }
 
   return (
-    <div className="flex flex-col gap-3 px-5 pb-8 pt-[18px]">
-      <div className="rounded-[18px] border border-line bg-surface p-4">
+    <div className="flex flex-col gap-3 px-5 pb-8 pt-5">
+      <div className="rounded-card border border-line bg-surface p-4">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -60,7 +60,7 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
       {entries === undefined ? (
         <p className="py-6 text-center text-sm text-faint">Chargement…</p>
       ) : entries.length === 0 ? (
-        <div className="rounded-[18px] border border-dashed border-line py-12 text-center text-sm text-faint">
+        <div className="rounded-card border border-dashed border-line py-12 text-center text-sm text-faint">
           Aucune note pour l'instant.
         </div>
       ) : (
@@ -73,7 +73,7 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
 function JournalEntryCard({ entry, habits }: { entry: PrivateJournalEntry; habits: Habit[] }) {
   const linkedHabit = entry.habitId ? habits.find((h) => h.id === entry.habitId) : undefined;
   return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
+    <div className="rounded-card border border-line bg-surface p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="text-xs text-faint">
           {format(new Date(entry.createdAt), 'd MMM yyyy · HH:mm', { locale: fr })}

@@ -56,17 +56,17 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
   return (
     <div>
       <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-4 pt-6 backdrop-blur-xl">
-        <h1 className="font-display text-[25px] font-semibold tracking-tight text-ink">Objectifs</h1>
-        <div className="mt-0.5 text-[13px] text-muted">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Objectifs</h1>
+        <div className="mt-0.5 text-sm text-muted">
           {goals ? `${goals.length} actif${goals.length > 1 ? 's' : ''}` : ' '}
         </div>
       </header>
 
-      <div className="flex flex-col gap-3 px-[18px] pb-7 pt-4">
+      <div className="flex flex-col gap-3 px-5 pb-7 pt-4">
         {loading ? (
           <p className="py-10 text-center text-sm text-faint">Chargement…</p>
         ) : goals.length === 0 ? (
-          <div className="rounded-[18px] border border-dashed border-line py-12 text-center text-sm text-faint">
+          <div className="rounded-card border border-dashed border-line py-12 text-center text-sm text-faint">
             Aucun objectif. Touche « Nouvel objectif » pour commencer.
           </div>
         ) : (
@@ -127,15 +127,15 @@ function GoalCard({
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={onActivateKey(onOpen)}
-      className="flex cursor-pointer flex-col gap-3 rounded-[18px] border border-line bg-surface px-[17px] py-[15px]"
+      className="flex cursor-pointer flex-col gap-3 rounded-card border border-line bg-surface px-4 py-4"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-[15px] font-medium text-ink">{goal.title}</div>
+          <div className="truncate text-base font-medium text-ink">{goal.title}</div>
           {goal.category && <div className="mt-0.5 text-xs text-faint">{goal.category}</div>}
         </div>
         <span
-          className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+          className="shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium"
           style={{
             color: PRIORITY_COLOR[goal.priority],
             borderColor: `${PRIORITY_COLOR[goal.priority]}55`,
@@ -183,7 +183,7 @@ function CompletedOrAbandonedSection({ onOpenGoal }: { onOpenGoal: (goal: Goal) 
             tabIndex={0}
             onClick={() => onOpenGoal(goal)}
             onKeyDown={onActivateKey(() => onOpenGoal(goal))}
-            className="flex cursor-pointer items-center gap-3.5 rounded-[18px] border border-line bg-surface/60 px-[15px] py-[11px] opacity-70"
+            className="flex cursor-pointer items-center gap-3.5 rounded-card border border-line bg-surface/60 px-4 py-3 opacity-70"
           >
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium text-ink">{goal.title}</div>

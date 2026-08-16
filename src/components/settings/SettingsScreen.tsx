@@ -121,25 +121,25 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         >
           <Icon name="chevronLeft" size={22} stroke={1.8} />
         </button>
-        <div className="text-[15px] font-medium text-ink">Réglages</div>
+        <div className="text-base font-medium text-ink">Réglages</div>
       </header>
 
-      <div className="flex flex-col gap-4 px-5 pb-8 pt-[22px]">
-        <section className="rounded-[18px] border border-line bg-surface p-4">
+      <div className="flex flex-col gap-4 px-5 pb-8 pt-5">
+        <section className="rounded-card border border-line bg-surface p-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Icon name="user" size={16} stroke={1.8} />
             Profil
             {profileSaved && (
               <span
                 role="status"
-                className="ml-auto inline-flex items-center gap-1 text-[11.5px] font-medium text-accent"
+                className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-accent"
               >
                 <Icon name="check" size={12} stroke={2.4} />
                 Enregistré
               </span>
             )}
           </div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+          <p className="mt-1.5 text-sm leading-relaxed text-faint">
             Ton prénom apparaît dans la salutation de l'accueil.
             {age !== null && ` Tu as ${age} ans.`}
           </p>
@@ -162,7 +162,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             />
           </div>
           <label className="mt-2.5 block">
-            <span className="mb-1 block text-[12px] text-faint">Date de naissance (facultative)</span>
+            <span className="mb-1 block text-xs text-faint">Date de naissance (facultative)</span>
             <input
               type="date"
               value={birthDate}
@@ -173,28 +173,28 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             />
           </label>
           {!namesValid && (
-            <p className="mt-2 text-[12px] text-[#E0709A]">
+            <p className="mt-2 text-xs text-[#E0709A]">
               Prénom et nom requis, en lettres uniquement — une saisie invalide n'est pas
               enregistrée.
             </p>
           )}
           {!birthValid && (
-            <p className="mt-2 text-[12px] text-[#E0709A]">
+            <p className="mt-2 text-xs text-[#E0709A]">
               Date de naissance entre le 01/01/1900 et aujourd’hui.
             </p>
           )}
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
+        <section className="rounded-card border border-line bg-surface p-4">
           <button onClick={onOpenPrivate} className="flex w-full items-center gap-3 text-left">
             <Icon name="book" size={18} stroke={1.7} />
             <span className="text-sm font-medium text-ink">Notes</span>
           </button>
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
+        <section className="rounded-card border border-line bg-surface p-4">
           <div className="text-sm font-semibold text-ink">Exporter mes données</div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+          <p className="mt-1.5 text-sm leading-relaxed text-faint">
             Télécharge un fichier JSON avec toutes tes habitudes, check-ins, badges, objectifs et défis.
             Utile avant de changer de navigateur ou d'appareil.
           </p>
@@ -208,18 +208,18 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             {exportAction.busy ? 'Export en cours…' : 'Exporter'}
           </button>
           {exportAction.error && (
-            <p className="mt-3 text-[13px] text-[#E0709A]">{exportAction.error}</p>
+            <p className="mt-3 text-sm text-[#E0709A]">{exportAction.error}</p>
           )}
-          <p className="mt-3 text-[12px] text-faint">
+          <p className="mt-3 text-xs text-faint">
             {lastBackupAt
               ? `Dernière sauvegarde : ${format(new Date(lastBackupAt), 'd MMMM yyyy', { locale: fr })}`
               : 'Aucune sauvegarde exportée pour l’instant.'}
           </p>
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
+        <section className="rounded-card border border-line bg-surface p-4">
           <div className="text-sm font-semibold text-ink">Importer une sauvegarde</div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+          <p className="mt-1.5 text-sm leading-relaxed text-faint">
             Remplace toutes tes données actuelles par celles d'un fichier exporté
             précédemment. Cette action ne peut pas être annulée.
           </p>
@@ -250,16 +250,16 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             />
           )}
           {importState.status === 'done' && (
-            <p className="mt-3 text-[13px] text-accent">{importState.summary}</p>
+            <p className="mt-3 text-sm text-accent">{importState.summary}</p>
           )}
           {importState.status === 'error' && (
-            <p className="mt-3 text-[13px] text-[#E0709A]">{importState.message}</p>
+            <p className="mt-3 text-sm text-[#E0709A]">{importState.message}</p>
           )}
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
+        <section className="rounded-card border border-line bg-surface p-4">
           <div className="text-sm font-semibold text-ink">Stockage local</div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+          <p className="mt-1.5 text-sm leading-relaxed text-faint">
             {storagePersisted === true &&
               'Stockage protégé : le navigateur ne supprimera pas tes données automatiquement.'}
             {storagePersisted === false &&

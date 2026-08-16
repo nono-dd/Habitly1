@@ -57,7 +57,7 @@ export function ChallengeSection({ logsByHabit }: ChallengeSectionProps) {
       </div>
 
       {sorted.length === 0 && (
-        <p className="text-[13px] leading-relaxed text-faint">
+        <p className="text-sm leading-relaxed text-faint">
           Fixe-toi un cap sur un mois, ex. « 20 jours de méditation en novembre ».
         </p>
       )}
@@ -97,25 +97,29 @@ function ChallengeCard({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-[18px] border border-line bg-surface px-[17px] py-[14px]">
+    <div className="flex flex-col gap-2.5 rounded-card border border-line bg-surface px-4 py-3.5">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-[14.5px] font-medium text-ink">
+          <div className="truncate text-base font-medium text-ink">
             {challenge.targetDays} jours de {habitName}
           </div>
           <div className="mt-0.5 text-xs capitalize text-faint">{monthLabel(challenge.month)}</div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span
-            className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+            className="rounded-full border px-2 py-0.5 text-xs font-medium"
             style={{ color, borderColor: `${color}55`, background: `${color}1A` }}
           >
             {STATUS_LABEL[progress.status]}
           </span>
+          {/* Même principe que le crayon de l'accueil : glyphe de 14 px, zone de
+              40. Ce bouton-ci reste isolé, donc l'exception d'espacement du
+              critère 2.5.8 le couvrait déjà — mais viser 24 px quand on peut en
+              donner 40 sur une action destructive n'aurait pas de sens. */}
           <button
             onClick={() => setConfirmDelete(true)}
             aria-label="Supprimer le défi"
-            className="text-faint hover:text-muted"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint hover:text-muted"
           >
             <Icon name="trash" size={14} stroke={1.7} />
           </button>
@@ -171,7 +175,7 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
     >
       {/* Feuille remontante en plein écran, dialogue centré dès que le cadre flotte. */}
       <div
-        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-[24px] sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
+        className="w-full max-w-[420px] rounded-t-sheet border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-sheet sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />

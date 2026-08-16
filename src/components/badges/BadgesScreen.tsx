@@ -77,8 +77,8 @@ export function BadgesScreen() {
   return (
     <div>
       <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-4 pt-6 backdrop-blur-xl">
-        <h1 className="font-display text-[25px] font-semibold tracking-tight text-ink">Réussites</h1>
-        <div className="mt-0.5 text-[13px] text-muted">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Réussites</h1>
+        <div className="mt-0.5 text-sm text-muted">
           {unlockedCount} badges sur {BADGE_CATALOG.length} débloqués
         </div>
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line">
@@ -87,7 +87,7 @@ export function BadgesScreen() {
             style={{ width: `${overallPct}%` }}
           />
         </div>
-        <div className="mt-3 inline-flex rounded-full border border-line bg-surface p-[3px]">
+        <div className="mt-3 inline-flex rounded-full border border-line bg-surface p-1">
           <FilterChip label="Tous" active={filter === 'all'} onClick={() => setFilter('all')} />
           <FilterChip
             label="Débloqués"
@@ -102,7 +102,7 @@ export function BadgesScreen() {
         </div>
       </header>
 
-      <div className="px-[18px] pb-7 pt-5">
+      <div className="px-5 pb-7 pt-5">
         {BADGE_GROUPS.map((group) => {
           const items = BADGE_CATALOG.filter((b) => {
             if (b.group !== group) return false;
@@ -112,7 +112,7 @@ export function BadgesScreen() {
           if (items.length === 0) return null;
           return (
             <section key={group} className="mb-6">
-              <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
+              <div className="mb-3 font-mono text-xs uppercase tracking-[0.14em] text-faint">
                 {group}
               </div>
               <div className="grid grid-cols-3 gap-2.5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
@@ -140,7 +140,7 @@ function FilterChip({ label, active, onClick }: { label: string; active: boolean
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors ${
+      className={`rounded-full px-3 py-2 text-xs font-medium transition-colors ${
         active ? 'bg-ink text-frame' : 'text-muted'
       }`}
     >
@@ -167,7 +167,7 @@ function BadgeCard({
   const pct = progress ? Math.min(100, Math.round((progress.value / progress.target) * 100)) : 0;
   return (
     <div
-      className="relative flex flex-col items-center gap-2 rounded-2xl border bg-surface px-2 pb-[13px] pt-4"
+      className="relative flex flex-col items-center gap-2 rounded-2xl border bg-surface px-2 pb-3 pt-4"
       style={{
         borderColor: isNew ? 'var(--color-accent)' : 'var(--color-line)',
         opacity: unlocked ? 1 : 0.55,
@@ -175,12 +175,12 @@ function BadgeCard({
       }}
     >
       {isNew && (
-        <span className="absolute right-[7px] top-[7px] rounded-full bg-accent px-[5px] py-[2px] font-mono text-[8px] uppercase tracking-[0.08em] text-frame">
+        <span className="absolute right-[7px] top-[7px] rounded-full bg-accent px-[5px] py-[2px] font-mono text-2xs uppercase tracking-[0.08em] text-frame">
           New
         </span>
       )}
       <span
-        className="flex h-[46px] w-[46px] items-center justify-center rounded-[14px]"
+        className="flex h-[46px] w-[46px] items-center justify-center rounded-card"
         style={{
           background: unlocked ? 'rgba(124,139,255,.14)' : '#22252D',
           color: unlocked ? 'var(--color-accent)' : '#5A5E68',
@@ -189,14 +189,14 @@ function BadgeCard({
         <Icon name={unlocked ? badge.icon : 'lock'} size={22} color={unlocked ? '#7C8BFF' : '#5A5E68'} />
       </span>
       <div
-        className="text-center text-[12.5px] font-semibold leading-tight"
+        className="text-center text-xs font-semibold leading-tight"
         style={{ color: unlocked ? 'var(--color-ink)' : 'var(--color-faint)' }}
       >
         {badge.title}
       </div>
-      <div className="text-center text-[10.5px] leading-[1.25] text-faint">{badge.sub}</div>
+      <div className="text-center text-2xs leading-[1.25] text-faint">{badge.sub}</div>
       {unlocked && earnedAt && (
-        <div className="font-mono text-[9px] text-faint">
+        <div className="font-mono text-2xs text-faint">
           {format(parseISO(earnedAt), 'd MMM yyyy', { locale: fr })}
         </div>
       )}
@@ -205,7 +205,7 @@ function BadgeCard({
           <div className="h-1 overflow-hidden rounded-full bg-line">
             <div className="h-full rounded-full bg-accent/70" style={{ width: `${pct}%` }} />
           </div>
-          <div className="mt-1 text-center font-mono text-[9px] text-faint">
+          <div className="mt-1 text-center font-mono text-2xs text-faint">
             {progress.value}/{progress.target}
           </div>
         </div>

@@ -38,10 +38,10 @@ function PrivateGateInner({ onBack, children }: PrivateGateProps) {
         >
           <Icon name="chevronLeft" size={22} stroke={1.8} />
         </button>
-        <div className="text-[15px] font-medium text-ink">Notes</div>
+        <div className="text-base font-medium text-ink">Notes</div>
       </header>
 
-      <div className="px-5 pb-8 pt-[22px]">
+      <div className="px-5 pb-8 pt-5">
         {hasVault === undefined ? (
           <p className="py-10 text-center text-sm text-faint">Chargement…</p>
         ) : hasVault ? (
@@ -69,14 +69,14 @@ function SetupForm() {
   }
 
   return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
+    <div className="rounded-card border border-line bg-surface p-4">
       <div className="text-sm font-semibold text-ink">Créer un mot de passe</div>
-      <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+      <p className="mt-1.5 text-sm leading-relaxed text-faint">
         Ce mot de passe chiffre vraiment le contenu de cette section — personne ne
         peut le lire sans lui, y compris en ouvrant directement le stockage du
         navigateur.
       </p>
-      <p className="mt-2 text-[13px] font-medium leading-relaxed text-[#E0709A]">
+      <p className="mt-2 text-sm font-medium leading-relaxed text-[#E0709A]">
         Si tu l'oublies, ce contenu est perdu définitivement : il n'existe aucun
         moyen de le récupérer.
       </p>
@@ -98,7 +98,7 @@ function SetupForm() {
         />
       </div>
       {password.length > 0 && confirm.length > 0 && password !== confirm && (
-        <p className="mt-2 text-[13px] text-[#E0709A]">Les mots de passe ne correspondent pas.</p>
+        <p className="mt-2 text-sm text-[#E0709A]">Les mots de passe ne correspondent pas.</p>
       )}
       <button
         onClick={() => void handleSubmit()}
@@ -129,7 +129,7 @@ function UnlockForm() {
   }
 
   return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
+    <div className="rounded-card border border-line bg-surface p-4">
       <div className="text-sm font-semibold text-ink">Mot de passe</div>
       <input
         type="password"
@@ -145,7 +145,7 @@ function UnlockForm() {
         autoFocus
         className="mt-3.5 w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
       />
-      {error && <p className="mt-2 text-[13px] text-[#E0709A]">Mot de passe incorrect.</p>}
+      {error && <p className="mt-2 text-sm text-[#E0709A]">Mot de passe incorrect.</p>}
       <button
         onClick={() => void handleSubmit()}
         disabled={busy || !password}
@@ -188,7 +188,7 @@ function ImportLink() {
 
   return (
     <div className="mt-3 text-center">
-      <button onClick={() => fileInput.current?.click()} className="text-[13px] font-medium text-muted hover:text-ink">
+      <button onClick={() => fileInput.current?.click()} className="text-sm font-medium text-muted hover:text-ink">
         Importer une sauvegarde
       </button>
       <input
@@ -198,7 +198,7 @@ function ImportLink() {
         onChange={(e) => void handleFileSelected(e)}
         className="hidden"
       />
-      {error && <p className="mt-2 text-[13px] text-[#E0709A]">{error}</p>}
+      {error && <p className="mt-2 text-sm text-[#E0709A]">{error}</p>}
     </div>
   );
 }

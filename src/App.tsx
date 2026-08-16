@@ -324,7 +324,7 @@ export default function App() {
                 />
               )}
 
-              {screen === 'stats' && <StatsScreen />}
+              {screen === 'stats' && <StatsScreen onOpenActivity={() => setScreen('activity')} />}
               {screen === 'badges' && <BadgesScreen />}
               {screen === 'activity' && <ActivityScreen />}
 
@@ -368,7 +368,7 @@ export default function App() {
               className="flex shrink-0 items-center gap-3 border-t border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-3"
             >
               <Icon name="x" size={16} stroke={1.9} className="shrink-0 text-[#E0709A]" />
-              <span className="text-[12.5px] leading-snug text-ink">{writeErrors.message}</span>
+              <span className="text-xs leading-snug text-ink">{writeErrors.message}</span>
               <button
                 onClick={writeErrors.dismiss}
                 aria-label="Masquer l’alerte"

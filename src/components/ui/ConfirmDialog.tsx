@@ -72,12 +72,12 @@ export function ConfirmDialog({
         aria-describedby="confirm-message"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-[420px] rounded-t-[24px] border-t border-line bg-frame p-5 pb-8 sm:max-w-[420px] sm:rounded-[24px] sm:border sm:pb-5 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
+        className="w-full max-w-[420px] rounded-t-sheet border-t border-line bg-frame p-5 pb-8 sm:max-w-[420px] sm:rounded-sheet sm:border sm:pb-5 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
       >
-        <h2 id="confirm-titre" className="font-display text-[19px] font-semibold tracking-tight text-ink">
+        <h2 id="confirm-titre" className="font-display text-lg font-semibold tracking-tight text-ink">
           {title}
         </h2>
-        <p id="confirm-message" className="mt-2 text-[13.5px] leading-relaxed text-muted">
+        <p id="confirm-message" className="mt-2 text-sm leading-relaxed text-muted">
           {message}
         </p>
 

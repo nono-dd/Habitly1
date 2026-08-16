@@ -1,5 +1,5 @@
 import { Icon, type IconName } from '../ui/Icon.tsx';
-import { TABS, type TabbedScreen } from './tabs.ts';
+import { TABS_BARRE_BASSE, type TabbedScreen } from './tabs.ts';
 
 export type { TabbedScreen };
 
@@ -11,34 +11,41 @@ interface BottomNavProps {
   onCreate: () => void;
 }
 
-/** Barre de navigation du bas (cf. design). Le bouton central « Ajouter » crée
- *  une habitude (ou un objectif depuis l'onglet Objectifs). L'onglet actif est
- *  souligné par une pastille accent — pas seulement un changement de gris.
- *  À partir de `lg`, elle cède la place au rail latéral (cf. SideNav). */
+/**
+ * Barre de navigation du bas. L'onglet actif est souligné par une pastille
+ * accent — pas seulement un changement de gris. À partir de `lg`, elle cède la
+ * place au rail latéral (cf. SideNav).
+ *
+ * Le bouton central « Ajouter » est un bouton plein en relief, détaché de la
+ * rangée, comme dans la maquette d'origine (`design/01homecompact.png`). Il
+ * avait dérivé en simple onglet plat rendu dans `text-faint` : la couleur la
+ * plus pâle de la palette portait l'action de création principale, qui était
+ * donc l'élément le moins visible de l'écran.
+ */
 export function BottomNav({ current, onNavigate, onCreate }: BottomNavProps) {
-  const left = TABS.slice(0, 2);
-  const right = TABS.slice(2);
+  const gauche = TABS_BARRE_BASSE.slice(0, 2);
+  const droite = TABS_BARRE_BASSE.slice(2);
 
   return (
     // pb : en plein écran (< sm) la barre touche le bord bas de l'écran — on
     // dégage la zone du geste système/indicateur d'accueil.
     <nav className="flex shrink-0 items-center justify-around border-t border-line-soft bg-frame px-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2 lg:hidden">
-      {left.map((t) => (
+      {gauche.map((t) => (
         <NavItem key={t.id} {...t} active={current === t.id} onClick={() => onNavigate(t.id)} />
       ))}
 
+      {/* `-mt-6` : le bouton chevauche le bord haut de la barre, ce qui le sort
+          de la rangée sans lui faire prendre de la hauteur. Pas de libellé — sa
+          forme et sa couleur le désignent, et l'`aria-label` dit le reste. */}
       <button
         onClick={onCreate}
         aria-label={current === 'goals' ? 'Nouvel objectif' : 'Nouvelle habitude'}
-        className="flex flex-1 flex-col items-center gap-0.5 text-faint transition-transform duration-150 active:scale-90"
+        className="-mt-6 flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-accent text-frame shadow-[0_8px_20px_rgba(124,139,255,.35)] transition-transform duration-150 active:scale-90"
       >
-        <span className="flex h-[26px] w-[42px] items-center justify-center rounded-full">
-          <Icon name="plus" size={22} stroke={1.8} />
-        </span>
-        <span className="text-[10px] font-medium">Ajouter</span>
+        <Icon name="plus" size={26} stroke={2.2} />
       </button>
 
-      {right.map((t) => (
+      {droite.map((t) => (
         <NavItem key={t.id} {...t} active={current === t.id} onClick={() => onNavigate(t.id)} />
       ))}
     </nav>
@@ -72,7 +79,7 @@ function NavItem({
       >
         <Icon name={icon} size={22} stroke={1.8} />
       </span>
-      <span className="text-[10px] font-medium transition-colors duration-200">{label}</span>
+      <span className="text-2xs font-medium transition-colors duration-200">{label}</span>
     </button>
   );
 }

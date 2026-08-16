@@ -19,7 +19,7 @@ type Period = (typeof PERIODS)[number];
 /** Écran Stats : vue d'ensemble sur période au choix, complétion par habitude
  *  (avec tendance), corrélations entre habitudes, heatmap mensuel, meilleurs/
  *  pires jours de la semaine, barres hebdomadaires. */
-export function StatsScreen() {
+export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) {
   const habits = useActiveHabits();
   const logs = useAllLogs();
 
@@ -117,16 +117,16 @@ export function StatsScreen() {
       <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-4 pt-6 backdrop-blur-xl">
         <div className="flex items-end justify-between">
           <div>
-            <h1 className="font-display text-[25px] font-semibold tracking-tight text-ink">Statistiques</h1>
-            <div className="mt-0.5 text-[13px] text-muted">{period} derniers jours</div>
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Statistiques</h1>
+            <div className="mt-0.5 text-sm text-muted">{period} derniers jours</div>
           </div>
-          <div className="inline-flex rounded-full border border-line bg-surface p-[3px]">
+          <div className="inline-flex rounded-full border border-line bg-surface p-1">
             {PERIODS.map((p) => (
               <button
                 key={p}
                 onClick={() => setPeriod(p)}
                 aria-pressed={period === p}
-                className={`rounded-full px-3 py-1 font-mono text-[11.5px] font-medium transition-colors ${
+                className={`rounded-full px-3 py-2 font-mono text-xs font-medium transition-colors ${
                   period === p ? 'bg-ink text-frame' : 'text-muted'
                 }`}
               >
@@ -141,12 +141,12 @@ export function StatsScreen() {
           carte garde la largeur pour laquelle elle est dessinée (le calendrier mensuel
           étiré sur 700 px donnerait des cellules énormes). `items-start` évite que les
           cartes d'une même rangée s'étirent à la hauteur de la plus haute. */}
-      <div className="flex flex-col gap-4 px-[18px] pb-7 pt-5 md:grid md:grid-cols-2 md:items-start">
+      <div className="flex flex-col gap-4 px-5 pb-7 pt-5 md:grid md:grid-cols-2 md:items-start">
         {trend && (
-          <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px] md:col-span-2">
+          <div className="rounded-card border border-line bg-surface px-4 py-5 md:col-span-2">
             <div className="text-sm font-semibold text-ink">Vue d’ensemble</div>
             <div className="mt-2 flex items-baseline gap-2.5">
-              <span className="font-mono text-[30px] font-medium leading-none text-accent">
+              <span className="font-mono text-3xl font-medium leading-none text-accent">
                 {trend.pct}%
               </span>
               {trend.deltaPct !== null && trend.deltaPct !== 0 && (
@@ -167,7 +167,7 @@ export function StatsScreen() {
               )}
             </div>
             {bestDay && (
-              <p className="mt-2 text-[13px] text-muted">
+              <p className="mt-2 text-sm text-muted">
                 Ton meilleur jour : <span className="text-ink">{bestDay.label}</span> ({bestDay.pct}
                 %{worstDay && worstDay.weekday !== bestDay.weekday
                   ? `) — le plus dur : ${worstDay.label} (${worstDay.pct}%`
@@ -186,7 +186,7 @@ export function StatsScreen() {
           </div>
         )}
 
-        <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+        <div className="rounded-card border border-line bg-surface px-4 py-5">
           <div className="mb-4 text-sm font-semibold text-ink">Taux de complétion par habitude</div>
           {!rates ? (
             <p className="text-sm text-faint">Chargement…</p>
@@ -202,7 +202,7 @@ export function StatsScreen() {
                     className="h-2 w-2 shrink-0 rounded-full"
                     style={{ background: r.habit.color }}
                   />
-                  <span className="w-24 shrink-0 truncate text-[13px] text-[#D7D8DC]">
+                  <span className="w-24 shrink-0 truncate text-sm text-[#D7D8DC]">
                     {r.habit.name}
                   </span>
                   <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#23262E]">
@@ -215,7 +215,7 @@ export function StatsScreen() {
                     {r.pct}%
                   </span>
                   <span
-                    className={`w-8 shrink-0 text-right font-mono text-[10.5px] ${
+                    className={`w-8 shrink-0 text-right font-mono text-2xs ${
                       delta === null || delta === 0
                         ? 'text-faint'
                         : delta > 0
@@ -233,7 +233,7 @@ export function StatsScreen() {
         </div>
 
         {correlations && (
-          <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+          <div className="rounded-card border border-line bg-surface px-4 py-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-ink">
               <Icon name="link" size={15} stroke={1.8} className="text-accent" />
               Corrélations
@@ -253,7 +253,7 @@ export function StatsScreen() {
                     key={`${c.a.id}-${c.b.id}`}
                     className="rounded-xl border border-line bg-surface-2/40 px-3 py-2.5"
                   >
-                    <div className="flex items-center gap-1.5 text-[13px] text-ink">
+                    <div className="flex items-center gap-1.5 text-sm text-ink">
                       <span className="inline-flex items-center gap-1 font-medium">
                         <span className="h-2 w-2 rounded-full" style={{ background: c.a.color }} />
                         {c.a.name}
@@ -269,7 +269,7 @@ export function StatsScreen() {
                         {c.b.name}
                       </span>
                     </div>
-                    <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
                       {c.phi > 0 ? (
                         <>
                           Quand tu fais « {c.a.name} », tu fais aussi « {c.b.name} » {c.pctWhenA} %
@@ -289,7 +289,7 @@ export function StatsScreen() {
           </div>
         )}
 
-        <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+        <div className="rounded-card border border-line bg-surface px-4 py-5">
           <div className="mb-4 flex items-center justify-between">
             <div className="text-sm font-semibold text-ink">
               {monthCalendar ? monthCalendar.monthLabel : 'Heatmap mensuel'}
@@ -316,16 +316,16 @@ export function StatsScreen() {
           {!monthCalendar ? (
             <p className="text-sm text-faint">Chargement…</p>
           ) : (
-            <div className="flex flex-col gap-[3px]">
-              <div className="grid grid-cols-7 gap-[3px]">
+            <div className="flex flex-col gap-1">
+              <div className="grid grid-cols-7 gap-1">
                 {WEEKDAYS_ORDERED.map((wd) => (
-                  <span key={wd} className="text-center font-mono text-[10px] text-faint">
+                  <span key={wd} className="text-center font-mono text-2xs text-faint">
                     {WEEKDAY_INITIALS[wd]}
                   </span>
                 ))}
               </div>
               {monthCalendar.weeks.map((week) => (
-                <div key={week.key} className="grid grid-cols-7 gap-[3px]">
+                <div key={week.key} className="grid grid-cols-7 gap-1">
                   {week.days.map((day) => (
                     <span key={day.key} className="aspect-square rounded-[4px]" style={monthCellStyle(day)} />
                   ))}
@@ -335,7 +335,7 @@ export function StatsScreen() {
           )}
         </div>
 
-        <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+        <div className="rounded-card border border-line bg-surface px-4 py-5">
           <div className="text-sm font-semibold text-ink">Meilleurs / pires jours</div>
           <div className="mb-4 mt-1.5 text-xs text-faint">
             {bestDay && worstDay
@@ -375,7 +375,7 @@ export function StatsScreen() {
           )}
         </div>
 
-        <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+        <div className="rounded-card border border-line bg-surface px-4 py-5">
           <div className="text-sm font-semibold text-ink">Complétion par semaine</div>
           <div className="mb-4 mt-1.5 text-xs text-faint">Toutes habitudes confondues</div>
           {weekly && (
@@ -406,6 +406,22 @@ export function StatsScreen() {
             </div>
           )}
         </div>
+
+        {/* Entrée vers le fil d'activité. Il a quitté la barre du bas (cf.
+            layout/tabs.ts) : à six destinations plus le bouton de création, les
+            libellés touchaient le bord à 320 px. Sa place est ici — Stats et
+            Activité regardent tous deux en arrière, l'un agrégé, l'autre
+            détaillé. Le rail latéral, lui, y mène toujours directement. */}
+        <button
+          onClick={onOpenActivity}
+          className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 text-left md:col-span-2 lg:hidden"
+        >
+          <Icon name="activity" size={17} stroke={1.7} className="shrink-0 text-accent" />
+          <span className="text-sm leading-snug text-muted">
+            Voir tout le fil d’activité — chaque check-in, jour par jour
+          </span>
+          <Icon name="chevronRight" size={16} stroke={1.8} className="ml-auto shrink-0 text-faint" />
+        </button>
       </div>
     </div>
   );
@@ -423,7 +439,7 @@ function SummaryCard({
   accent?: boolean;
 }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface px-2 py-[14px] text-center">
+    <div className="rounded-2xl border border-line bg-surface px-2 py-3.5 text-center">
       <Icon
         name={icon}
         size={15}
@@ -431,13 +447,13 @@ function SummaryCard({
         className={`mx-auto ${accent ? 'text-accent' : 'text-faint'}`}
       />
       <div
-        className={`mt-1.5 font-mono text-[24px] font-medium leading-none ${
+        className={`mt-1.5 font-mono text-2xl font-medium leading-none ${
           accent ? 'text-accent' : 'text-ink'
         }`}
       >
         {value}
       </div>
-      <div className="mt-1 text-[10.5px] text-muted">{label}</div>
+      <div className="mt-1 text-2xs text-muted">{label}</div>
     </div>
   );
 }

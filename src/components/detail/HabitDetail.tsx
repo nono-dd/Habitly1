@@ -84,7 +84,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
         >
           <Icon name="chevronLeft" size={22} stroke={1.8} />
         </button>
-        <div className="truncate text-[15px] font-medium text-ink">{habit.name}</div>
+        <div className="truncate text-base font-medium text-ink">{habit.name}</div>
         <button
           onClick={() => onEdit(habit)}
           aria-label="Modifier"
@@ -94,9 +94,9 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
         </button>
       </header>
 
-      <div className="px-5 pb-8 pt-[22px]">
+      <div className="px-5 pb-8 pt-5">
         {checkins.error && (
-          <p className="mb-4 rounded-[14px] border border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-2.5 text-[13px] text-ink">
+          <p className="mb-4 rounded-card border border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-2.5 text-sm text-ink">
             {checkins.error}
           </p>
         )}
@@ -109,17 +109,17 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
             <Icon name={habit.icon} size={26} />
           </span>
           <div className="min-w-0">
-            <div className="font-display text-[22px] font-semibold leading-tight tracking-tight text-ink">
+            <div className="font-display text-2xl font-semibold leading-tight tracking-tight text-ink">
               {habit.name}
             </div>
-            <div className="mt-1 text-[13px] text-faint">{describeFrequency(habit.frequency)}</div>
+            <div className="mt-1 text-sm text-faint">{describeFrequency(habit.frequency)}</div>
           </div>
         </div>
 
         {tracking.type === 'QUANTITY' && (
           <button
             onClick={() => setSheetFor(todayKey)}
-            className="mb-[22px] flex w-full items-center justify-between rounded-[18px] border border-line bg-surface p-4 text-left"
+            className="mb-[22px] flex w-full items-center justify-between rounded-card border border-line bg-surface p-4 text-left"
           >
             <div>
               <div className="text-xs text-faint">Aujourd’hui</div>
@@ -140,9 +140,9 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
         </div>
 
         {stats.freezes > 0 && (
-          <div className="mb-[22px] flex items-center gap-3 rounded-[18px] border border-line bg-surface px-4 py-3">
+          <div className="mb-[22px] flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3">
             <Icon name="snowflake" size={17} stroke={1.7} className="shrink-0 text-accent" />
-            <span className="text-[13px] leading-snug text-muted">
+            <span className="text-sm leading-snug text-muted">
               {stats.freezes === 1 ? '1 gel de série en réserve' : `${stats.freezes} gels de série en réserve`}
               {' '}— un jour manqué ne cassera pas ta série.
             </span>
@@ -150,7 +150,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
         )}
 
         {todayLog?.note && (
-          <div className="mb-[22px] rounded-[18px] border border-line bg-surface p-4">
+          <div className="mb-[22px] rounded-card border border-line bg-surface p-4">
             <div className="mb-1.5 flex items-center gap-1.5 text-xs text-faint">
               <Icon name="pen" size={12} stroke={1.7} />
               Note du jour
@@ -159,11 +159,11 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
           </div>
         )}
 
-        <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+        <div className="rounded-card border border-line bg-surface px-4 py-5">
           <div className="mb-3.5 flex items-center justify-between">
             <div className="text-sm font-semibold text-ink">12 derniers mois</div>
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-faint">Moins</span>
+              <span className="text-xs text-faint">Moins</span>
               {([1, 2, 3, 4] as const).map((level) => (
                 <span
                   key={level}
@@ -171,7 +171,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
                   style={{ background: tint(habit.color, INTENSITY_ALPHA[level]) }}
                 />
               ))}
-              <span className="text-[11px] text-faint">Plus</span>
+              <span className="text-xs text-faint">Plus</span>
             </div>
           </div>
 
@@ -181,16 +181,16 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
                 {heatmap.months.map((m) => (
                   <span
                     key={m.key}
-                    className="absolute font-mono text-[10px] text-faint"
+                    className="absolute font-mono text-2xs text-faint"
                     style={{ left: m.left }}
                   >
                     {m.label}
                   </span>
                 ))}
               </div>
-              <div className="flex gap-[3px]">
+              <div className="flex gap-1">
                 {heatmap.weeks.map((wk) => (
-                  <div key={wk.key} className="flex flex-col gap-[3px]">
+                  <div key={wk.key} className="flex flex-col gap-1">
                     {wk.days.map((cell) =>
                       cell.state === 'future' ? (
                         <span
@@ -218,7 +218,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
               </div>
             </div>
           </div>
-          <p className="mt-3 text-[11px] text-faint">
+          <p className="mt-3 text-xs text-faint">
             Touche un jour pour corriger un oubli — la série se recalcule aussitôt.
           </p>
         </div>
@@ -246,13 +246,13 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
 
 function StatCard({ value, label, accent }: { value: number; label: string; accent?: boolean }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface px-3 py-[15px] text-center">
+    <div className="rounded-2xl border border-line bg-surface px-3 py-4 text-center">
       <div
-        className={`font-mono text-[30px] font-medium leading-none ${accent ? 'text-accent' : 'text-ink'}`}
+        className={`font-mono text-3xl font-medium leading-none ${accent ? 'text-accent' : 'text-ink'}`}
       >
         {value}
       </div>
-      <div className="mt-1.5 text-[11px] text-muted">{label}</div>
+      <div className="mt-1.5 text-xs text-muted">{label}</div>
     </div>
   );
 }

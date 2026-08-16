@@ -274,10 +274,10 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
       <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-3.5 pt-6 backdrop-blur-xl">
         <div className="flex items-center justify-between">
           <div>
-            <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
+            <div className="font-mono text-xs uppercase tracking-[0.14em] text-faint">
               {formatTodayLabel(today)}
             </div>
-            <h1 className="mt-0.5 font-display text-[27px] font-semibold tracking-tight text-ink">
+            <h1 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-ink">
               {greeting(today)}
               {profile?.firstName && <>, {profile.firstName}</>}
             </h1>
@@ -294,7 +294,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
           </div>
         </div>
 
-        <div className="mt-4 inline-flex rounded-full border border-line bg-surface p-[3px]">
+        <div className="mt-4 inline-flex rounded-full border border-line bg-surface p-1">
           <SegToggle label="Compact" active={variant === 'compact'} onClick={() => setVariant('compact')} />
           <SegToggle label="Détaillé" active={variant === 'detailed'} onClick={() => setVariant('detailed')} />
         </div>
@@ -314,11 +314,11 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
         )}
       </header>
 
-      <div className="flex flex-col gap-3 px-[18px] pb-7 pt-4">
+      <div className="flex flex-col gap-3 px-5 pb-7 pt-4">
         {checkins.error && (
-          <div className="flex items-center gap-3 rounded-[18px] border border-[#E0709A]/40 bg-[#E0709A]/10 px-[15px] py-3">
+          <div className="flex items-center gap-3 rounded-card border border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-3">
             <Icon name="x" size={17} stroke={1.9} className="shrink-0 text-[#E0709A]" />
-            <span className="text-[13px] leading-snug text-ink">{checkins.error}</span>
+            <span className="text-sm leading-snug text-ink">{checkins.error}</span>
             <button
               onClick={checkins.dismissError}
               aria-label="Masquer l’erreur"
@@ -332,10 +332,10 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
         {backupReminder && (
           <button
             onClick={onOpenSettings}
-            className="flex items-center gap-3 rounded-[18px] border border-line bg-surface px-[15px] py-3 text-left"
+            className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left"
           >
             <Icon name="archive" size={17} stroke={1.7} className="shrink-0 text-accent" />
-            <span className="text-[13px] leading-snug text-muted">
+            <span className="text-sm leading-snug text-muted">
               Pense à exporter une sauvegarde — tes données ne vivent que sur cet appareil.
             </span>
             <Icon name="chevronRight" size={16} stroke={1.8} className="ml-auto shrink-0 text-faint" />
@@ -343,9 +343,9 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
         )}
 
         {!loading && total > 0 && doneCount === total && (
-          <div className="flex items-center gap-3 rounded-[18px] border border-accent/40 bg-accent/10 px-[15px] py-3">
+          <div className="flex items-center gap-3 rounded-card border border-accent/40 bg-accent/10 px-4 py-3">
             <Icon name="sparkles" size={17} stroke={1.7} className="shrink-0 text-accent" />
-            <span className="text-[13px] leading-snug text-ink">
+            <span className="text-sm leading-snug text-ink">
               Journée parfaite — tout est validé. Reviens demain !
             </span>
           </div>
@@ -398,7 +398,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
                   aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                   className={
                     isDragged
-                      ? 'relative z-10 select-none rounded-[20px] shadow-[0_12px_30px_rgba(0,0,0,.5)] ring-1 ring-accent/70'
+                      ? 'relative z-10 select-none rounded-card shadow-[0_12px_30px_rgba(0,0,0,.5)] ring-1 ring-accent/70'
                       : undefined
                   }
                   style={
@@ -416,7 +416,6 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
                       meta={m}
                       onToggle={() => handlePrimaryAction(habit)}
                       onOpen={() => onOpenHabit(habit)}
-                      onOpenNote={() => setSheet({ habit, date: today })}
                     />
                   ) : (
                     <DetailedCard
@@ -435,7 +434,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
         )}
 
         {(displayed?.length ?? 0) >= 2 && (
-          <p className="text-center text-[11px] text-faint">
+          <p className="text-center text-xs text-faint">
             Glisse une carte pour réorganiser — appui long au doigt, Alt + ↑/↓ au clavier.
           </p>
         )}
@@ -470,7 +469,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
 function ProgressRing({ pct, done, total }: { pct: number; done: number; total: number }) {
   return (
     <div
-      className="flex h-[50px] w-[50px] items-center justify-center rounded-full"
+      className="flex h-12 w-12 items-center justify-center rounded-full"
       style={{ background: `conic-gradient(var(--color-accent) ${pct}%, var(--color-line) 0)` }}
     >
       <div className="flex h-10 w-10 items-center justify-center rounded-full bg-frame font-mono text-xs font-medium text-ink">
@@ -486,7 +485,7 @@ function CategoryChip({ label, active, onClick }: { label: string; active: boole
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
         active ? 'border-accent bg-accent/15 text-accent' : 'border-line text-muted hover:text-ink'
       }`}
     >
@@ -500,7 +499,7 @@ function SegToggle({ label, active, onClick }: { label: string; active: boolean;
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors ${
+      className={`rounded-full px-4 py-2 text-xs font-medium transition-colors ${
         active ? 'bg-ink text-frame' : 'text-muted'
       }`}
     >
@@ -532,6 +531,9 @@ function ToggleCircle({
   onClick: () => void;
 }) {
   return (
+    // Zone de 44 px (recommandation Apple HIG, et WCAG 2.5.5 niveau AAA) autour
+    // d'une pastille qui garde sa taille dessinée : c'est le geste le plus répété
+    // de l'app, il doit pardonner un doigt approximatif.
     <button
       onClick={(e) => {
         e.stopPropagation();
@@ -539,7 +541,11 @@ function ToggleCircle({
       }}
       aria-pressed={done}
       aria-label={done ? 'Modifier la saisie' : isQuantity ? 'Ajouter une valeur' : 'Valider'}
-      className="shrink-0"
+      // `-mr-1.5` : la zone de 44 px déborde dans le remplissage de la rangée
+      // plutôt que d'y prendre de la largeur. Rien ne se trouve à droite, donc
+      // aucun risque de tap sur une commande voisine — et la colonne de texte
+      // retrouve les pixels que l'agrandissement lui avait pris.
+      className="-mr-1.5 flex h-11 w-11 shrink-0 items-center justify-center"
     >
       {done ? (
         <span
@@ -569,7 +575,7 @@ function ToggleCircle({
 function RecapCard({ recap, onDismiss }: { recap: WeeklyRecap; onDismiss: () => void }) {
   const delta = recap.deltaPct;
   return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
+    <div className="rounded-card border border-line bg-surface p-4">
       <div className="flex items-center justify-between">
         <div className="text-sm font-semibold text-ink">Ta semaine dernière</div>
         <button
@@ -581,7 +587,7 @@ function RecapCard({ recap, onDismiss }: { recap: WeeklyRecap; onDismiss: () => 
         </button>
       </div>
       <div className="mt-1.5 flex items-baseline gap-2.5">
-        <span className="font-mono text-[26px] font-medium leading-none text-accent">{recap.pct}%</span>
+        <span className="font-mono text-2xl font-medium leading-none text-accent">{recap.pct}%</span>
         {delta !== null && delta !== 0 && (
           <span
             className={`inline-flex items-center gap-0.5 text-xs font-medium ${
@@ -594,7 +600,7 @@ function RecapCard({ recap, onDismiss }: { recap: WeeklyRecap; onDismiss: () => 
           </span>
         )}
       </div>
-      <p className="mt-2 text-[13px] leading-relaxed text-muted">
+      <p className="mt-2 text-sm leading-relaxed text-muted">
         {recap.done} check-in{recap.done > 1 ? 's' : ''} sur {recap.expected} prévu
         {recap.expected > 1 ? 's' : ''}
         {recap.bestHabit && (
@@ -614,7 +620,7 @@ function RecapCard({ recap, onDismiss }: { recap: WeeklyRecap; onDismiss: () => 
 
 function StreakPill({ streak }: { streak: number }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 py-[3px] pl-1.5 pr-2.5 text-accent">
+    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-accent/15 py-1 pl-1.5 pr-2.5 text-accent">
       <Icon name="flame" size={12} stroke={1.9} />
       <span className="font-mono text-xs font-medium">{streak} j</span>
     </span>
@@ -626,7 +632,7 @@ function FreezePill({ count }: { count: number }) {
   return (
     <span
       title={count === 1 ? '1 gel de série en réserve' : `${count} gels de série en réserve`}
-      className="inline-flex items-center gap-1 rounded-full bg-surface-2 py-[3px] pl-1.5 pr-2 text-muted"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-2 py-1 pl-1.5 pr-2 text-muted"
     >
       <Icon name="snowflake" size={12} stroke={1.9} />
       <span className="font-mono text-xs font-medium">{count}</span>
@@ -634,7 +640,13 @@ function FreezePill({ count }: { count: number }) {
   );
 }
 
-/** Bouton discret « note » — n'apparaît que si un log existe déjà pour aujourd'hui. */
+/** Bouton discret « note » — n'apparaît que si un log existe déjà pour aujourd'hui.
+ *
+ *  Le crayon reste dessiné en 14 px : c'est une action secondaire, elle ne doit
+ *  pas peser autant que la validation. Mais la ZONE tappable fait 40 px — à
+ *  14×14 le bouton échouait au critère WCAG 2.2 AA 2.5.8 (24×24 minimum), et
+ *  l'exception d'espacement ne le sauvait pas puisqu'il jouxte la pastille de
+ *  validation. Agrandir la cible sans grossir le dessin : c'est tout le principe. */
 function NoteButton({ onClick }: { onClick: () => void }) {
   return (
     <button
@@ -643,7 +655,7 @@ function NoteButton({ onClick }: { onClick: () => void }) {
         onClick();
       }}
       aria-label="Ajouter une note"
-      className="shrink-0 text-faint hover:text-muted"
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint hover:text-muted"
     >
       <Icon name="pen" size={14} stroke={1.7} />
     </button>
@@ -655,13 +667,11 @@ function CompactRow({
   meta,
   onToggle,
   onOpen,
-  onOpenNote,
 }: {
   habit: Habit;
   meta: HabitMeta;
   onToggle: () => void;
   onOpen: () => void;
-  onOpenNote: () => void;
 }) {
   const tracking = trackingOf(habit);
   const isQuantity = tracking.type === 'QUANTITY';
@@ -671,27 +681,39 @@ function CompactRow({
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={onActivateKey(onOpen)}
-      className="flex cursor-pointer items-center gap-3.5 rounded-[18px] border border-line bg-surface px-[15px] py-[13px]"
+      className="flex cursor-pointer items-center gap-3.5 rounded-card border border-line bg-surface px-4 py-3"
     >
       <IconChip habit={habit} size={40} />
       <div className="min-w-0 flex-1">
-        <div className="text-[15px] font-medium text-ink">{habit.name}</div>
-        <div className="mt-1.5 flex items-center gap-2">
+        <div className="truncate text-base font-medium text-ink">{habit.name}</div>
+        {/* Ligne de méta tenue sur UNE ligne : les pastilles gardent leur largeur
+            (`shrink-0`), seule la fréquence cède et se tronque. Sans ça, les
+            commandes de droite (crayon + validation) rognent la colonne au point
+            de faire passer « Tous les jours » sur trois lignes — les rangées
+            deviennent alors inégales et la liste illisible. */}
+        <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
           {meta.streak > 0 ? (
             <StreakPill streak={meta.streak} />
           ) : (
-            <span className="text-xs text-faint">Aucune série</span>
+            <span className="shrink-0 text-xs text-faint">Aucune série</span>
           )}
           {meta.freezes > 0 && <FreezePill count={meta.freezes} />}
-          <span className="text-xs text-faint">·</span>
+          <span className="shrink-0 text-xs text-faint">·</span>
           {isQuantity && meta.todayLog?.value ? (
-            <span className="font-mono text-xs text-muted">{formatProgress(habit, meta.todayLog.value)}</span>
+            <span className="truncate font-mono text-xs text-muted">
+              {formatProgress(habit, meta.todayLog.value)}
+            </span>
           ) : (
-            <span className="text-xs text-faint">{describeFrequency(habit.frequency)}</span>
+            <span className="truncate text-xs text-faint">{describeFrequency(habit.frequency)}</span>
           )}
         </div>
       </div>
-      {!isQuantity && meta.done && <NoteButton onClick={onOpenNote} />}
+      {/* Pas de bouton « note » ici, à la différence de la carte détaillée.
+          Une rangée compacte de 375 px n'a pas la largeur pour deux commandes :
+          avec les zones tappables conformes (40 et 44 px), la colonne de texte
+          tombait à « Tous les jo… ». La vue compacte sert la densité et la
+          validation en un tap ; la note reste accessible dans la vue détaillée
+          et sur la fiche de l'habitude, à un tap sur la rangée. */}
       <ToggleCircle done={meta.done} size={32} isQuantity={isQuantity} onClick={onToggle} />
     </div>
   );
@@ -721,7 +743,7 @@ function DetailedCard({
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={onActivateKey(onOpen)}
-      className="flex cursor-pointer flex-col gap-3 rounded-[20px] border border-line bg-surface px-[17px] pb-[15px] pt-[17px]"
+      className="flex cursor-pointer flex-col gap-3 rounded-card border border-line bg-surface px-4 pb-4 pt-4"
     >
       <div className="flex items-center justify-between">
         <div className="flex min-w-0 items-center gap-3">
@@ -741,7 +763,7 @@ function DetailedCard({
         {meta.streak > 0 ? (
           <div className="flex items-baseline gap-1.5">
             <Icon name="flame" size={16} stroke={1.9} color="#7C8BFF" className="self-center" />
-            <span className="font-mono text-[26px] font-medium leading-none text-accent">
+            <span className="font-mono text-2xl font-medium leading-none text-accent">
               {meta.streak}
             </span>
             <span className="text-xs text-muted">jours de suite</span>
@@ -752,7 +774,7 @@ function DetailedCard({
             )}
           </div>
         ) : (
-          <span className="text-[13px] text-faint">Commence aujourd’hui</span>
+          <span className="text-sm text-faint">Commence aujourd’hui</span>
         )}
         {isQuantity && meta.todayLog?.value && (
           <span className="font-mono text-xs text-muted">{formatProgress(habit, meta.todayLog.value)}</span>
@@ -794,12 +816,12 @@ function WeekRow({
           className="flex flex-col items-center gap-1"
         >
           <span
-            className={`font-mono text-[9.5px] uppercase ${day.isToday ? 'text-ink' : 'text-faint'}`}
+            className={`font-mono text-2xs uppercase ${day.isToday ? 'text-ink' : 'text-faint'}`}
           >
             {day.label}
           </span>
           <span
-            className="flex h-[26px] w-[26px] items-center justify-center rounded-full border transition-colors"
+            className="flex h-7 w-7 items-center justify-center rounded-full border transition-colors"
             style={
               day.complete
                 ? { background: habit.color, borderColor: habit.color, color: '#0F1115' }
@@ -823,9 +845,9 @@ function WeekRow({
  *  provoquer de scroll horizontal — seule la densité des cellules varie. */
 function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
   return (
-    <div className="flex gap-[2px]">
+    <div className="flex gap-0.5">
       {heatmap.weeks.map((week) => (
-        <div key={week.key} className="flex flex-1 flex-col gap-[2px]">
+        <div key={week.key} className="flex flex-1 flex-col gap-0.5">
           {week.days.map((cell) => (
             <span
               key={cell.key}
@@ -852,13 +874,17 @@ function HabitListSkeleton() {
       {[0, 1, 2].map((i) => (
         <div
           key={i}
-          className="flex items-center gap-3.5 rounded-[18px] border border-line bg-surface px-[15px] py-[13px]"
+          className="flex items-center gap-3.5 rounded-card border border-line bg-surface px-4 py-3"
         >
-          <Skeleton className="h-10 w-10 rounded-xl" />
-          {/* 23 + 6 + 22 = 51 px, la hauteur exacte du bloc nom + série. */}
+          <Skeleton className="h-10 w-10 rounded-chip" />
+          {/* 24 + 6 + 24 = 54 px, la hauteur exacte du bloc nom + série depuis le
+              passage à l'échelle typographique (nom en `text-base`, ligne de méta
+              en `text-xs` dans des pastilles). Ces trois nombres doivent suivre
+              `CompactRow` : c'est ce qui empêche la liste de sauter à l'arrivée
+              des données. */}
           <div className="min-w-0 flex-1">
-            <Skeleton className="h-[23px] w-1/2" />
-            <Skeleton className="mt-1.5 h-[22px] w-2/3" />
+            <Skeleton className="h-6 w-1/2" />
+            <Skeleton className="mt-1.5 h-6 w-2/3" />
           </div>
           <Skeleton className="h-8 w-8 rounded-full" />
         </div>
@@ -869,7 +895,7 @@ function HabitListSkeleton() {
 
 function EmptyToday({ hasHabits }: { hasHabits: boolean }) {
   return (
-    <div className="rounded-[18px] border border-dashed border-line py-12 text-center text-sm text-faint">
+    <div className="rounded-card border border-dashed border-line py-12 text-center text-sm text-faint">
       {hasHabits ? 'Rien de prévu aujourd’hui. 🎉' : 'Aucune habitude. Touche + pour commencer.'}
     </div>
   );
@@ -896,7 +922,7 @@ function ArchivedSection() {
         archived.map((habit) => (
           <div
             key={habit.id}
-            className="flex items-center gap-3.5 rounded-[18px] border border-line bg-surface/60 px-[15px] py-[11px] opacity-70"
+            className="flex items-center gap-3.5 rounded-card border border-line bg-surface/60 px-4 py-3 opacity-70"
           >
             <IconChip habit={habit} size={36} />
             <div className="min-w-0 flex-1">

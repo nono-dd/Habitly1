@@ -48,14 +48,14 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
 
   return (
     <div className="flex min-h-full flex-col justify-center px-7 py-10">
-      <span className="mb-6 flex h-16 w-16 items-center justify-center self-center rounded-[22px] bg-accent/15 text-accent">
+      <span className="mb-6 flex h-16 w-16 items-center justify-center self-center rounded-sheet bg-accent/15 text-accent">
         <Icon name="flame" size={30} stroke={1.6} />
       </span>
 
-      <h1 className="text-center font-display text-[28px] font-semibold tracking-tight text-ink">
+      <h1 className="text-center font-display text-2xl font-semibold tracking-tight text-ink">
         Bienvenue
       </h1>
-      <p className="mt-2 text-center text-[14px] leading-relaxed text-muted">
+      <p className="mt-2 text-center text-sm leading-relaxed text-muted">
         Fais connaissance avec ton tracker : dis-nous qui tu es, et on s'occupe du reste.
       </p>
 
@@ -67,7 +67,7 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
             maxLength={NAME_MAX_LENGTH}
             onChange={(e) => setFirstName(e.target.value)}
             placeholder="ex. Alex"
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint focus:border-accent"
+            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint focus:border-accent"
           />
           {firstName.trim() !== '' && !firstNameValid && (
             <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
@@ -80,7 +80,7 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
             maxLength={NAME_MAX_LENGTH}
             onChange={(e) => setLastName(e.target.value)}
             placeholder="ex. Durand"
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint focus:border-accent"
+            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint focus:border-accent"
           />
           {lastName.trim() !== '' && !lastNameValid && (
             <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
@@ -94,7 +94,7 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
             min={MIN_BIRTH_DATE}
             max={todayKey}
             onChange={(e) => setBirthDate(e.target.value)}
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-[15px] text-ink outline-none [color-scheme:dark] focus:border-accent"
+            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none [color-scheme:dark] focus:border-accent"
           />
           {!birthDateValid && (
             <FieldError>Entre le 01/01/1900 et aujourd’hui.</FieldError>
@@ -104,11 +104,11 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
         <button
           type="submit"
           disabled={!canSubmit}
-          className="mt-3 rounded-2xl bg-accent py-3.5 text-[15px] font-semibold text-frame transition-opacity disabled:opacity-40"
+          className="mt-3 rounded-2xl bg-accent py-3.5 text-base font-semibold text-frame transition-opacity disabled:opacity-40"
         >
           C'est parti
         </button>
-        <p className="text-center text-[12px] leading-relaxed text-faint">
+        <p className="text-center text-xs leading-relaxed text-faint">
           Tout reste sur cet appareil — aucune donnée n'est envoyée nulle part.
         </p>
       </form>
@@ -117,7 +117,7 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
 }
 
 function FieldError({ children }: { children: React.ReactNode }) {
-  return <p className="mt-1.5 text-[12px] text-[#E0709A]">{children}</p>;
+  return <p className="mt-1.5 text-xs text-[#E0709A]">{children}</p>;
 }
 
 function Field({
@@ -133,10 +133,10 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="mb-1.5 flex items-baseline gap-2 text-[13px] font-medium text-ink">
+      <span className="mb-1.5 flex items-baseline gap-2 text-sm font-medium text-ink">
         {label}
         {required && <span className="text-accent">*</span>}
-        {hint && <span className="text-[11px] font-normal text-faint">{hint}</span>}
+        {hint && <span className="text-xs font-normal text-faint">{hint}</span>}
       </span>
       {children}
     </label>

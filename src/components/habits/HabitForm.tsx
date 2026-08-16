@@ -142,23 +142,23 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
         >
           <Icon name="chevronLeft" size={22} stroke={1.8} />
         </button>
-        <div className="text-[15px] font-medium text-ink">
+        <div className="text-base font-medium text-ink">
           {habit ? 'Modifier l’habitude' : 'Nouvelle habitude'}
         </div>
         <button
           onClick={handleSubmit}
           aria-disabled={!canSubmit}
-          className={`px-2.5 py-2 text-[13px] font-semibold text-accent ${canSubmit ? '' : 'opacity-40'}`}
+          className={`px-2.5 py-2 text-sm font-semibold text-accent ${canSubmit ? '' : 'opacity-40'}`}
         >
           Enregistrer
         </button>
       </header>
 
-      <div className="flex flex-col gap-[22px] px-5 pb-8 pt-[22px]">
+      <div className="flex flex-col gap-5 px-5 pb-8 pt-5">
         {/* Aperçu live */}
-        <div className="flex items-center gap-3.5 rounded-[18px] border border-line bg-surface p-4">
+        <div className="flex items-center gap-3.5 rounded-card border border-line bg-surface p-4">
           <span
-            className="flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-[15px]"
+            className="flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-card"
             style={{ background: tint(color), color }}
           >
             <Icon name={icon} size={24} />
@@ -188,7 +188,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
             autoFocus
             aria-invalid={nameMissing}
             aria-describedby={nameMissing ? 'habit-nom-erreur' : undefined}
-            className={`w-full rounded-xl border bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint ${
+            className={`w-full rounded-xl border bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint ${
               nameMissing ? 'border-[#E0709A]' : 'border-line focus:border-accent'
             }`}
           />
@@ -248,7 +248,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
 
         {/* Fréquence */}
         <Field label="Fréquence">
-          <div className="mb-3.5 flex rounded-xl border border-line bg-surface p-[3px]">
+          <div className="mb-3.5 flex rounded-xl border border-line bg-surface p-1">
             <SegItem label="Tous les jours" active={!isCustom} onClick={() => setFreqType('DAILY')} />
             <SegItem label="Jours précis" active={isCustom} onClick={() => setFreqType('SPECIFIC_DAYS')} />
           </div>
@@ -262,7 +262,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
                     type="button"
                     onClick={() => toggleDay(day)}
                     aria-pressed={selected}
-                    className="flex aspect-square max-w-[44px] flex-1 items-center justify-center rounded-[11px] border text-[13px] font-medium transition-colors"
+                    className="flex aspect-square max-w-[44px] flex-1 items-center justify-center rounded-chip border text-sm font-medium transition-colors"
                     style={{
                       color: selected ? 'var(--color-frame)' : 'var(--color-muted)',
                       background: selected ? 'var(--color-accent)' : 'var(--color-surface)',
@@ -282,14 +282,14 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
 
         {/* Type de suivi */}
         <Field label="Type de suivi">
-          <div className="mb-3.5 flex rounded-xl border border-line bg-surface p-[3px]">
+          <div className="mb-3.5 flex rounded-xl border border-line bg-surface p-1">
             <SegItem label="Fait / pas fait" active={!isQuantity} onClick={() => setTrackingType('BOOLEAN')} />
             <SegItem label="Valeur chiffrée" active={isQuantity} onClick={() => setTrackingType('QUANTITY')} />
           </div>
 
           {isQuantity && (
             <div className="flex flex-col gap-3.5">
-              <div className="flex rounded-xl border border-line bg-surface p-[3px]">
+              <div className="flex rounded-xl border border-line bg-surface p-1">
                 <SegItem
                   label="Saisie manuelle"
                   active={inputMode === 'manual'}
@@ -333,7 +333,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
                 {isTimer && (
                   <div className="w-36 shrink-0">
                     <span className="mb-1.5 block text-xs text-faint">Unité du chrono</span>
-                    <div className="flex rounded-xl border border-line bg-surface p-[3px]">
+                    <div className="flex rounded-xl border border-line bg-surface p-1">
                       <SegItem label="min" active={timerUnit === 'min'} onClick={() => setTimerUnit('min')} />
                       <SegItem label="sec" active={timerUnit === 's'} onClick={() => setTimerUnit('s')} />
                     </div>
@@ -406,7 +406,7 @@ export function HabitForm({ habit, onSubmit, onArchive, onDelete, onCancel }: Ha
               <span className="text-xs text-faint">Aucun rappel</span>
             )}
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-faint">
+          <p className="mt-2 text-xs leading-relaxed text-faint">
             Notification à l’heure choisie si l’app est ouverte et l’habitude pas encore faite
             (pas de serveur : rien ne peut partir appli fermée).
           </p>
@@ -478,7 +478,7 @@ function Field({
   htmlFor?: string;
   children: React.ReactNode;
 }) {
-  const style = 'mb-2.5 block text-[12.5px] font-semibold text-muted';
+  const style = 'mb-2.5 block text-xs font-semibold text-muted';
   if (htmlFor) {
     return (
       <div>
@@ -506,7 +506,7 @@ function SegItem({ label, active, onClick }: { label: string; active: boolean; o
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`flex-1 rounded-[9px] py-2.5 text-center text-[13px] font-medium transition-colors ${
+      className={`flex-1 rounded-chip py-2.5 text-center text-sm font-medium transition-colors ${
         active ? 'bg-accent text-frame' : 'text-muted'
       }`}
     >

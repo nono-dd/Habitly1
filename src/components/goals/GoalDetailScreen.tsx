@@ -71,7 +71,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
         >
           <Icon name="chevronLeft" size={22} stroke={1.8} />
         </button>
-        <div className="truncate text-[15px] font-medium text-ink">{goal.title}</div>
+        <div className="truncate text-base font-medium text-ink">{goal.title}</div>
         <button
           onClick={() => onEdit(goal)}
           aria-label="Modifier"
@@ -81,10 +81,10 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
         </button>
       </header>
 
-      <div className="flex flex-col gap-[18px] px-5 pb-8 pt-[22px]">
-        <div className="rounded-[18px] border border-line bg-surface p-4">
+      <div className="flex flex-col gap-5 px-5 pb-8 pt-5">
+        <div className="rounded-card border border-line bg-surface p-4">
           <div className="flex items-center justify-between">
-            <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">
+            <span className="rounded-full border border-line px-2 py-0.5 text-xs text-muted">
               {PRIORITY_LABEL[goal.priority]}
             </span>
             <span className="text-xs text-muted">{STATUS_LABEL[goal.status]}</span>
@@ -103,7 +103,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
         </div>
 
         {goal.tracking.type === 'MILESTONES' ? (
-          <div className="rounded-[18px] border border-line bg-surface p-4">
+          <div className="rounded-card border border-line bg-surface p-4">
             <div className="mb-2 text-sm font-semibold text-ink">Progression</div>
             <div className="h-2.5 overflow-hidden rounded-full bg-[#23262E]">
               <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
@@ -122,7 +122,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
         )}
 
         {goal.tracking.type === 'QUALITATIVE' && (
-          <div className="rounded-[18px] border border-line bg-surface p-4">
+          <div className="rounded-card border border-line bg-surface p-4">
             <div className="text-sm font-semibold text-ink">Habitude liée</div>
             {linkedHabit ? (
               <div className="mt-3 flex items-center gap-3">
@@ -145,7 +145,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
           </div>
         )}
 
-        <div className="rounded-[18px] border border-line bg-surface p-4">
+        <div className="rounded-card border border-line bg-surface p-4">
           <div className="flex items-center justify-between">
             <div className="text-sm font-semibold text-ink">Révisions</div>
             <button onClick={() => setReviewOpen(true)} className="text-xs font-medium text-accent">
@@ -198,15 +198,15 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
 
 function StatCard({ value, label, accent, danger }: { value: string; label: string; accent?: boolean; danger?: boolean }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface px-2.5 py-[15px] text-center">
+    <div className="rounded-2xl border border-line bg-surface px-2.5 py-4 text-center">
       <div
-        className={`truncate font-mono text-[17px] font-medium leading-none ${
+        className={`truncate font-mono text-lg font-medium leading-none ${
           danger ? 'text-[#E0709A]' : accent ? 'text-accent' : 'text-ink'
         }`}
       >
         {value}
       </div>
-      <div className="mt-1.5 text-[11px] text-muted">{label}</div>
+      <div className="mt-1.5 text-xs text-muted">{label}</div>
     </div>
   );
 }
@@ -220,7 +220,7 @@ function QuantitativeChart({
 }) {
   const data = [...measurements].sort((a, b) => (a.date < b.date ? -1 : 1));
   return (
-    <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+    <div className="rounded-card border border-line bg-surface px-4 py-5">
       <div className="mb-3 text-sm font-semibold text-ink">Évolution</div>
       {/* Le conteneur dimensionné reste toujours monté (même vide) : si on ne le
           monte qu'au moment où `data` devient non vide, ResponsiveContainer mesure
@@ -264,7 +264,7 @@ function QualitativeChart({
 }) {
   const points = qualitativeWeeklySeries(goal, habit, logs, today);
   return (
-    <div className="rounded-[18px] border border-line bg-surface px-4 py-[18px]">
+    <div className="rounded-card border border-line bg-surface px-4 py-5">
       <div className="mb-3 text-sm font-semibold text-ink">Évolution hebdomadaire</div>
       <div className="flex h-[160px] items-center justify-center">
         {points.length === 0 ? (
@@ -300,7 +300,7 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
   }
 
   return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
+    <div className="rounded-card border border-line bg-surface p-4">
       <div className="mb-3 text-sm font-semibold text-ink">Jalons</div>
       {milestones.length === 0 ? (
         <p className="mb-3 text-xs text-faint">Aucun jalon pour l’instant.</p>
@@ -390,7 +390,7 @@ function MeasurementSection({ goalId, unit }: { goalId: string; unit: string }) 
   }
 
   return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
+    <div className="rounded-card border border-line bg-surface p-4">
       <div className="mb-3 text-sm font-semibold text-ink">Ajouter un relevé</div>
       <div className="flex gap-2">
         <input

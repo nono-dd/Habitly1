@@ -32,16 +32,16 @@ export function SideNav({
           <Icon name="flame" size={19} stroke={1.9} />
         </span>
         <div className="min-w-0">
-          <div className="truncate font-display text-[15px] font-semibold tracking-tight text-ink">
+          <div className="truncate font-display text-base font-semibold tracking-tight text-ink">
             Suivi d’habitudes
           </div>
-          {firstName && <div className="truncate text-[11.5px] text-faint">{firstName}</div>}
+          {firstName && <div className="truncate text-xs text-faint">{firstName}</div>}
         </div>
       </div>
 
       <button
         onClick={onCreate}
-        className="mt-6 flex items-center justify-center gap-2 rounded-xl bg-accent py-2.5 text-[13.5px] font-medium text-frame transition-opacity hover:opacity-90"
+        className="mt-6 flex items-center justify-center gap-2 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame transition-opacity hover:opacity-90"
       >
         <Icon name="plus" size={17} stroke={2} />
         {current === 'goals' ? 'Nouvel objectif' : 'Nouvelle habitude'}
@@ -85,7 +85,7 @@ function SideItem({
     <button
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      className={`flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-[13.5px] font-medium transition-colors ${
+      className={`flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-sm font-medium transition-colors ${
         active ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-surface hover:text-ink'
       }`}
     >

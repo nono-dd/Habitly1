@@ -119,17 +119,17 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
         >
           <Icon name="chevronLeft" size={22} stroke={1.8} />
         </button>
-        <div className="text-[15px] font-medium text-ink">{goal ? 'Modifier l’objectif' : 'Nouvel objectif'}</div>
+        <div className="text-base font-medium text-ink">{goal ? 'Modifier l’objectif' : 'Nouvel objectif'}</div>
         <button
           onClick={handleSubmit}
           aria-disabled={!canSubmit}
-          className={`px-2.5 py-2 text-[13px] font-semibold text-accent ${canSubmit ? '' : 'opacity-40'}`}
+          className={`px-2.5 py-2 text-sm font-semibold text-accent ${canSubmit ? '' : 'opacity-40'}`}
         >
           Enregistrer
         </button>
       </header>
 
-      <div className="flex flex-col gap-[22px] px-5 pb-8 pt-[22px]">
+      <div className="flex flex-col gap-5 px-5 pb-8 pt-5">
         <Field label="Titre" htmlFor="objectif-titre">
           <input
             id="objectif-titre"
@@ -141,7 +141,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
             autoFocus
             aria-invalid={titleMissing}
             aria-describedby={titleMissing ? 'objectif-titre-erreur' : undefined}
-            className={`w-full rounded-xl border bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint ${
+            className={`w-full rounded-xl border bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint ${
               titleMissing ? 'border-[#E0709A]' : 'border-line focus:border-accent'
             }`}
           />
@@ -230,7 +230,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
               <span className="text-faint">(fixé à la création)</span>
             </div>
           ) : (
-            <div className="flex rounded-xl border border-line bg-surface p-[3px]">
+            <div className="flex rounded-xl border border-line bg-surface p-1">
               <SegItem
                 label="Étapes"
                 active={trackingType === 'MILESTONES'}
@@ -381,7 +381,7 @@ function Field({
   htmlFor?: string;
   children: React.ReactNode;
 }) {
-  const style = 'mb-2.5 block text-[12.5px] font-semibold text-muted';
+  const style = 'mb-2.5 block text-xs font-semibold text-muted';
   if (htmlFor) {
     return (
       <div>
@@ -409,7 +409,7 @@ function SegItem({ label, active, onClick }: { label: string; active: boolean; o
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`flex-1 rounded-[9px] py-2.5 text-center text-[13px] font-medium transition-colors ${
+      className={`flex-1 rounded-chip py-2.5 text-center text-sm font-medium transition-colors ${
         active ? 'bg-accent text-frame' : 'text-muted'
       }`}
     >

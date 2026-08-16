@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import { ouvrir, allerA } from './app.ts';
 
 /**
  * Invariants de mise en page, mesurés dans un vrai navigateur.
@@ -25,57 +26,53 @@ const TAILLES = [
   { nom: 'grand écran', width: 1920, height: 1080 },
 ] as const;
 
-/** Assez d'habitudes pour dépasser la hauteur de n'importe quel écran testé. */
-const HABITUDES = Array.from({ length: 12 }, (_, i) => ({
-  id: `h${i}`,
-  name: `Habitude ${i + 1}`,
-  icon: 'sun',
-  color: '#7C8BFF',
-  frequency: { type: 'DAILY' },
-  tracking: { type: 'BOOLEAN' },
-  createdAt: '2026-01-01T00:00:00.000Z',
-  archived: false,
-  order: i,
-  activeTimerStartedAt: null,
-}));
+test.describe('barre de navigation du bas', () => {
+  // La taille la plus contrainte : c'est là que les libellés débordent d'abord.
+  test.use({ viewport: { width: 320, height: 568 } });
 
-/**
- * Ouvre l'app avec un profil et des habitudes.
- *
- * Le profil passe par `localStorage` (c'est là qu'il vit) pour sauter l'écran de
- * bienvenue. Les habitudes sont écrites dans IndexedDB APRÈS un premier
- * chargement : c'est Dexie qui crée la base et ses index au démarrage, les
- * recréer à la main ici reviendrait à dupliquer le schéma et à le laisser
- * dériver.
- */
-async function ouvrir(page: Page) {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      'habit-tracker:profile',
-      JSON.stringify({ firstName: 'Test', lastName: 'Local' }),
-    );
+  test('les libellés tiennent dans leur bouton', async ({ page }) => {
+    await ouvrir(page);
+
+    const mesures = await page.evaluate(() => {
+      const barre = [...document.querySelectorAll('nav')].find(
+        (n) => n.getBoundingClientRect().height > 0,
+      )!;
+      return [...barre.querySelectorAll('button')].map((b) => {
+        const libellé = b.querySelector('span:last-child');
+        const rb = b.getBoundingClientRect();
+        const rl = libellé?.getBoundingClientRect();
+        return {
+          texte: b.textContent?.trim() || b.getAttribute('aria-label'),
+          bouton: Math.round(rb.width),
+          hauteur: Math.round(rb.height),
+          texteLarge: rl ? Math.round(rl.width) : 0,
+        };
+      });
+    });
+
+    // Un libellé aussi large que son bouton est à l'exacte limite du
+    // débordement : c'était le cas d'« Aujourd'hui » à six destinations.
+    for (const m of mesures) {
+      expect(m.texteLarge, `libellé « ${m.texte} » trop large pour son bouton`).toBeLessThan(
+        m.bouton - 4,
+      );
+    }
+
+    // Le bouton de création doit rester confortable (Apple HIG : 44 px).
+    const création = mesures.find((m) => m.texte?.startsWith('Nouvel'))!;
+    expect(création.hauteur).toBeGreaterThanOrEqual(44);
   });
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Bonjour/ })).toBeVisible();
 
-  await page.evaluate(async (habitudes) => {
-    const base = await new Promise<IDBDatabase>((res, rej) => {
-      const r = indexedDB.open('habit-tracker');
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
-    });
-    const tx = base.transaction('habits', 'readwrite');
-    for (const h of habitudes) tx.objectStore('habits').put(h);
-    await new Promise((res, rej) => {
-      tx.oncomplete = res;
-      tx.onerror = () => rej(tx.error);
-    });
-    base.close();
-  }, HABITUDES);
+  test('« Activité » reste atteignable malgré son retrait de la barre', async ({ page }) => {
+    await ouvrir(page);
+    await expect(
+      page.getByRole('navigation').getByRole('button', { name: 'Activité', exact: true }),
+    ).toHaveCount(0);
 
-  await page.reload();
-  await expect(page.getByText('Habitude 12')).toBeVisible();
-}
+    await allerA(page, 'Activité');
+    await expect(page.getByRole('heading', { name: 'Activité' })).toBeVisible();
+  });
+});
 
 for (const taille of TAILLES) {
   test(`${taille.nom} (${taille.width}×${taille.height}) : plein écran, un seul défilement`, async ({

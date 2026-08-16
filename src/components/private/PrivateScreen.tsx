@@ -108,7 +108,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
         >
           <Icon name="chevronLeft" size={22} stroke={1.8} />
         </button>
-        <div className="text-[15px] font-medium text-ink">Notes</div>
+        <div className="text-base font-medium text-ink">Notes</div>
         <button
           onClick={lock}
           aria-label="Verrouiller"
@@ -119,7 +119,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
       </header>
 
       <div className="px-5 pt-4">
-        <div className="inline-flex rounded-full border border-line bg-surface p-[3px]">
+        <div className="inline-flex rounded-full border border-line bg-surface p-1">
           <SegToggle label="Habitudes" active={view === 'habits'} onClick={() => setView('habits')} />
           <SegToggle label="Journal" active={view === 'journal'} onClick={() => setView('journal')} />
         </div>
@@ -130,7 +130,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
           {habits === undefined ? (
             <p className="py-10 text-center text-sm text-faint">Chargement…</p>
           ) : habits.length === 0 ? (
-            <div className="rounded-[18px] border border-dashed border-line py-12 text-center text-sm text-faint">
+            <div className="rounded-card border border-dashed border-line py-12 text-center text-sm text-faint">
               Aucune habitude ici pour l'instant.
             </div>
           ) : (
@@ -179,9 +179,9 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
       )}
 
       <div className="px-5 pb-8">
-        <div className="rounded-[18px] border border-line bg-surface p-4">
+        <div className="rounded-card border border-line bg-surface p-4">
           <div className="text-sm font-semibold text-ink">Exporter cette section</div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+          <p className="mt-1.5 text-sm leading-relaxed text-faint">
             Fichier séparé de tes exports habituels, toujours chiffré avec ce mot
             de passe.
           </p>
@@ -195,7 +195,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
             {exportAction.busy ? 'Export en cours…' : 'Exporter'}
           </button>
           {exportAction.error && (
-            <p className="mt-3 text-[13px] text-[#E0709A]">{exportAction.error}</p>
+            <p className="mt-3 text-sm text-[#E0709A]">{exportAction.error}</p>
           )}
         </div>
       </div>
@@ -248,7 +248,7 @@ function PrivateHabitRow({
       tabIndex={0}
       onClick={onEdit}
       onKeyDown={onActivateKey(onEdit)}
-      className="flex cursor-pointer items-center gap-3.5 rounded-[18px] border border-line bg-surface px-[15px] py-[13px]"
+      className="flex cursor-pointer items-center gap-3.5 rounded-card border border-line bg-surface px-4 py-3"
     >
       <span
         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
@@ -257,10 +257,10 @@ function PrivateHabitRow({
         <Icon name={habit.icon} size={20} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="text-[15px] font-medium text-ink">{habit.name}</div>
+        <div className="text-base font-medium text-ink">{habit.name}</div>
         <div className="mt-1.5 flex items-center gap-2">
           {streak > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 py-[3px] pl-1.5 pr-2.5 text-accent">
+            <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 py-1 pl-1.5 pr-2.5 text-accent">
               <Icon name="flame" size={12} stroke={1.9} />
               <span className="font-mono text-xs font-medium">{streak} j</span>
             </span>
@@ -317,7 +317,7 @@ function SegToggle({ label, active, onClick }: { label: string; active: boolean;
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors ${
+      className={`rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
         active ? 'bg-ink text-frame' : 'text-muted'
       }`}
     >
@@ -341,7 +341,7 @@ function ArchivedList({ habits }: { habits: Habit[] }) {
         habits.map((habit) => (
           <div
             key={habit.id}
-            className="flex items-center gap-3.5 rounded-[18px] border border-line bg-surface/60 px-[15px] py-[11px] opacity-70"
+            className="flex items-center gap-3.5 rounded-card border border-line bg-surface/60 px-4 py-3 opacity-70"
           >
             <span
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
