@@ -45,5 +45,4 @@ test('la typographie tient sans réseau', async ({ page, context }) => {
   });
 
   expect(new Set(policesChargées)).toContain('DM Sans');
-  expect(new Set(policesChargées)).toContain('Space Grotesk');
 });

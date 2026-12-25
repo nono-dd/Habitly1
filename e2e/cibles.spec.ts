@@ -19,12 +19,17 @@ const MINIMUM_AA = 24;
 
 const ÉCRANS = ['Aujourd’hui', 'Stats', 'Objectifs', 'Réussites', 'Activité'] as const;
 
-test.use({ viewport: { width: 375, height: 812 } });
+// La tablette est tactile elle aussi, et l'accueil y devient un tableau serré.
+const TAILLES = [
+  { nom: 'téléphone', width: 375, height: 812 },
+  { nom: 'tablette', width: 820, height: 1180 },
+] as const;
 
-for (const onglet of ÉCRANS) {
-  test(`${onglet} : aucune cible sous ${MINIMUM_AA} px sans l'espacement requis`, async ({
+for (const { nom, width, height } of TAILLES) for (const onglet of ÉCRANS) {
+  test(`${nom}, ${onglet} : aucune cible sous ${MINIMUM_AA} px sans l'espacement requis`, async ({
     page,
   }) => {
+    await page.setViewportSize({ width, height });
     await ouvrir(page);
     if (onglet !== 'Aujourd’hui') await allerA(page, onglet);
 

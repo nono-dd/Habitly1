@@ -12,7 +12,7 @@ import { expect, type Page } from '@playwright/test';
 export const AUJOURD_HUI = '2026-08-12';
 
 /** Assez d'habitudes pour dépasser la hauteur de n'importe quel écran testé. */
-export const HABITUDES = Array.from({ length: 12 }, (_, i) => ({
+export const HABITUDES = Array.from({ length: 24 }, (_, i) => ({
   id: `h${i}`,
   name: `Habitude ${i + 1}`,
   icon: ['sun', 'book', 'droplet', 'flame'][i % 4],
@@ -35,7 +35,7 @@ export const HABITUDES = Array.from({ length: 12 }, (_, i) => ({
  */
 export const LOGS = HABITUDES.flatMap((h, index) => {
   const validéeAujourdHui = index < 2;
-  const jours = 5 + index * 3; // 5, 8, 11… jours consécutifs
+  const jours = 5 + (index % 12) * 3; // 5, 8, 11… jours consécutifs
   return Array.from({ length: jours }, (_, j) => {
     const d = new Date(`${AUJOURD_HUI}T12:00:00Z`);
     d.setUTCDate(d.getUTCDate() - (validéeAujourdHui ? j : j + 1));
@@ -105,7 +105,7 @@ export async function ouvrir(page: Page) {
   );
 
   await page.reload();
-  await expect(page.getByText('Habitude 12')).toBeVisible();
+  await expect(page.getByText('Habitude 24')).toBeVisible();
 
   /* Le récap hebdomadaire dépend d'une requête distincte de celle de la liste :
      il peut donc se monter après elle. On attend qu'il soit là avant de mesurer
@@ -120,11 +120,10 @@ export async function ouvrir(page: Page) {
 }
 
 /**
- * Attend que les trois familles soient réellement posées.
+ * Attend que la police soit réellement posée.
  *
- * Indispensable avant toute comparaison visuelle : les polices viennent d'un CDN
- * tiers (cf. index.html), leur instant d'arrivée varie donc d'une exécution à
- * l'autre. Avec la police de repli, un texte gagne quelques pixels de large et
+ * Indispensable avant toute comparaison visuelle : la police se charge après la page,
+ * son instant d'arrivée varie donc d'une exécution à l'autre. Avec la police de repli, un texte gagne quelques pixels de large et
  * peut passer à la ligne — décalant tout ce qui suit. Constaté : 20 px d'écart
  * sur l'accueil selon que le récap tenait sur une ligne ou deux.
  *

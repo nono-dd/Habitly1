@@ -145,6 +145,6 @@ for (const taille of TAILLES) {
     expect(apres.resteADefiler).toBeLessThanOrEqual(1);
 
     // Et la dernière habitude de la liste est bien lisible en fin de course.
-    await expect(page.getByText('Habitude 12')).toBeInViewport();
+    await expect(page.getByText('Habitude 24')).toBeInViewport();
   });
 }

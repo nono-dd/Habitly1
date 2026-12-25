@@ -54,7 +54,7 @@ for (const taille of TAILLES) {
 
     test('accueil, vue détaillée', async ({ page }) => {
       await ouvrir(page);
-      await page.getByRole('button', { name: 'Détaillé' }).click();
+      await page.getByRole('button', { name: 'Vue détaillée' }).click();
       await policesPrêtes(page);
       await interfaceStabilisée(page);
       await remonterEnHaut(page);
@@ -65,7 +65,8 @@ for (const taille of TAILLES) {
 
     test('détail d’une habitude', async ({ page }) => {
       await ouvrir(page);
-      await page.getByText('Habitude 1', { exact: true }).click();
+      // `first` : sur ordinateur, la colonne de droite cite aussi l'habitude (défi du mois).
+      await page.getByText('Habitude 1', { exact: true }).first().click();
       await expect(page.getByText('Série actuelle')).toBeVisible();
       await policesPrêtes(page);
       await interfaceStabilisée(page);
