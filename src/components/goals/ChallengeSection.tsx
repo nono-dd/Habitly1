@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { Challenge, HabitLog } from '../../db/types.ts';
+import type { Challenge, Habit, HabitLog } from '../../db/types.ts';
 import { useAllChallenges, createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
 import { useActiveHabits, useAllHabits } from '../../hooks/useHabits.ts';
 import { useToday } from '../../hooks/useToday.ts';
@@ -10,24 +10,32 @@ import {
   currentMonth,
   type ChallengeStatus,
 } from '../../lib/challenges.ts';
-import { tint } from '../../lib/color.ts';
-import { FIELD_COLOR } from '../../constants/habitOptions.ts';
-import { Icon, type IconName } from '../ui/Icon.tsx';
+import { Icon } from '../ui/Icon.tsx';
+import { Sheet } from '../ui/Sheet.tsx';
+import {
+  Field,
+  HabitTile,
+  IconButton,
+  ProgressBar,
+  inputClass,
+  primaryButton,
+  secondaryButton,
+} from '../ui/kit.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 /** Défis mensuels (« 20 jours de méditation en novembre ») — section de l'écran
  *  Objectifs. Création via un bottom sheet minimal, suppression au tap corbeille
  *  (avec confirmation) : pas d'édition, un défi se retente le mois suivant. */
 
-const STATUS_COLOR: Record<ChallengeStatus, string> = {
-  ongoing: '#7C8BFF',
-  success: '#5CC8A8',
-  failed: '#E0709A',
-  upcoming: '#6E7079',
+const STATUS_CLASS: Record<ChallengeStatus, string> = {
+  ongoing: 'text-ink',
+  success: 'text-success',
+  failed: 'text-muted',
+  upcoming: 'text-muted',
 };
 const STATUS_LABEL: Record<ChallengeStatus, string> = {
   ongoing: 'En cours',
-  success: 'Réussi 🎉',
+  success: 'Réussi',
   failed: 'Manqué',
   upcoming: 'À venir',
 };
@@ -53,104 +61,106 @@ export function ChallengeSection({ logsByHabit }: ChallengeSectionProps) {
   if (challenges === undefined) return null;
 
   return (
-    <div className="mt-3 flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-semibold text-ink">Défis mensuels</div>
+    <section className="mt-6 flex flex-col gap-3 xl:mt-0">
+      <div>
+        <h2 className="text-xl font-extrabold tracking-tight text-ink">Défis mensuels</h2>
+        {sorted.length === 0 && (
+          <p className="mt-1 text-base text-muted">
+            Fixe-toi un cap sur un mois, par exemple 20 jours de méditation.
+          </p>
+        )}
       </div>
 
-      {sorted.length === 0 && (
-        <p className="text-sm leading-relaxed text-faint">
-          Fixe-toi un cap sur un mois, ex. « 20 jours de méditation en novembre ».
-        </p>
+      {sorted.length > 0 && (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-1">
+          {sorted.map((c) => (
+            <ChallengeCard
+              key={c.id}
+              challenge={c}
+              habit={habitsById.get(c.habitId)}
+              progress={challengeProgress(
+                c,
+                habitsById.get(c.habitId),
+                logsByHabit.get(c.habitId) ?? [],
+                today,
+              )}
+            />
+          ))}
+        </div>
       )}
 
-      {sorted.map((c) => (
-        <ChallengeCard
-          key={c.id}
-          challenge={c}
-          habitName={habitsById.get(c.habitId)?.name ?? 'Habitude supprimée'}
-          progress={challengeProgress(c, habitsById.get(c.habitId), logsByHabit.get(c.habitId) ?? [], today)}
-        />
-      ))}
-
-      <button
-        onClick={() => setFormOpen(true)}
-        className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-line py-3 text-sm font-medium text-muted hover:text-ink"
-      >
-        <Icon name="flame" size={16} />
-        Nouveau défi
+      <button onClick={() => setFormOpen(true)} className={`${secondaryButton} sm:self-start`}>
+        <Icon name="flame" size={18} />
+        <span>Nouveau défi</span>
       </button>
 
       {formOpen && <ChallengeForm onClose={() => setFormOpen(false)} />}
-    </div>
+    </section>
   );
 }
 
 function ChallengeCard({
   challenge,
-  habitName,
+  habit,
   progress,
 }: {
   challenge: Challenge;
-  habitName: string;
+  /** Absente si l'habitude a été supprimée depuis. */
+  habit: Habit | undefined;
   progress: ReturnType<typeof challengeProgress>;
 }) {
-  const color = STATUS_COLOR[progress.status];
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const habitName = habit?.name ?? 'Habitude supprimée';
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-card border border-line bg-surface px-4 py-3.5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate text-base font-medium text-ink">
+    <div className="rounded-card bg-surface p-4">
+      <div className="flex items-start gap-3">
+        {habit && <HabitTile habit={habit} />}
+        <div className="min-w-0 flex-1">
+          <h3 className="text-base font-bold leading-snug text-ink">
             {challenge.targetDays} jours de {habitName}
+          </h3>
+          <div className="mt-0.5 text-sm text-muted first-letter:uppercase">
+            {monthLabel(challenge.month)}
           </div>
-          <div className="mt-0.5 text-xs capitalize text-faint">{monthLabel(challenge.month)}</div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span
-            className="rounded-full border px-2 py-0.5 text-xs font-medium"
-            style={{ color, borderColor: `${color}55`, background: `${color}1A` }}
-          >
-            {STATUS_LABEL[progress.status]}
-          </span>
-          {/* Même principe que le crayon de l'accueil : glyphe de 14 px, zone de
-              40. Ce bouton-ci reste isolé, donc l'exception d'espacement du
-              critère 2.5.8 le couvrait déjà — mais viser 24 px quand on peut en
-              donner 40 sur une action destructive n'aurait pas de sens. */}
-          <button
-            onClick={() => setConfirmDelete(true)}
-            aria-label="Supprimer le défi"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint hover:text-muted"
-          >
-            <Icon name="trash" size={14} stroke={1.7} />
-          </button>
-          {confirmDelete && (
-            <ConfirmDialog
-              title="Supprimer ce défi ?"
-              message={`« ${challenge.targetDays} jours de ${habitName} » (${monthLabel(challenge.month)}) sera définitivement supprimé. Tes check-ins, eux, ne sont pas touchés.`}
-              confirmLabel="Supprimer"
-              destructive
-              onConfirm={() => {
-                setConfirmDelete(false);
-                void deleteChallenge(challenge.id);
-              }}
-              onCancel={() => setConfirmDelete(false)}
-            />
-          )}
-        </div>
+        <IconButton
+          icon="trash"
+          label="Supprimer le défi"
+          onClick={() => setConfirmDelete(true)}
+          className="-mr-2 -mt-1.5 text-faint hover:text-danger"
+        />
       </div>
 
-      <div className="h-2 overflow-hidden rounded-full bg-[#23262E]">
-        <div className="h-full rounded-full" style={{ width: `${progress.pct}%`, background: color }} />
+      <div className="mt-4">
+        <ProgressBar pct={progress.pct} {...(habit ? { color: habit.color } : {})} />
       </div>
 
-      <div className="flex items-center justify-between text-xs text-faint">
-        <span className="font-mono text-muted">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 text-sm text-muted">
+        <span className="font-semibold text-ink">
           {progress.done} / {progress.target} jours
         </span>
-        {progress.status === 'ongoing' && <span>{progress.daysLeft} j restants dans le mois</span>}
+        <span className="flex gap-x-3">
+          {progress.status === 'ongoing' && <span>{progress.daysLeft} j restants</span>}
+          <span className={`font-semibold ${STATUS_CLASS[progress.status]}`}>
+            {STATUS_LABEL[progress.status]}
+          </span>
+        </span>
       </div>
+
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Supprimer ce défi ?"
+          message={`« ${challenge.targetDays} jours de ${habitName} » (${monthLabel(challenge.month)}) sera définitivement supprimé. Tes check-ins, eux, ne sont pas touchés.`}
+          confirmLabel="Supprimer"
+          destructive
+          onConfirm={() => {
+            setConfirmDelete(false);
+            void deleteChallenge(challenge.id);
+          }}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
     </div>
   );
 }
@@ -172,104 +182,63 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-8"
-      onClick={onClose}
-    >
-      {/* Feuille remontante en plein écran, dialogue centré dès que le cadre flotte. */}
-      <div
-        className="w-full max-w-[420px] rounded-t-sheet border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-sheet sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
-        <div className="mb-4 text-base font-medium text-ink">Nouveau défi mensuel</div>
+    <Sheet labelledBy="defi-titre" onClose={onClose}>
+      <h2 id="defi-titre" className="mb-5 text-xl font-extrabold tracking-tight text-ink">
+        Nouveau défi mensuel
+      </h2>
 
-        <FieldLabel htmlFor="challenge-habit" icon="target" color={FIELD_COLOR.tracking}>
-          Habitude
-        </FieldLabel>
-        <select
-          id="challenge-habit"
-          value={habitId}
-          onChange={(e) => setHabitId(e.target.value)}
-          className="mb-3.5 w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-sm text-ink outline-none focus:border-accent"
-        >
-          <option value="">Choisir une habitude…</option>
-          {(habits ?? []).map((h) => (
-            <option key={h.id} value={h.id}>
-              {h.name}
-            </option>
-          ))}
-        </select>
+      <div className="flex flex-col gap-5">
+        <Field label="Habitude" htmlFor="challenge-habit">
+          <select
+            id="challenge-habit"
+            value={habitId}
+            onChange={(e) => setHabitId(e.target.value)}
+            className={inputClass}
+          >
+            <option value="">Choisir une habitude…</option>
+            {(habits ?? []).map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </select>
+        </Field>
 
-        <div className="mb-4 flex gap-3">
-          <div className="flex-1">
-            <FieldLabel htmlFor="challenge-month" icon="calendar" color={FIELD_COLOR.schedule}>
-              Mois
-            </FieldLabel>
+        <div className="grid grid-cols-[1fr_7rem] gap-3">
+          <Field label="Mois" htmlFor="challenge-month">
             <input
               id="challenge-month"
               type="month"
               value={month}
               onChange={(e) => setMonth(e.target.value)}
-              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent [color-scheme:dark]"
+              className={inputClass}
             />
-          </div>
-          <div className="w-28 shrink-0">
-            <FieldLabel htmlFor="challenge-days" icon="layers" color={FIELD_COLOR.organize}>
-              Jours visés
-            </FieldLabel>
+          </Field>
+          <Field label="Jours visés" htmlFor="challenge-days">
             <input
               id="challenge-days"
               inputMode="numeric"
               value={targetDays}
               onChange={(e) => setTargetDays(e.target.value)}
               placeholder="20"
-              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+              className={inputClass}
             />
-          </div>
-        </div>
-
-        <div className="flex gap-2">
-          <button onClick={onClose} className="flex-1 rounded-xl border border-line py-2.5 text-sm font-medium text-muted">
-            Annuler
-          </button>
-          <button
-            onClick={() => void handleCreate()}
-            disabled={!valid}
-            className="flex-1 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame disabled:opacity-40"
-          >
-            Lancer le défi
-          </button>
+          </Field>
         </div>
       </div>
-    </div>
-  );
-}
 
-/** Cf. `Field` de HabitForm/GoalForm : même pastille colorée devant l'intitulé
- *  (cf. FIELD_COLOR), pour un champ à contrôle unique classique ici — pas
- *  besoin de la variante `role="group"`, ce formulaire n'a pas de groupe de
- *  boutons à nommer. */
-function FieldLabel({
-  htmlFor,
-  icon,
-  color,
-  children,
-}: {
-  htmlFor: string;
-  icon: IconName;
-  color: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label htmlFor={htmlFor} className="mb-1.5 flex items-center gap-1.5 text-xs text-faint">
-      <span
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px]"
-        style={{ background: tint(color), color }}
-      >
-        <Icon name={icon} size={10} stroke={2.4} />
-      </span>
-      {children}
-    </label>
+      <div className="mt-6 flex gap-2">
+        <button onClick={onClose} className={`${secondaryButton} flex-1`}>
+          Annuler
+        </button>
+        <button
+          onClick={() => void handleCreate()}
+          disabled={!valid}
+          className={`${primaryButton} flex-1`}
+        >
+          Lancer le défi
+        </button>
+      </div>
+    </Sheet>
   );
 }

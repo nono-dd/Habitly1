@@ -21,12 +21,13 @@ import type { Habit, HabitLog } from '../db/types.ts';
  * afficherait une série périmée.
  */
 export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string): string {
-  // Repli sur chaque (jour, valeur) : c'est exactement ce que lit `isDayComplete`.
+  // Repli sur chaque (jour, valeur, cible figée) : exactement ce que lit
+  // `isDayComplete`. Les nombres passent par leur TEXTE : repliés tels quels,
+  // `| 0` en tronquait les décimales, et 1 L se confondait avec 1,5 L.
   let empreinte = 0;
   for (const log of logs) {
-    const d = log.date;
-    for (let i = 0; i < d.length; i++) empreinte = (empreinte * 31 + d.charCodeAt(i)) | 0;
-    empreinte = (empreinte * 31 + (log.value ?? 0)) | 0;
+    const t = `${log.date}:${log.value ?? 0}:${log.target ?? ''};`;
+    for (let i = 0; i < t.length; i++) empreinte = (empreinte * 31 + t.charCodeAt(i)) | 0;
   }
 
   // Champs de l'habitude dont dépendent séries et grille : la fréquence décide
@@ -39,6 +40,7 @@ export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string)
     habit.createdAt,
     habit.color,
     JSON.stringify(habit.frequency),
+    JSON.stringify(habit.frequencyHistory ?? null),
     JSON.stringify(habit.tracking ?? null),
   ].join('|');
 }

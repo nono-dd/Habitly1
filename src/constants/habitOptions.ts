@@ -12,34 +12,35 @@ export const HABIT_ICONS: readonly IconName[] = [
   'home', 'user', 'barChart', 'layers', 'sparkles', 'calendar',
 ];
 
-/** Palette d'accents du design. Valeur hex stockée telle quelle sur l'habitude. */
-export const HABIT_COLORS: readonly string[] = [
-  '#7C8BFF', // accent
-  '#5CC8A8', // vert
-  '#5BA8E0', // bleu
-  '#E0A458', // ambre
-  '#E0709A', // rose
-  '#A78BFA', // violet
-];
-
-export const DEFAULT_ICON: IconName = 'sun';
-export const DEFAULT_COLOR = '#7C8BFF';
+/** Nom lu par un lecteur d'écran pour chaque icône proposée. */
+export const ICON_NAMES: Partial<Record<IconName, string>> = {
+  sun: 'soleil', book: 'livre', droplet: 'goutte', pen: 'crayon', activity: 'pouls', moon: 'lune',
+  flame: 'flamme', target: 'cible', dumbbell: 'haltère', apple: 'pomme', music: 'musique',
+  wallet: 'portefeuille', home: 'maison', user: 'personne', barChart: 'graphique',
+  layers: 'calques', sparkles: 'étincelles', calendar: 'calendrier',
+};
 
 /**
- * Couleurs des pastilles de champ (formulaires, réglages) — une teinte par
- * catégorie de champ, façon liste de réglages iOS. Réutilise volontairement
- * les 6 couleurs de `HABIT_COLORS` plutôt que d'ouvrir une palette séparée :
- * même vocabulaire chromatique dans toute l'app, aucune teinte de plus à
- * maintenir. `danger` reste réservé aux actions destructives (cf. tokens.css).
+ * Palette des habitudes. Règle : chaque teinte porte un texte à l'encre
+ * (`--color-on-color`) à 4,5:1 au moins — une habitude faite se peint en aplat,
+ * et son nom doit rester lisible dessus (vérifié par habitOptions.test.ts).
+ * La valeur hex est stockée telle quelle sur l'habitude : retirer une teinte
+ * d'ici ne change rien aux habitudes existantes.
  */
-export const FIELD_COLOR = {
-  identity: '#7C8BFF', // accent — nom, titre
-  appearance: '#A78BFA', // violet — icône, couleur, description
-  schedule: '#5BA8E0', // bleu — fréquence, dates, rappel
-  tracking: '#5CC8A8', // vert — type de suivi, priorité
-  organize: '#E0A458', // ambre — catégorie
-  danger: '#E0709A', // rose — archiver / supprimer / abandonner
-} as const;
+export const HABIT_PALETTE = [
+  { hex: '#F6C445', name: 'Jonquille' },
+  { hex: '#FF9A52', name: 'Mandarine' },
+  { hex: '#FF7F73', name: 'Corail' },
+  { hex: '#F58BC0', name: 'Dragée' },
+  { hex: '#B79BFF', name: 'Lilas' },
+  { hex: '#8396FF', name: 'Pervenche' },
+  { hex: '#5DB9F5', name: 'Ciel' },
+  { hex: '#45CFA8', name: 'Menthe' },
+  { hex: '#9BD14F', name: 'Pomme' },
+  { hex: '#A3AEC2', name: 'Ardoise' },
+] as const;
+
+export const HABIT_COLORS: readonly string[] = HABIT_PALETTE.map((c) => c.hex);
 
 /** Suggestions rapides pour l'unité d'une habitude QUANTITY (saisie manuelle) —
  *  l'unité reste un champ libre, ceci ne fait que pré-remplir les cas courants. */

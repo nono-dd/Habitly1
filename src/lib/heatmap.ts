@@ -36,8 +36,8 @@ export interface HeatWeek {
 }
 export interface HeatMonth {
   key: string;
-  /** Décalage horizontal (px) de l'étiquette, aligné sur la colonne de semaine. */
-  left: number;
+  /** Rang de la colonne de semaine que l'étiquette surmonte. */
+  week: number;
   label: string;
 }
 export interface Heatmap {
@@ -46,7 +46,6 @@ export interface Heatmap {
 }
 
 const MONTHS = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 'juil', 'aoû', 'sep', 'oct', 'nov', 'déc'];
-const WEEK_COL_PX = 14;
 
 /**
  * Niveau d'intensité d'affichage (0-4) pour le jour `log` d'une habitude.
@@ -103,7 +102,7 @@ export function buildYearHeatmap(habit: Habit, logs: HabitLog[], ref: Date, week
       if (d === 0) {
         const m = cursor.getMonth();
         if (m !== lastMonth) {
-          months.push({ key: `m${w}`, left: w * WEEK_COL_PX, label: MONTHS[m]! });
+          months.push({ key: `m${w}`, week: w, label: MONTHS[m]! });
           lastMonth = m;
         }
       }

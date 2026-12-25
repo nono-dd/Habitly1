@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Habit, HabitLog } from '../../db/types.ts';
+import type { Habit } from '../../db/types.ts';
 import {
   useActiveHabits,
   useArchivedHabits,
@@ -12,11 +12,13 @@ import {
   stopTimer,
   cancelTimer,
 } from '../../hooks/useHabits.ts';
-import { subDays } from 'date-fns';
+import { format, subDays } from 'date-fns';
+import { fr } from 'date-fns/locale';
 import {
   useAllLogs,
   groupLogsByHabit,
   addQuantityValue,
+  setQuantityValue,
   setNote,
   toggleChecklistItem,
 } from '../../hooks/useHabitLogs.ts';
@@ -25,15 +27,22 @@ import { useToday } from '../../hooks/useToday.ts';
 import { getLastBackupAt, getFirstSeenAt } from '../../hooks/useBackup.ts';
 import { needsBackupReminder } from '../../lib/backupReminder.ts';
 import {
-  isHabitDueOn,
   describeFrequency,
-  formatTodayLabel,
   greeting,
   dayKey,
   WEEKDAY_INITIALS,
 } from '../../lib/frequency.ts';
 import type { Weekday } from '../../db/types.ts';
-import { scanStreaks, type StreakScan } from '../../lib/streaks.ts';
+import {
+  describeWeek,
+  expectedDays,
+  firstCountedDay,
+  isOpenDay,
+  scanStreaks,
+  weekCount,
+  streakUnit,
+  type StreakScan,
+} from '../../lib/streaks.ts';
 import { habitSignature } from '../../lib/habitMemo.ts';
 import { applySubsetOrder } from '../../lib/habitOrder.ts';
 import { moveItem } from '../../lib/dragReorder.ts';
@@ -41,12 +50,34 @@ import { useDragReorder } from '../../hooks/useDragReorder.ts';
 import { buildWeeklyRecap, shouldShowWeeklyRecap, type WeeklyRecap } from '../../lib/weeklyRecap.ts';
 import { getDismissedRecapWeek, dismissRecapForWeek } from '../../hooks/useWeeklyRecap.ts';
 import { useEarnedBadges } from '../../hooks/useBadges.ts';
-import { isDayComplete, formatProgress, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
+import {
+  isDayComplete,
+  formatProgress,
+  trackingOf,
+  logsByDate,
+  progressPct,
+} from '../../lib/tracking.ts';
 import { buildYearHeatmap, type Heatmap } from '../../lib/heatmap.ts';
-import { tint, cellColor } from '../../lib/color.ts';
+import { cellColor } from '../../lib/color.ts';
+import { HABIT_TEMPLATES, type HabitTemplate } from '../../constants/habitTemplates.ts';
 import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
 import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
-import { Icon } from '../ui/Icon.tsx';
+import { ActionButton, PaintedRow } from '../habits/HabitRow.tsx';
+import { Icon, type IconName } from '../ui/Icon.tsx';
+import {
+  Chip,
+  EmptyState,
+  HabitTile,
+  IconButton,
+  PageHeader,
+  clickableCard,
+  pageWidth,
+  primaryButton,
+} from '../ui/kit.tsx';
+import { WIDE, useMediaQuery } from '../../hooks/useMediaQuery.ts';
+import { HabitTableHead, HabitTableRow, TABLE_DAYS } from './HabitTable.tsx';
+import { DayCard, OngoingChallenges } from './HomeAside.tsx';
+import type { HabitMeta, WeekDayCell, WeekStripDay } from './homeTypes.ts';
 import { Skeleton } from '../ui/Skeleton.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
@@ -61,35 +92,26 @@ const MINI_WEEKS = 26;
 interface HomeScreenProps {
   onOpenHabit: (habit: Habit) => void;
   onOpenSettings: () => void;
+  /** Création, éventuellement à partir d'un modèle suggéré. */
+  onCreate: (template?: HabitTemplate) => void;
 }
 
-interface WeekDayCell {
-  date: Date;
-  key: string;
-  /** Initiale du jour (L M M J V S D). */
-  label: string;
-  due: boolean;
-  complete: boolean;
-  isToday: boolean;
-}
-
-interface HabitMeta {
-  done: boolean;
-  streak: number;
-  /** Gels de série en réserve (cf. lib/streaks). */
-  freezes: number;
-  /** Mini-grille façon HabitKit (DetailedCard), colorée par `habit.color`. */
-  miniHeatmap: Heatmap;
-  /** 7 derniers jours (du plus ancien à aujourd'hui), tappables pour corriger
-   *  un oubli sans quitter l'accueil (check-in rétroactif, façon Loop/Streaks). */
-  week: WeekDayCell[];
-  todayLog: HabitLog | undefined;
-}
-
-/** Écran « Aujourd'hui » : check-in du jour, validation en un tap. */
-export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
+/**
+ * Écran « Aujourd'hui » : check-in en un tap. La semaine en haut est aussi une
+ * navigation — toucher un jour l'affiche, pour le consulter ou corriger un oubli.
+ */
+export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreenProps) {
   const today = useToday();
   const todayKey = dayKey(today);
+
+  /** Jour affiché, en écart de jours et non en date : à minuit, « hier » reste hier. */
+  const [daysAgo, setDaysAgo] = useState(0);
+  const selected = useMemo(() => subDays(today, daysAgo), [today, daysAgo]);
+  const selectedKey = dayKey(selected);
+
+  /** Dès la tablette, la liste devient un tableau habitudes × jours. */
+  const wide = useMediaQuery(WIDE);
+  const shownDays = wide ? TABLE_DAYS : 7;
 
   const [variant, setVariant] = useState<Variant>('compact');
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
@@ -146,32 +168,64 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
       }
       const scan = cache.scan;
 
+      const tracking = trackingOf(habit);
+      const first = firstCountedDay(habit, byDate.keys());
+      const isExpected = expectedDays(habit, byDate);
       const week: WeekDayCell[] = [];
-      for (let i = 6; i >= 0; i--) {
+      for (let i = shownDays - 1; i >= 0; i--) {
         const d = subDays(today, i);
         const key = dayKey(d);
         week.push({
           date: d,
           key,
           label: WEEKDAY_INITIALS[d.getDay() as Weekday],
-          due: isHabitDueOn(habit.frequency, d),
+          due: key >= first && isExpected(d),
           complete: isDayComplete(habit, byDate.get(key)),
+          pct: tracking.type === 'BOOLEAN' ? 0 : progressPct(tracking, byDate.get(key)?.value),
           isToday: i === 0,
         });
       }
+      const done = isDayComplete(habit, byDate.get(selectedKey));
+      const count = weekCount(habit, byDate, selected);
       m.set(habit.id, {
-        done: isDayComplete(habit, byDate.get(todayKey)),
+        done,
+        optional: !done && count !== null && count.done < count.times,
         streak: scan.current,
-        freezes: scan.freezes,
+        weekLabel: describeWeek(habit, byDate, selected, today),
         miniHeatmap: cache.miniHeatmap,
         week,
-        todayLog: byDate.get(todayKey),
+        dayLog: byDate.get(selectedKey),
       });
     }
     // Une habitude supprimée ne doit pas garder son entrée indéfiniment.
     for (const id of lourds.current.keys()) if (!m.has(id)) lourds.current.delete(id);
     return m;
-  }, [habits, logsByHabit, todayKey, today]);
+  }, [habits, logsByHabit, todayKey, today, selected, selectedKey, shownDays]);
+
+  /** Les derniers jours, habitudes prévues et cases remplies. */
+  const strip = useMemo<WeekStripDay[]>(() => {
+    const days: WeekStripDay[] = [];
+    // Toujours trois semaines : un jour choisi dans le tableau reste valable si
+    // la fenêtre rétrécit et que la bande de sept jours prend le relais.
+    for (let i = TABLE_DAYS - 1; i >= 0; i--) {
+      const date = subDays(today, i);
+      days.push({ date, key: dayKey(date), cells: [], listed: [] });
+    }
+    for (const habit of habits ?? []) {
+      const byDate = logsByDate(logsByHabit.get(habit.id) ?? []);
+      const first = firstCountedDay(habit, byDate.keys());
+      const isExpected = expectedDays(habit, byDate);
+      for (const day of days) {
+        const log = byDate.get(day.key);
+        if (!log && (day.key < first || !isOpenDay(day.date, habit))) continue;
+        day.listed.push(habit.id);
+        // Attendue ce jour-là, ou saisie en plus : les deux comptent dans la journée.
+        if (!log && !isExpected(day.date)) continue;
+        day.cells.push({ id: habit.id, color: habit.color, done: isDayComplete(habit, log) });
+      }
+    }
+    return days;
+  }, [habits, logsByHabit, today]);
 
   // Catégories réellement utilisées (le filtre n'apparaît qu'à partir de deux).
   const categories = useMemo(() => {
@@ -180,16 +234,17 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
     return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
   }, [habits]);
 
-  const dueToday = useMemo(
-    () => habits?.filter((h) => isHabitDueOn(h.frequency, today)),
-    [habits, today],
-  );
+  const selectedDay = strip.find((d) => d.key === selectedKey);
+  const dueHabits = useMemo(() => {
+    const ids = new Set(selectedDay?.listed);
+    return habits?.filter((h) => ids.has(h.id));
+  }, [habits, selectedDay]);
 
-  // Liste affichée : filtrée par catégorie. L'anneau de progression, lui, reste
+  // Liste affichée : filtrée par catégorie. Le décompte de l'en-tête, lui, reste
   // global — le score du jour ne change pas selon le filtre actif.
-  const visibleToday = useMemo(
-    () => dueToday?.filter((h) => categoryFilter === null || h.category === categoryFilter),
-    [dueToday, categoryFilter],
+  const visibleHabits = useMemo(
+    () => dueHabits?.filter((h) => categoryFilter === null || h.category === categoryFilter),
+    [dueHabits, categoryFilter],
   );
 
   /* ── Réorganisation par glisser-déposer, directement sur la liste ──
@@ -201,7 +256,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
   const habitsRef = useRef(habits);
   habitsRef.current = habits;
 
-  const visibleIds = useMemo(() => (visibleToday ?? []).map((h) => h.id), [visibleToday]);
+  const visibleIds = useMemo(() => (visibleHabits ?? []).map((h) => h.id), [visibleHabits]);
   const {
     onPointerDown: onCardPointerDown,
     drag,
@@ -227,10 +282,10 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
   }
 
   const displayed = useMemo(() => {
-    if (!visibleToday || !dragOrder) return visibleToday;
-    const byId = new Map(visibleToday.map((h) => [h.id, h]));
+    if (!visibleHabits || !dragOrder) return visibleHabits;
+    const byId = new Map(visibleHabits.map((h) => [h.id, h]));
     return dragOrder.flatMap((id) => byId.get(id) ?? []);
-  }, [visibleToday, dragOrder]);
+  }, [visibleHabits, dragOrder]);
 
   // L'ordre local du glissé ne survit pas aux changements de liste — y compris
   // celui provoqué par sa propre persistance (aucun flicker : même ordre).
@@ -239,11 +294,16 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
     resetDragOrder();
   }, [habits, categoryFilter, resetDragOrder]);
 
-  const doneCount = dueToday?.filter((h) => meta.get(h.id)?.done).length ?? 0;
-  const total = dueToday?.length ?? 0;
-  const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+  const doneCount = selectedDay?.cells.filter((c) => c.done).length ?? 0;
+  const total = selectedDay?.cells.length ?? 0;
+  const isToday = daysAgo === 0;
+  /** Il reste de quoi avancer, mais plus rien que la journée exige. */
+  const onlyOptional =
+    isToday && doneCount === total && (dueHabits?.some((h) => meta.get(h.id)?.optional) ?? false);
 
-  const loading = dueToday === undefined || logs === undefined;
+  const loading = dueHabits === undefined || logs === undefined;
+  const hasHabits = (habits?.length ?? 0) > 0;
+  const asTable = wide && hasHabits && variant === 'compact';
 
   // Rappel seulement s'il y a des données à perdre (au moins une habitude).
   const backupReminder = useMemo(
@@ -259,8 +319,8 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
   );
 
   /** BOOLEAN : bascule instantanée. QUANTITY : ouvre la saisie (valeur/chrono).
-   *  `date` permet le check-in rétroactif depuis la rangée des 7 jours. */
-  function handlePrimaryAction(habit: Habit, date: Date = today) {
+   *  `date` : le jour affiché par défaut, ou celui tapé dans une carte détaillée. */
+  function handlePrimaryAction(habit: Habit, date: Date = selected) {
     if (trackingOf(habit).type === 'BOOLEAN') {
       // État visé lu sur les logs déjà corrigés des attentes : deux taps rapides
       // s'enchaînent correctement au lieu de repartir de la base.
@@ -274,39 +334,66 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
 
   return (
     <div>
-      <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-3.5 pt-6 backdrop-blur-xl">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="font-mono text-xs uppercase tracking-[0.14em] text-faint">
-              {formatTodayLabel(today)}
-            </div>
-            <h1 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-ink">
-              {greeting(today)}
-              {profile?.firstName && <>, {profile.firstName}</>}
-            </h1>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={onOpenSettings}
-              aria-label="Réglages"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-faint hover:text-muted"
-            >
-              <Icon name="settings" size={18} stroke={1.7} />
-            </button>
-            <ProgressRing pct={pct} done={doneCount} total={total} />
-          </div>
+      <PageHeader
+        title={
+          <>
+            {greeting(today)}
+            {profile?.firstName && <> {profile.firstName}</>}
+          </>
+        }
+        subtitle={
+          // Au téléphone, la phrase passe sous les icônes au lieu de se couper en deux.
+          <span className="block max-md:-mr-[90px]">
+            <span className="inline-block first-letter:uppercase">
+              {format(selected, 'EEEE d MMMM', { locale: fr })}
+            </span>
+            {!loading && onlyOptional && <>. {total > 0 ? 'Plus rien' : 'Rien'} d’obligatoire.</>}
+            {!loading && total > 0 && !onlyOptional && <>. {daySummary(doneCount, total, isToday)}</>}
+          </span>
+        }
+      >
+        <div className="-mr-2.5 flex shrink-0 self-start md:mr-0 md:self-center">
+          {hasHabits && (
+            <IconButton
+              icon="grid"
+              label="Vue détaillée"
+              labelled
+              pressed={variant === 'detailed'}
+              onClick={() => setVariant(variant === 'detailed' ? 'compact' : 'detailed')}
+              className={
+                variant === 'detailed'
+                  ? 'bg-ink text-frame'
+                  : 'text-muted hover:text-ink md:bg-surface-2 md:text-ink'
+              }
+            />
+          )}
+          {/* La navigation latérale porte déjà les réglages. */}
+          <IconButton
+            icon="settings"
+            label="Réglages"
+            onClick={onOpenSettings}
+            className="text-muted hover:text-ink md:hidden"
+          />
         </div>
+      </PageHeader>
 
-        <div className="mt-4 inline-flex rounded-full border border-line bg-surface p-1">
-          <SegToggle label="Compact" active={variant === 'compact'} onClick={() => setVariant('compact')} />
-          <SegToggle label="Détaillé" active={variant === 'detailed'} onClick={() => setVariant('detailed')} />
-        </div>
+      <div className={`${pageWidth} pb-8 xl:grid xl:items-start xl:gap-x-6 2xl:gap-x-8 ${
+        hasHabits ? 'xl:grid-cols-[minmax(0,1fr)_280px] 2xl:grid-cols-[minmax(0,1fr)_320px]' : ''
+      }`}>
+        <div className="@container min-w-0">
+        {hasHabits && !asTable && (
+          <WeekStrip
+            days={strip.slice(-7)}
+            selectedKey={selectedKey}
+            onSelect={(index) => setDaysAgo(6 - index)}
+          />
+        )}
 
         {categories.length >= 2 && (
-          <div className="scrollarea -mx-5 mt-3 flex gap-1.5 overflow-x-auto px-5">
-            <CategoryChip label="Toutes" active={categoryFilter === null} onClick={() => setCategoryFilter(null)} />
+          <div className="scrollarea -mx-5 mt-4 flex gap-1.5 overflow-x-auto px-5 md:mx-0 md:flex-wrap md:px-0">
+            <Chip label="Toutes" active={categoryFilter === null} onClick={() => setCategoryFilter(null)} />
             {categories.map((c) => (
-              <CategoryChip
+              <Chip
                 key={c}
                 label={c}
                 active={categoryFilter === c}
@@ -315,73 +402,48 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
             ))}
           </div>
         )}
-      </header>
 
-      <div className="flex flex-col gap-3 px-5 pb-7 pt-4">
-        {checkins.error && (
-          <div className="flex items-center gap-3 rounded-card border border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-3">
-            <Icon name="x" size={17} stroke={1.9} className="shrink-0 text-[#E0709A]" />
-            <span className="text-sm leading-snug text-ink">{checkins.error}</span>
-            <button
-              onClick={checkins.dismissError}
-              aria-label="Masquer l’erreur"
-              className="ml-auto shrink-0 text-faint hover:text-muted"
-            >
-              <Icon name="x" size={15} stroke={1.8} />
-            </button>
-          </div>
-        )}
-
-        {backupReminder && (
-          <button
-            onClick={onOpenSettings}
-            className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left"
-          >
-            <Icon name="archive" size={17} stroke={1.7} className="shrink-0 text-accent" />
-            <span className="text-sm leading-snug text-muted">
-              Pense à exporter une sauvegarde — tes données ne vivent que sur cet appareil.
-            </span>
-            <Icon name="chevronRight" size={16} stroke={1.8} className="ml-auto shrink-0 text-faint" />
-          </button>
-        )}
-
-        {!loading && total > 0 && doneCount === total && (
-          <div className="flex items-center gap-3 rounded-card border border-accent/40 bg-accent/10 px-4 py-3">
-            <Icon name="sparkles" size={17} stroke={1.7} className="shrink-0 text-accent" />
-            <span className="text-sm leading-snug text-ink">
-              Journée parfaite — tout est validé. Reviens demain !
-            </span>
-          </div>
-        )}
-
-        {shouldShowWeeklyRecap(recap, dismissedWeek) && (
-          <RecapCard
-            recap={recap}
-            onDismiss={() => {
-              dismissRecapForWeek(recap.weekKey);
-              setDismissedWeek(recap.weekKey);
-            }}
+        {asTable && (
+          <HabitTableHead
+            days={strip}
+            selectedKey={selectedKey}
+            onSelect={(index) => setDaysAgo(strip.length - 1 - index)}
           />
+        )}
+
+      <div className={`flex flex-col gap-3 ${asTable ? '' : 'mt-4'}`}>
+        {checkins.error && (
+          <Notice icon="x" danger onDismiss={checkins.dismissError} dismissLabel="Masquer l’erreur">
+            {checkins.error}
+          </Notice>
+        )}
+
+        {!isToday && (
+          <button
+            onClick={() => setDaysAgo(0)}
+            className="flex min-h-11 items-center gap-2 self-start rounded-chip bg-ink px-4 text-sm font-semibold text-frame"
+          >
+            Revenir à aujourd’hui
+            <Icon name="chevronRight" size={16} stroke={2.2} />
+          </button>
         )}
 
         {loading ? (
           <HabitListSkeleton />
-        ) : dueToday.length === 0 ? (
-          <EmptyToday hasHabits={(habits?.length ?? 0) > 0} />
+        ) : (habits?.length ?? 0) === 0 ? (
+          <FirstHabit onCreate={onCreate} />
+        ) : dueHabits.length === 0 ? (
+          <EmptyState>
+            {isToday ? 'Rien de prévu aujourd’hui. Profite.' : 'Rien n’était prévu ce jour-là.'}
+          </EmptyState>
         ) : displayed!.length === 0 ? (
-          <p className="py-10 text-center text-sm text-faint">
-            Rien dans cette catégorie aujourd’hui.
-          </p>
+          <EmptyState>Rien dans cette catégorie ce jour-là.</EmptyState>
         ) : (
-          // Écran large : les cartes détaillées (hautes, denses) se répartissent en
-          // colonnes ; les lignes compactes restent empilées, elles se lisent très
-          // bien pleine largeur. `auto-rows-fr` égalise les hauteurs de ligne — le
-          // glisser-déposer s'appuie sur des emplacements de taille uniforme.
+          // `auto-rows-fr` égalise les hauteurs, même quand un nom passe sur deux
+          // lignes : le glisser-déposer s'appuie sur des emplacements uniformes.
           <div
-            className={`${
-              variant === 'detailed'
-                ? 'grid gap-3 md:auto-rows-fr md:grid-cols-2 xl:grid-cols-3'
-                : 'flex flex-col gap-3'
+            className={`grid auto-rows-fr ${
+              variant === 'detailed' ? 'gap-3 @min-[620px]:grid-cols-2 @min-[1080px]:grid-cols-3' : 'gap-2'
             }${drag ? ' select-none' : ''}`}
           >
             {displayed!.map((habit) => {
@@ -399,11 +461,9 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
                   }}
                   onKeyDown={(e) => moveByKeyboard(e, habit.id)}
                   aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                  className={
-                    isDragged
-                      ? 'relative z-10 select-none rounded-card shadow-[0_12px_30px_rgba(0,0,0,.5)] ring-1 ring-accent/70'
-                      : undefined
-                  }
+                  className={`min-w-0 ${
+                    isDragged ? 'relative z-10 select-none rounded-card shadow-lift' : ''
+                  }`}
                   style={
                     isDragged
                       ? {
@@ -413,12 +473,26 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
                       : undefined
                   }
                 >
-                  {variant === 'compact' ? (
-                    <CompactRow
+                  {asTable ? (
+                    <HabitTableRow
                       habit={habit}
                       meta={m}
+                      selectedKey={selectedKey}
+                      onToggle={() => handlePrimaryAction(habit)}
+                      onToggleDay={(date) => handlePrimaryAction(habit, date)}
+                      onOpen={() => onOpenHabit(habit)}
+                      onOpenNote={() => setSheet({ habit, date: selected })}
+                    />
+                  ) : variant === 'compact' ? (
+                    <PaintedRow
+                      habit={habit}
+                      done={m.done}
+                      streak={m.streak}
+                      weekLabel={m.weekLabel}
+                      log={m.dayLog}
                       onToggle={() => handlePrimaryAction(habit)}
                       onOpen={() => onOpenHabit(habit)}
+                      onOpenNote={() => setSheet({ habit, date: selected })}
                     />
                   ) : (
                     <DetailedCard
@@ -427,7 +501,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
                       onToggle={() => handlePrimaryAction(habit)}
                       onToggleDay={(date) => handlePrimaryAction(habit, date)}
                       onOpen={() => onOpenHabit(habit)}
-                      onOpenNote={() => setSheet({ habit, date: today })}
+                      onOpenNote={() => setSheet({ habit, date: selected })}
                     />
                   )}
                 </div>
@@ -437,12 +511,55 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
         )}
 
         {(displayed?.length ?? 0) >= 2 && (
-          <p className="text-center text-xs text-faint">
-            Glisse une carte pour réorganiser — appui long au doigt, Alt + ↑/↓ au clavier.
+          <p className="text-center text-sm text-faint md:text-left">
+            Pour réorganiser : {wide ? 'fais glisser une ligne' : 'appui long et glisse'}, ou Alt + ↑/↓ au
+            clavier.
           </p>
         )}
 
         <ArchivedSection />
+      </div>
+        </div>
+
+        {/* Colonne de droite sur grand écran ; dessous, tout simplement, ailleurs. */}
+        <aside className="mt-3 flex flex-col gap-3 xl:sticky xl:top-[73px] xl:mt-0 xl:gap-4 xl:pt-4">
+          {!loading && selectedDay && total > 0 && (
+            <DayCard
+              title={isToday ? 'Aujourd’hui' : format(selected, 'EEEE d MMMM', { locale: fr })}
+              day={selectedDay}
+            />
+          )}
+
+          {!loading && isToday && shouldShowWeeklyRecap(recap, dismissedWeek) && (
+            <Notice
+              icon="barChart"
+              dismissLabel="Masquer le récap de la semaine"
+              onDismiss={() => {
+                dismissRecapForWeek(recap.weekKey);
+                setDismissedWeek(recap.weekKey);
+              }}
+            >
+              {recapSentence(recap)}
+            </Notice>
+          )}
+
+          {!loading && wide && (
+            <OngoingChallenges habits={habits ?? []} logsByHabit={logsByHabit} today={today} />
+          )}
+
+          {backupReminder && (
+            <button
+              onClick={onOpenSettings}
+              className={`flex items-center gap-3 rounded-card bg-surface px-4 py-3.5 text-left ${clickableCard}`}
+            >
+              <Icon name="archive" size={18} className="shrink-0 text-ink" />
+              <span className="text-sm leading-snug text-muted">
+                Tes données ne vivent que sur cet appareil : pense à exporter une sauvegarde.
+              </span>
+              <Icon name="chevronRight" size={16} stroke={2} className="ml-auto shrink-0 text-faint" />
+            </button>
+          )}
+        </aside>
       </div>
 
       {sheet && (
@@ -455,6 +572,8 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
           actions={{
             addQuantityValue: (amount, note) =>
               addQuantityValue(sheet.habit.id, sheet.date, amount, note),
+            setQuantityValue: (value, note) =>
+              setQuantityValue(sheet.habit.id, sheet.date, value, note),
             setNote: (note) => setNote(sheet.habit.id, sheet.date, note),
             startTimer: () => startTimer(sheet.habit.id),
             pauseTimer: () => pauseTimer(sheet.habit.id),
@@ -471,312 +590,110 @@ export function HomeScreen({ onOpenHabit, onOpenSettings }: HomeScreenProps) {
   );
 }
 
+/* ──────────────────────────── phrases ──────────────────────────── */
+
+/** Un jour manqué n'est jamais reproché : on dit ce qui reste, ou ce qui est fait. */
+function daySummary(done: number, total: number, isToday: boolean): string {
+  if (done === total) return isToday ? 'Tout est fait, bravo !' : 'Tout était fait.';
+  if (!isToday) return `${done} sur ${total}.`;
+  const left = total - done;
+  if (done === 0) return left === 1 ? 'Une habitude t’attend.' : `${left} habitudes t’attendent.`;
+  return left === 1 ? 'Plus qu’une habitude.' : `Encore ${left} habitudes.`;
+}
+
+function recapSentence({ pct, deltaPct, bestHabit }: WeeklyRecap): string {
+  const delta =
+    deltaPct === null || deltaPct === 0
+      ? ''
+      : `, ${Math.abs(deltaPct)} points de ${deltaPct > 0 ? 'plus' : 'moins'} que la précédente`;
+  const best = bestHabit ? ` La plus régulière : ${bestHabit.name}.` : '';
+  return `Semaine dernière remplie à ${pct}\u00a0%${delta}.${best}`;
+}
+
 /* ──────────────────────────── sous-composants ──────────────────────────── */
 
-function ProgressRing({ pct, done, total }: { pct: number; done: number; total: number }) {
+/** Bandeau d'information ou d'erreur, qu'on peut masquer. */
+function Notice({
+  icon,
+  danger,
+  children,
+  onDismiss,
+  dismissLabel,
+}: {
+  icon: IconName;
+  danger?: boolean;
+  children: React.ReactNode;
+  onDismiss: () => void;
+  dismissLabel: string;
+}) {
   return (
-    <div
-      className="flex h-12 w-12 items-center justify-center rounded-full"
-      style={{ background: `conic-gradient(var(--color-accent) ${pct}%, var(--color-line) 0)` }}
-    >
-      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-frame font-mono text-xs font-medium text-ink">
-        {done}/{total}
-      </div>
+    <div className="flex items-center gap-3 rounded-card bg-surface py-2 pl-4 pr-1.5">
+      <Icon
+        name={icon}
+        size={18}
+        stroke={1.9}
+        className={`shrink-0 ${danger ? 'text-danger' : 'text-ink'}`}
+      />
+      <p className="min-w-0 flex-1 text-sm leading-snug text-ink">{children}</p>
+      <IconButton icon="x" label={dismissLabel} onClick={onDismiss} />
     </div>
   );
 }
 
-/** Filtre par catégorie (n'apparaît qu'avec ≥ 2 catégories utilisées). */
-function CategoryChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-        active ? 'border-accent bg-accent/15 text-accent' : 'border-line text-muted hover:text-ink'
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
-
-function SegToggle({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-full px-4 py-2 text-xs font-medium transition-colors ${
-        active ? 'bg-ink text-frame' : 'text-muted'
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
-
-function IconChip({ habit, size }: { habit: Habit; size: number }) {
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center rounded-xl"
-      style={{ width: size, height: size, background: tint(habit.color), color: habit.color }}
-    >
-      <Icon name={habit.icon} size={Math.round(size * 0.5)} />
-    </span>
-  );
-}
-
-/** Catégorie de l'habitude, en pastille — teintée par `habit.color` (même
- *  couple tint/couleur que `IconChip`) : pas de mapping séparé catégorie →
- *  couleur, la couleur reste celle choisie sur l'habitude elle-même. */
-function CategoryPill({ habit }: { habit: Habit }) {
-  if (!habit.category) return null;
-  return (
-    <span
-      className="shrink-0 truncate rounded-full px-2 py-0.5 text-[11px] font-medium"
-      style={{ background: tint(habit.color), color: habit.color }}
-    >
-      {habit.category}
-    </span>
-  );
-}
-
-function ToggleCircle({
-  done,
-  size,
-  isQuantity,
-  pct,
-  onClick,
+/**
+ * La semaine en cases : une colonne par jour, une case par habitude prévue (dans
+ * l'ordre de la liste), peinte quand elle est faite. Une case vide reste vide — ni croix, ni rouge.
+ */
+function WeekStrip({
+  days,
+  selectedKey,
+  onSelect,
 }: {
-  done: boolean;
-  size: number;
-  /** Suivi à progression (QUANTITY ou CHECKLIST) : l'anneau remplace la
-   *  pastille vide, et le tap ouvre la saisie au lieu de basculer l'état. */
-  isQuantity: boolean;
-  /** Progression du jour (0-100, cf. `progressPct`) — ignoré hors progression. */
-  pct: number;
-  onClick: () => void;
+  days: WeekStripDay[];
+  selectedKey: string;
+  onSelect: (index: number) => void;
 }) {
   return (
-    // Zone de 44 px (recommandation Apple HIG, et WCAG 2.5.5 niveau AAA) autour
-    // d'une pastille qui garde sa taille dessinée : c'est le geste le plus répété
-    // de l'app, il doit pardonner un doigt approximatif.
-    <button
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-      aria-pressed={done}
-      aria-label={done ? 'Modifier la saisie' : isQuantity ? 'Ajouter une valeur' : 'Valider'}
-      // `-mr-1.5` : la zone de 44 px déborde dans le remplissage de la rangée
-      // plutôt que d'y prendre de la largeur. Rien ne se trouve à droite, donc
-      // aucun risque de tap sur une commande voisine — et la colonne de texte
-      // retrouve les pixels que l'agrandissement lui avait pris.
-      className="-mr-1.5 flex h-11 w-11 shrink-0 items-center justify-center"
-    >
-      {done ? (
-        <span
-          className="flex items-center justify-center rounded-full bg-accent text-frame [animation:pop_.28s_ease]"
-          style={{ width: size, height: size }}
-        >
-          <Icon name="check" size={Math.round(size * 0.52)} stroke={2.5} />
-        </span>
-      ) : isQuantity ? (
-        // Anneau qui se remplit avec la valeur du jour, plutôt qu'un simple
-        // contour vide — la progression se lit sans ouvrir la saisie.
-        <span
-          className="flex items-center justify-center rounded-full"
-          style={{
-            width: size,
-            height: size,
-            background: `conic-gradient(var(--color-accent) ${pct}%, var(--color-ring-empty) 0)`,
-          }}
-        >
-          <span
-            className="flex items-center justify-center rounded-full bg-surface text-muted"
-            style={{ width: size - 6, height: size - 6 }}
+    <div className="mt-4 grid grid-cols-7 gap-1 sm:gap-2">
+      {days.map((day, index) => {
+        const isSelected = day.key === selectedKey;
+        const done = day.cells.filter((c) => c.done).length;
+        return (
+          <button
+            key={day.key}
+            onClick={() => onSelect(index)}
+            aria-pressed={isSelected}
+            aria-label={`Voir le ${format(day.date, 'EEEE d MMMM', { locale: fr })}, ${done} sur ${day.cells.length}`}
+            className={`flex flex-col items-center gap-1.5 rounded-chip px-1 pb-1.5 pt-1.5 transition-colors sm:px-1.5 ${
+              isSelected ? 'bg-surface ring-2 ring-ink' : 'hover:bg-surface'
+            }`}
           >
-            <Icon name="plus" size={Math.round(size * 0.5)} stroke={2} />
-          </span>
-        </span>
-      ) : (
-        <span
-          className="block rounded-full border-2 border-ring-empty"
-          style={{ width: size, height: size }}
-        />
-      )}
-    </button>
-  );
-}
-
-/** Bilan de la semaine écoulée, masquable pour la semaine (cf. lib/weeklyRecap).
- *  Bandeau une ligne, même gabarit que le rappel de sauvegarde ci-dessus
- *  (pastille + texte), pour que les deux encarts d'info se lisent comme une
- *  seule famille plutôt que comme deux styles de carte différents. */
-function RecapCard({ recap, onDismiss }: { recap: WeeklyRecap; onDismiss: () => void }) {
-  const delta = recap.deltaPct;
-  return (
-    <div className="flex items-center gap-3 rounded-card border border-line bg-surface px-[15px] py-3">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">
-        <Icon name="barChart" size={15} stroke={1.7} />
-      </span>
-      <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted">
-        <span className="font-medium text-ink">Semaine dernière</span>
-        {' — '}
-        <span className="font-mono font-medium text-ink">{recap.pct} %</span>
-        {delta !== null && delta !== 0 && (
-          <span className={delta > 0 ? 'text-accent' : 'text-faint'}>
-            {' · '}
-            {delta > 0 ? '+' : ''}
-            {delta} pts vs semaine d’avant
-          </span>
-        )}
-        {recap.bestHabit && (
-          <>
-            {' · Top : '}
-            {recap.bestHabit.name} ({recap.bestHabit.pct} %)
-          </>
-        )}
-        {recap.badgesEarned > 0 && (
-          <>
-            {' · '}
-            {recap.badgesEarned} badge{recap.badgesEarned > 1 ? 's' : ''}
-          </>
-        )}
-      </p>
-      <button
-        onClick={onDismiss}
-        aria-label="Masquer le récap de la semaine"
-        className="ml-auto shrink-0 text-faint hover:text-muted"
-      >
-        <Icon name="x" size={15} stroke={1.8} />
-      </button>
-    </div>
-  );
-}
-
-function StreakPill({ streak }: { streak: number }) {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-accent/15 py-1 pl-1.5 pr-2.5 text-accent">
-      <Icon name="flame" size={12} stroke={1.9} />
-      <span className="font-mono text-xs font-medium">{streak} j</span>
-    </span>
-  );
-}
-
-/** Gels de série en réserve (gagnés tous les 7 jours de série, cf. lib/streaks). */
-function FreezePill({ count }: { count: number }) {
-  return (
-    <span
-      title={count === 1 ? '1 gel de série en réserve' : `${count} gels de série en réserve`}
-      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-2 py-1 pl-1.5 pr-2 text-muted"
-    >
-      <Icon name="snowflake" size={12} stroke={1.9} />
-      <span className="font-mono text-xs font-medium">{count}</span>
-    </span>
-  );
-}
-
-/** Bouton discret « note » — n'apparaît que si un log existe déjà pour aujourd'hui.
- *
- *  Le crayon reste dessiné en 14 px : c'est une action secondaire, elle ne doit
- *  pas peser autant que la validation. Mais la ZONE tappable fait 40 px — à
- *  14×14 le bouton échouait au critère WCAG 2.2 AA 2.5.8 (24×24 minimum), et
- *  l'exception d'espacement ne le sauvait pas puisqu'il jouxte la pastille de
- *  validation. Agrandir la cible sans grossir le dessin : c'est tout le principe. */
-function NoteButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-      aria-label="Ajouter une note"
-      /* 40 px de zone cliquable pour une icône de 14. L'exception d'espacement
-         de WCAG 2.5.8 ne peut pas s'appliquer ici — la carte entière est
-         elle-même une cible (`role="button"`) et contient ce bouton, donc une
-         voisine est toujours à distance nulle. Seule la taille réelle le rend
-         conforme, et 40 px dépasse largement le minimum AA de 24. */
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint hover:text-muted"
-    >
-      <Icon name="pen" size={14} stroke={1.7} />
-    </button>
-  );
-}
-
-function CompactRow({
-  habit,
-  meta,
-  onToggle,
-  onOpen,
-}: {
-  habit: Habit;
-  meta: HabitMeta;
-  onToggle: () => void;
-  onOpen: () => void;
-}) {
-  const tracking = trackingOf(habit);
-  // QUANTITY et CHECKLIST partagent le meme traitement ici : un anneau qui se
-  // remplit, et un tap qui ouvre la saisie plutot que de basculer l'etat.
-  const isQuantity = tracking.type === 'QUANTITY' || tracking.type === 'CHECKLIST';
-  const pct = progressPct(tracking, meta.todayLog?.value);
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={onActivateKey(onOpen)}
-      className="flex cursor-pointer items-center gap-3.5 rounded-card border border-line bg-surface px-4 py-3"
-    >
-      <IconChip habit={habit} size={40} />
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-base font-medium text-ink">{habit.name}</span>
-          <CategoryPill habit={habit} />
-        </div>
-        {/* Ligne de méta tenue sur UNE ligne : les pastilles gardent leur largeur
-            (`shrink-0`), seul le texte de droite cède et se tronque. Sans ça, la
-            commande de validation rogne la colonne au point de faire passer
-            « Tous les jours » sur trois lignes — les rangées deviennent alors
-            inégales et la liste illisible. */}
-        <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
-          {isQuantity ? (
-            <>
-              {meta.streak > 0 && <StreakPill streak={meta.streak} />}
-              {meta.freezes > 0 && <FreezePill count={meta.freezes} />}
-              {/* Barre de progression plutôt que la fréquence : sur un suivi
-                  chiffré ou à étapes, c'est l'avancement du jour qui se lit. */}
-              <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2">
-                <div
-                  className="h-full rounded-full"
-                  style={{ width: `${pct}%`, background: habit.color }}
-                />
-              </div>
-              <span className="shrink-0 font-mono text-xs text-muted">
-                {formatProgress(habit, meta.todayLog?.value ?? 0)}
-              </span>
-            </>
-          ) : (
-            <>
-              {meta.streak > 0 ? (
-                <StreakPill streak={meta.streak} />
+            <span
+              className={`flex h-12 w-full flex-col overflow-hidden rounded-cell ${
+                // Au-delà d'une dizaine d'habitudes, les interstices mangeraient les cases.
+                day.cells.length <= 10 ? 'gap-0.5' : ''
+              }`}
+            >
+              {day.cells.length === 0 ? (
+                <span className="flex-1 bg-surface-2" />
               ) : (
-                <span className="shrink-0 text-xs text-faint">Aucune série</span>
+                day.cells.map((c) => (
+                  <span
+                    key={c.id}
+                    className="min-h-0 flex-1 transition-colors duration-300"
+                    style={{ background: c.done ? c.color : 'var(--color-surface-2)' }}
+                  />
+                ))
               )}
-              {meta.freezes > 0 && <FreezePill count={meta.freezes} />}
-              <span className="shrink-0 text-xs text-faint">·</span>
-              <span className="truncate text-xs text-faint">{describeFrequency(habit.frequency)}</span>
-            </>
-          )}
-        </div>
-      </div>
-      {/* Pas de bouton « note » ici, à la différence de la carte détaillée.
-          Une rangée compacte de 375 px n'a pas la largeur pour deux commandes :
-          avec les zones tappables conformes (40 et 44 px), la colonne de texte
-          tombait à « Tous les jo… ». La vue compacte sert la densité et la
-          validation en un tap ; la note reste accessible dans la vue détaillée
-          et sur la fiche de l'habitude, à un tap sur la rangée. */}
-      <ToggleCircle done={meta.done} size={32} isQuantity={isQuantity} pct={pct} onClick={onToggle} />
+            </span>
+            <span
+              className={`text-xs ${isSelected ? 'font-extrabold text-ink' : 'font-medium text-muted'}`}
+            >
+              {WEEKDAY_INITIALS[day.date.getDay() as Weekday]} {day.date.getDate()}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -797,75 +714,54 @@ function DetailedCard({
   onOpen: () => void;
   onOpenNote: () => void;
 }) {
-  const tracking = trackingOf(habit);
-  // QUANTITY et CHECKLIST partagent le meme traitement ici : un anneau qui se
-  // remplit, et un tap qui ouvre la saisie plutot que de basculer l'etat.
-  const isQuantity = tracking.type === 'QUANTITY' || tracking.type === 'CHECKLIST';
-  const pct = progressPct(tracking, meta.todayLog?.value);
+  const isBoolean = trackingOf(habit).type === 'BOOLEAN';
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={onActivateKey(onOpen)}
-      className="flex cursor-pointer flex-col gap-3 rounded-card border border-line bg-surface px-4 pb-4 pt-4"
+      className={`flex h-full flex-col gap-4 rounded-card bg-surface p-4 ${clickableCard}`}
     >
-      <div className="flex items-center justify-between">
-        <div className="flex min-w-0 items-center gap-3">
-          <IconChip habit={habit} size={44} />
-          <div className="min-w-0">
-            <div className="truncate text-base font-medium text-ink">{habit.name}</div>
-            {/* La pastille de catégorie prend la place de la fréquence : la
-                rangée des 7 jours plus bas montre déjà le rythme attendu, le
-                texte serait redondant. Repli sur la fréquence si l'habitude
-                n'a pas de catégorie, pour ne rien perdre. */}
-            <div className="mt-1">
-              {habit.category ? (
-                <CategoryPill habit={habit} />
-              ) : (
-                <span className="text-xs text-faint">{describeFrequency(habit.frequency)}</span>
-              )}
-            </div>
+      <div className="flex items-center gap-3">
+        <HabitTile habit={habit} />
+        <div className="min-w-0 flex-1">
+          <div className="line-clamp-2 text-base font-bold leading-snug text-ink">{habit.name}</div>
+          <div className="text-sm text-muted">
+            {isBoolean
+              ? (meta.weekLabel ?? describeFrequency(habit.frequency))
+              : [formatProgress(habit, meta.dayLog?.value ?? 0), meta.weekLabel].filter(Boolean).join(', ')}
           </div>
         </div>
-        <div className="flex items-center gap-2.5">
-          {!isQuantity && meta.done && <NoteButton onClick={onOpenNote} />}
-          <ToggleCircle done={meta.done} size={34} isQuantity={isQuantity} pct={pct} onClick={onToggle} />
-        </div>
+        {isBoolean && meta.done && (
+          <span onClick={(e) => e.stopPropagation()}>
+            <IconButton icon="pen" label={`Ajouter une note : ${habit.name}`} onClick={onOpenNote} />
+          </span>
+        )}
+        <ActionButton habit={habit} done={meta.done} onClick={onToggle} />
       </div>
 
-      <div className="flex items-baseline justify-between">
+      <div className="mt-auto flex items-baseline gap-2 text-sm text-muted">
         {meta.streak > 0 ? (
-          <div className="flex items-baseline gap-1.5">
-            <Icon name="flame" size={16} stroke={1.9} color="#7C8BFF" className="self-center" />
-            <span className="font-mono text-2xl font-medium leading-none text-accent">
+          <>
+            <span className="text-4xl font-extrabold leading-none tracking-tighter text-ink">
               {meta.streak}
             </span>
-            <span className="text-xs text-muted">jours de suite</span>
-            {meta.freezes > 0 && (
-              <span className="self-center">
-                <FreezePill count={meta.freezes} />
-              </span>
-            )}
-          </div>
+            <span>{streakUnit(habit, meta.streak)} d’affilée</span>
+          </>
         ) : (
-          <span className="text-sm text-faint">Commence aujourd’hui</span>
-        )}
-        {isQuantity && meta.todayLog?.value && (
-          <span className="font-mono text-xs text-muted">{formatProgress(habit, meta.todayLog.value)}</span>
+          'La série commence quand tu veux.'
         )}
       </div>
 
-      <WeekRow habit={habit} week={meta.week} onToggleDay={onToggleDay} />
-
+      <WeekRow habit={habit} week={meta.week.slice(-7)} onToggleDay={onToggleDay} />
       <MiniHeatGrid habit={habit} heatmap={meta.miniHeatmap} />
     </div>
   );
 }
 
-/** Rangée des 7 derniers jours, tappable (check-in rétroactif, façon Loop /
- *  Streaks) : cercle plein = jour complet, contour = dû mais manqué, atténué =
- *  jour non prévu par la fréquence (reste tappable — un extra compte au total). */
+/** Les 7 derniers jours, un tap pour corriger : case pleine = fait, contour =
+ *  prévu, atténuée = non prévu (reste tappable, un extra compte au total). */
 function WeekRow({
   habit,
   week,
@@ -890,24 +786,16 @@ function WeekRow({
           aria-pressed={day.complete}
           className="flex flex-col items-center gap-1"
         >
-          <span
-            className={`font-mono text-2xs uppercase ${day.isToday ? 'text-ink' : 'text-faint'}`}
-          >
+          <span className={`text-xs ${day.isToday ? 'font-extrabold text-ink' : 'text-muted'}`}>
             {day.label}
           </span>
           <span
-            className="flex h-7 w-7 items-center justify-center rounded-full border transition-colors"
-            style={
-              day.complete
-                ? { background: habit.color, borderColor: habit.color, color: '#0F1115' }
-                : {
-                    background: 'transparent',
-                    borderColor: day.isToday ? habit.color : 'var(--color-line)',
-                    opacity: day.due ? 1 : 0.35,
-                  }
-            }
+            className={`flex h-8 w-8 items-center justify-center rounded-[9px] border-2 text-on-color transition-colors ${
+              day.complete ? 'border-transparent' : day.due ? 'border-control' : 'border-line'
+            }`}
+            style={day.complete ? { background: habit.color } : undefined}
           >
-            {day.complete && <Icon name="check" size={13} stroke={2.6} />}
+            {day.complete && <Icon name="check" size={16} stroke={3} />}
           </span>
         </button>
       ))}
@@ -915,9 +803,7 @@ function WeekRow({
   );
 }
 
-/** Bandeau pleine largeur, façon HabitKit : chaque semaine occupe une part égale
- *  (flex-1) de la largeur de la carte, donc `MINI_WEEKS` peut changer sans jamais
- *  provoquer de scroll horizontal — seule la densité des cellules varie. */
+/** Six mois d'un coup d'œil : chaque semaine occupe une part égale de la largeur. */
 function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
   return (
     <div className="flex gap-0.5">
@@ -926,7 +812,7 @@ function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
           {week.days.map((cell) => (
             <span
               key={cell.key}
-              className="h-2 w-full rounded-[2px]"
+              className="aspect-square w-full rounded-[2px]"
               style={{ background: cellColor(habit, cell) }}
             />
           ))}
@@ -936,43 +822,55 @@ function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
   );
 }
 
-/* ── Squelette de premier chargement ──
- * Affiché tant que Dexie n'a pas resservi habitudes et logs. Il reprend la
- * structure exacte de `CompactRow` (bordure, rayon, hauteurs) pour que l'arrivée
- * des données ne déplace rien — mesuré : 79 px de part et d'autre.
- * Toujours en vue Compact : `variant` démarre là, et `useLiveQuery` conserve ses
- * données lors des relectures — la liste ne repasse donc jamais par « vide »
- * une fois chargée. */
+/** Même gabarit que `PaintedRow` (72 px) : l'arrivée des données ne déplace rien. */
 function HabitListSkeleton() {
   return (
-    <div role="status" aria-label="Chargement des habitudes" className="flex flex-col gap-3">
-      {[0, 1, 2].map((i) => (
-        <div
-          key={i}
-          className="flex items-center gap-3.5 rounded-card border border-line bg-surface px-4 py-3"
-        >
-          <Skeleton className="h-10 w-10 rounded-chip" />
-          {/* 24 + 6 + 24 = 54 px, la hauteur exacte du bloc nom + série depuis le
-              passage à l'échelle typographique (nom en `text-base`, ligne de méta
-              en `text-xs` dans des pastilles). Ces trois nombres doivent suivre
-              `CompactRow` : c'est ce qui empêche la liste de sauter à l'arrivée
-              des données. */}
+    <div role="status" aria-label="Chargement des habitudes" className="grid gap-2">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="flex h-[72px] items-center gap-3 rounded-card bg-surface px-3.5">
+          <Skeleton className="h-11 w-11 rounded-chip" />
           <div className="min-w-0 flex-1">
-            <Skeleton className="h-6 w-1/2" />
-            <Skeleton className="mt-1.5 h-6 w-2/3" />
+            <Skeleton className="h-4 w-1/2" />
+            <Skeleton className="mt-2 h-3.5 w-1/3" />
           </div>
-          <Skeleton className="h-8 w-8 rounded-full" />
+          <Skeleton className="h-10 w-10 rounded-chip" />
         </div>
       ))}
     </div>
   );
 }
 
-function EmptyToday({ hasHabits }: { hasHabits: boolean }) {
+/** Quatre points de départ de nature différente : à cocher, chiffré, chrono, étapes. */
+const SUGGESTIONS = ['eau', 'meditation', 'routine-matin', 'coucher-tot'].flatMap(
+  (id) => HABIT_TEMPLATES.find((t) => t.id === id) ?? [],
+);
+
+/** Tout premier écran : une action évidente, et de quoi commencer sans réfléchir. */
+function FirstHabit({ onCreate }: { onCreate: (template?: HabitTemplate) => void }) {
   return (
-    <div className="rounded-card border border-dashed border-line py-12 text-center text-sm text-faint">
-      {hasHabits ? 'Rien de prévu aujourd’hui. 🎉' : 'Aucune habitude. Touche + pour commencer.'}
-    </div>
+    <section className="max-w-[1080px] md:pt-4">
+      <h2 className="text-xl font-extrabold tracking-tight text-ink">Choisis ta première habitude</h2>
+      <p className="mt-1 text-base text-muted">
+        Une seule suffit pour commencer. Tu pourras tout ajuster ensuite.
+      </p>
+      <div className="mt-4 grid gap-2 md:grid-cols-2">
+        {SUGGESTIONS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => onCreate(t)}
+            className={`flex min-h-[72px] items-center gap-3 rounded-card bg-surface px-3.5 py-2.5 text-left ${clickableCard}`}
+          >
+            <HabitTile habit={t} />
+            <span className="min-w-0 flex-1 text-base font-bold text-ink">{t.name}</span>
+            <Icon name="chevronRight" size={20} stroke={2} className="shrink-0 text-faint" />
+          </button>
+        ))}
+      </div>
+      <button onClick={() => onCreate()} className={`${primaryButton} mt-4 w-full sm:w-auto`}>
+        <Icon name="plus" size={20} stroke={2.4} />
+        Créer une autre habitude
+      </button>
+    </section>
   );
 }
 
@@ -988,35 +886,33 @@ function ArchivedSection() {
     <div className="mt-2 flex flex-col gap-2">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 self-start text-xs font-medium text-faint hover:text-muted"
+        aria-expanded={open}
+        className="flex min-h-11 items-center gap-2 self-start text-sm font-semibold text-muted hover:text-ink"
       >
-        <Icon name="archive" size={14} />
-        Archivées ({archived.length}) {open ? '▾' : '▸'}
+        <Icon name="archive" size={16} />
+        Archivées ({archived.length})
+        <Icon name={open ? 'chevronUp' : 'chevronDown'} size={16} stroke={2} />
       </button>
       {open &&
         archived.map((habit) => (
-          <div
-            key={habit.id}
-            className="flex items-center gap-3.5 rounded-card border border-line bg-surface/60 px-4 py-3 opacity-70"
-          >
-            <IconChip habit={habit} size={36} />
+          <div key={habit.id} className="flex items-center gap-3 rounded-card bg-surface px-3.5 py-2.5">
+            <HabitTile habit={habit} size={36} />
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-ink">{habit.name}</div>
-              <div className="mt-0.5 text-xs text-faint">{describeFrequency(habit.frequency)}</div>
+              <div className="text-base font-semibold text-ink">{habit.name}</div>
+              <div className="text-sm text-muted">{describeFrequency(habit.frequency)}</div>
             </div>
             <button
               onClick={() => void unarchiveHabit(habit.id)}
-              className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted hover:text-ink"
+              className="min-h-10 rounded-chip bg-surface-2 px-3.5 text-sm font-semibold text-ink"
             >
               Restaurer
             </button>
-            <button
+            <IconButton
+              icon="trash"
+              label={`Supprimer définitivement ${habit.name}`}
               onClick={() => setToDelete(habit)}
-              aria-label={`Supprimer définitivement ${habit.name}`}
-              className="shrink-0 text-faint hover:text-[#E0709A]"
-            >
-              <Icon name="trash" size={15} stroke={1.7} />
-            </button>
+              className="text-muted hover:text-danger"
+            />
           </div>
         ))}
 

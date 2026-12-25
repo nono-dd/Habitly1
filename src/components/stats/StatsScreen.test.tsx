@@ -124,7 +124,7 @@ describe('StatsScreen — corrélations', () => {
     render(<StatsScreen onOpenActivity={vi.fn()} />);
 
     expect(
-      screen.getByText((_, el) => el?.textContent === 'Quand tu fais « Sport », tu fais aussi « Protéines » 100 % du temps (contre 0 % sinon).'),
+      screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Quand tu fais « Sport », tu fais aussi « Protéines » 100 % du temps (contre 0 % sinon).'),
     ).toBeTruthy();
   });
 });

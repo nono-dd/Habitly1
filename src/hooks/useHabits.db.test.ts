@@ -19,8 +19,13 @@ import {
   resumeTimer,
   stopTimer,
   cancelTimer,
+  updateHabit,
 } from './useHabits.ts';
 import { timerState } from '../lib/tracking.ts';
+import { getCurrentStreak } from '../lib/streaks.ts';
+import { dayKey, isHabitDueOn } from '../lib/frequency.ts';
+import { subDays } from 'date-fns';
+import { toggleCheckin, addQuantityValue, setQuantityValue } from './useHabitLogs.ts';
 
 const DEPART = new Date(2026, 7, 12, 9, 0, 0); // mercredi 12 août 2026, 9 h
 
@@ -157,5 +162,156 @@ describe('chronomètre — cycle complet en base', () => {
   it('arrêter un chrono jamais démarré n’écrit rien', async () => {
     await stopTimer('h1');
     expect(await db.habitLogs.count()).toBe(0);
+  });
+});
+
+describe('chronomètre oublié — app fermée après l’objectif', () => {
+  it('n’enregistre que l’objectif, pas les heures d’app fermée', async () => {
+    await startTimer('h1'); // objectif : 10 min
+    avancer(8 * 3600);
+    await stopTimer('h1');
+
+    const log = await db.habitLogs.where('[habitId+date]').equals(['h1', '2026-08-12']).first();
+    expect(log?.value).toBe(10);
+  });
+
+  it('rouvert le lendemain, crédite le jour où l’objectif a été atteint', async () => {
+    await startTimer('h1');
+    avancer(24 * 3600);
+    await stopTimer('h1');
+
+    const logs = await db.habitLogs.toArray();
+    expect(logs.map((l) => [l.date, l.value])).toEqual([['2026-08-12', 10]]);
+  });
+
+  it('tient compte du temps déjà en banque avant une pause', async () => {
+    await startTimer('h1');
+    avancer(4 * 60);
+    await pauseTimer('h1');
+    await resumeTimer('h1');
+    avancer(8 * 3600);
+    await stopTimer('h1');
+
+    expect((await db.habitLogs.toArray())[0]?.value).toBe(10);
+  });
+});
+
+describe('updateHabit — modifier une habitude ne réécrit pas son passé', () => {
+  const serie = async () => {
+    const h = (await lire())!;
+    return getCurrentStreak(h, await db.habitLogs.where('habitId').equals('h1').toArray());
+  };
+
+  it('oui/non → quantité : les jours déjà validés le restent', async () => {
+    await db.habits.update('h1', { tracking: { type: 'BOOLEAN' } });
+    for (let i = 1; i <= 20; i++) await toggleCheckin('h1', subDays(DEPART, i));
+    expect(await serie()).toBe(20);
+
+    await updateHabit('h1', {
+      tracking: { type: 'QUANTITY', unit: 'pages', target: 10, inputMode: 'manual' },
+    });
+    expect(await serie()).toBe(20);
+
+    // Le nouvel objectif s'applique bien à partir d'aujourd'hui.
+    await addQuantityValue('h1', DEPART, 5);
+    expect(await serie(), '5 pages sur 10 : pas encore validé').toBe(20);
+    await addQuantityValue('h1', DEPART, 5);
+    expect(await serie()).toBe(21);
+  });
+
+  it('objectif relevé : un ancien check-in sans cible figée garde son verdict', async () => {
+    await db.habitLogs.add({ id: 'l', habitId: 'h1', date: '2026-08-11', createdAt: '', value: 10 });
+    await updateHabit('h1', {
+      tracking: { type: 'QUANTITY', unit: 'min', target: 30, inputMode: 'timer' },
+    });
+    expect(await serie()).toBe(1);
+  });
+
+  it('lun/mer/ven → tous les jours : les anciens jours de repos ne cassent rien', async () => {
+    const lmv = { type: 'SPECIFIC_DAYS' as const, days: [1, 3, 5] as (1 | 3 | 5)[] };
+    await db.habits.update('h1', { tracking: { type: 'BOOLEAN' }, frequency: lmv });
+    for (let i = 1; i <= 70; i++) {
+      const jour = subDays(DEPART, i);
+      if (isHabitDueOn(lmv, jour)) await toggleCheckin('h1', jour);
+    }
+    const avant = await serie();
+    expect(avant).toBe(30);
+
+    const modifiee = await updateHabit('h1', { frequency: { type: 'DAILY' } });
+    expect(await serie()).toBe(avant);
+    // La fiche ouverte affiche l'habitude renvoyée : elle doit porter l'historique.
+    expect(modifiee?.frequencyHistory).toEqual([{ frequency: lmv, until: dayKey(DEPART) }]);
+  });
+
+  it('lun/mer/ven → 3 fois par semaine : la série continue, puis changer le nombre s’enregistre', async () => {
+    const lmv = { type: 'SPECIFIC_DAYS' as const, days: [1, 3, 5] as (1 | 3 | 5)[] };
+    await db.habits.update('h1', { tracking: { type: 'BOOLEAN' }, frequency: lmv });
+    for (let i = 1; i <= 70; i++) {
+      const jour = subDays(DEPART, i);
+      if (isHabitDueOn(lmv, jour)) await toggleCheckin('h1', jour);
+    }
+    const trois = { type: 'TIMES_PER_WEEK' as const, times: 3 };
+    await updateHabit('h1', { frequency: trois });
+    expect(await serie()).toBe(30);
+
+    avancer(24 * 3600);
+    const quatre = await updateHabit('h1', { frequency: { type: 'TIMES_PER_WEEK', times: 4 } });
+    expect(quatre?.frequencyHistory?.map((h) => h.frequency)).toEqual([lmv, trois]);
+  });
+
+  it('la nouvelle fréquence s’applique ensuite : un jour manqué compte', async () => {
+    const lmv = { type: 'SPECIFIC_DAYS' as const, days: [1, 3, 5] as (1 | 3 | 5)[] };
+    await db.habits.update('h1', { tracking: { type: 'BOOLEAN' }, frequency: lmv });
+    await toggleCheckin('h1', subDays(DEPART, 2)); // lundi
+    await updateHabit('h1', { frequency: { type: 'DAILY' } });
+    avancer(2 * 24 * 3600); // vendredi : mercredi et jeudi n'ont pas été faits
+    expect(await serie()).toBe(0);
+  });
+
+  it('renommer n’ajoute aucun historique', async () => {
+    const h = await updateHabit('h1', { name: 'Autre', frequency: { type: 'DAILY' } });
+    expect('frequencyHistory' in h!).toBe(false);
+  });
+});
+
+describe('corriger le total d’un jour', () => {
+  const logs = () => db.habitLogs.toArray();
+
+  it('remplace le cumul au lieu de s’y ajouter, sans toucher à la cible figée', async () => {
+    await addQuantityValue('h1', DEPART, 100, 'faute de frappe');
+    await db.habits.update('h1', {
+      tracking: { type: 'QUANTITY', unit: 'min', target: 50, inputMode: 'timer' },
+    });
+
+    await setQuantityValue('h1', DEPART, 10);
+
+    const [log, ...reste] = await logs();
+    expect(reste).toEqual([]);
+    expect(log).toMatchObject({ value: 10, target: 10, note: 'faute de frappe' });
+  });
+
+  it('ramené à zéro, le check-in disparaît, sauf s’il porte une note', async () => {
+    await addQuantityValue('h1', DEPART, 10);
+    await setQuantityValue('h1', DEPART, 0);
+    expect(await logs()).toEqual([]);
+
+    await addQuantityValue('h1', DEPART, 10);
+    await setQuantityValue('h1', DEPART, 0, 'malade');
+    expect((await logs())[0]).toMatchObject({ value: 0, note: 'malade' });
+  });
+
+  it('vaut aussi pour un jour passé jamais saisi, et répare la série', async () => {
+    const hier = subDays(DEPART, 1);
+    await setQuantityValue('h1', hier, 12);
+    expect((await logs())[0]).toMatchObject({ date: dayKey(hier), value: 12, target: 10 });
+    expect(getCurrentStreak((await lire())!, await logs(), DEPART)).toBe(1);
+  });
+
+  it('ne retire jamais un badge déjà gagné', async () => {
+    for (let i = 0; i < 7; i++) await addQuantityValue('h1', subDays(DEPART, i), 10);
+    const avant = await db.earnedBadges.count();
+    expect(avant).toBeGreaterThan(0);
+    await setQuantityValue('h1', DEPART, 1);
+    expect(await db.earnedBadges.count()).toBe(avant);
   });
 });

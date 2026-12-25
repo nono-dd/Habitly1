@@ -19,10 +19,21 @@ export function msUntilNextDay(now: Date): number {
   return startOfDay(addDays(now, 1)).getTime() - now.getTime() + 1_000;
 }
 
-/** Une habitude de cette fréquence est-elle prévue à la date donnée ? */
+/** Peut-on faire une habitude de cette fréquence à la date donnée ? N'importe quel
+ *  jour convient à « 3 fois par semaine » ; savoir si ce jour MANQUE à la semaine
+ *  demande l'historique (cf. `expectedDays`). */
 export function isHabitDueOn(frequency: Frequency, date: Date): boolean {
-  if (frequency.type === 'DAILY') return true;
+  if (frequency.type !== 'SPECIFIC_DAYS') return true;
   return frequency.days.includes(getDay(date) as Weekday);
+}
+
+/** Premier jour prévu à partir de `from` inclus ; `null` si aucun jour n'est coché. */
+export function nextDueDate(frequency: Frequency, from: Date): Date | null {
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(from, i);
+    if (isHabitDueOn(frequency, day)) return day;
+  }
+  return null;
 }
 
 /** Libellés courts des jours, indexés par `Weekday` (0 = dimanche). */
@@ -53,6 +64,7 @@ export const WEEKDAYS_ORDERED: Weekday[] = [1, 2, 3, 4, 5, 6, 0];
 /** Résumé lisible d'une fréquence (séparateur « · » comme dans le design). */
 export function describeFrequency(frequency: Frequency): string {
   if (frequency.type === 'DAILY') return 'Tous les jours';
+  if (frequency.type === 'TIMES_PER_WEEK') return `${frequency.times} fois par semaine`;
   if (frequency.days.length === 0) return 'Aucun jour';
   if (frequency.days.length === 7) return 'Tous les jours';
   return WEEKDAYS_ORDERED.filter((d) => frequency.days.includes(d))

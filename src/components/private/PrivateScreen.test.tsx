@@ -93,7 +93,7 @@ describe('PrivateScreen — série affichée', () => {
   it('compte la série jusqu’à la date affichée, pas jusqu’à l’horloge système', () => {
     afficher([habit()], [log('h1', '2026-08-10'), log('h1', '2026-08-11'), log('h1', '2026-08-12')]);
 
-    expect(within(ligne('Méditation')).getByText('3 j')).toBeTruthy();
+    expect(within(ligne('Méditation')).getByText('3 jours d’affilée')).toBeTruthy();
   });
 
   it('ne mélange pas les séries de deux habitudes', () => {
@@ -102,7 +102,7 @@ describe('PrivateScreen — série affichée', () => {
       [log('h1', '2026-08-12'), log('h2', '2026-08-11'), log('h2', '2026-08-12')],
     );
 
-    expect(within(ligne('Méditation')).getByText('1 j')).toBeTruthy();
-    expect(within(ligne('Lecture')).getByText('2 j')).toBeTruthy();
+    expect(within(ligne('Méditation')).getByText('1 jour d’affilée')).toBeTruthy();
+    expect(within(ligne('Lecture')).getByText('2 jours d’affilée')).toBeTruthy();
   });
 });

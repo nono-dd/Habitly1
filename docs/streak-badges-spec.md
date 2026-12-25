@@ -5,17 +5,52 @@
 
 ## Fréquence et "jour attendu"
 
-Deux types de fréquence pour le MVP : `DAILY` et `SPECIFIC_DAYS` (ex : lun/mer/ven).
+Trois types de fréquence : `DAILY`, `SPECIFIC_DAYS` (ex : lun/mer/ven) et
+`TIMES_PER_WEEK` (ex : 3 fois par semaine, peu importe les jours).
 Avec `SPECIFIC_DAYS`, seuls les jours cochés comptent — manquer un jour non concerné
 n'a aucun effet sur le streak. `DAILY` est juste le cas où tous les jours sont
 attendus.
 
 ```ts
-function isExpectedDay(date: Date, habit: Habit) {
-  return habit.frequency.type === "DAILY"
-    || habit.frequency.days.includes(getISODay(date)); // 1=lundi ... 7=dimanche
+// Rend le test à appliquer à chaque jour de l'habitude.
+function expectedDays(habit: Habit, byDate: Map<string, HabitLog>) {
+  return (date: Date) => {
+    const frequency = frequencyInForceOn(date, habit); // cf. ci-dessous
+    if (frequency.type === "DAILY") return true;
+    if (frequency.type === "SPECIFIC_DAYS") return frequency.days.includes(getDay(date));
+    // TIMES_PER_WEEK : séances encore dues au matin de ce jour
+    const missing = frequency.times - completeDaysSinceMonday(date);
+    if (missing <= 0) return false;                  // semaine tenue : bonus
+    if (isDayComplete(habit, byDate.get(date))) return true;
+    if (weekStartedMidway(date)) return false;       // création, changement de rythme
+    return missing > daysLeftAfter(date);            // dernière chance passée
+  };
 }
 ```
+
+**`TIMES_PER_WEEK` : une séance est manquée le jour où la semaine devient
+impossible à tenir**, pas avant. La semaine va du lundi au dimanche et compte
+toujours `times` jours attendus : ceux qui sont faits, puis les manques, qui
+tombent en fin de semaine. Trois conséquences voulues :
+
+- la série compte des **séances**, comme pour lun/mer/ven : même effort, même
+  série, mêmes gels, mêmes badges — et passer de l'un à l'autre ne l'efface pas ;
+- une séance de plus que prévu est un bonus, sans effet sur la série ;
+- une semaine prise en route (création, changement de rythme) ne réclame rien.
+
+Sur l'accueil, l'habitude se montre tous les jours (`isOpenDay`) mais n'entre dans
+le décompte de la journée que si le jour est fait ou attendu. Les taux par jour de
+la semaine l'excluent : ses manques tombant en fin de semaine, le dimanche
+passerait à tort pour un mauvais jour.
+
+**Modifier une habitude ne réécrit pas son passé.** Un jour se juge avec la règle
+en vigueur ce jour-là :
+
+- *fréquence* : l'ancienne est conservée dans `Habit.frequencyHistory` et continue
+  de s'appliquer aux jours d'avant le changement ;
+- *suivi* : la cible du jour est figée sur chaque check-in (`HabitLog.target`) ;
+  changer de suivi fige l'ancienne sur les check-ins qui n'en ont pas encore
+  (`0` pour un ancien « fait / pas fait » : la présence suffit).
 
 ## Jour « complet »
 
@@ -28,7 +63,7 @@ function isDayComplete(habit: Habit, log: HabitLog | undefined) {
   if (!log) return false;
   return habit.tracking.type === "BOOLEAN"
     ? true                          // BOOLEAN : la seule présence du log suffit
-    : log.value >= habit.tracking.target; // QUANTITY : il faut atteindre l'objectif
+    : log.value >= (log.target ?? habit.tracking.target); // QUANTITY : objectif de ce jour-là
 }
 ```
 
@@ -83,10 +118,11 @@ function scanStreaks(habit: Habit, logs: HabitLog[], asOf = new Date()): StreakS
 
   let current = 0, best = 0, freezes = 0;
   const frozenDays: string[] = [];
+  const isExpected = expectedDays(habit, logged);
   let d = startOfDay(earliestLogDate(logs)); // premier LOG, pas la création de l'habitude
 
   while (d.getTime() <= ref) {
-    if (isExpectedDay(d, habit)) {
+    if (isExpected(d)) {
       if (isDayComplete(habit, logged.get(toDateKey(d)))) {
         current++;
         best = Math.max(best, current);
@@ -132,7 +168,7 @@ function missedExpectedDaysBeforeLastLog(habit: Habit, logs: HabitLog[]) {
   const last = sorted[sorted.length - 1].date;
   let missed = 0;
   for (let d = addDays(prev, 1); d < last; d = addDays(d, 1)) {
-    if (isExpectedDay(d, habit)) missed++;
+    if (isExpected(d)) missed++;
   }
   return missed;
 }

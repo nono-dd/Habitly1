@@ -13,8 +13,14 @@ import type { HabitDraft } from '../../hooks/useHabits.ts';
  * quasiment pur, testé tel quel.
  */
 
-vi.mock('../../hooks/useHabits.ts', () => ({ useAllHabits: () => [] }));
-vi.mock('../../hooks/useReminders.ts', () => ({ requestReminderPermission: vi.fn(async () => true) }));
+const etat = vi.hoisted(() => ({
+  habits: [] as unknown[],
+  requestReminderPermission: vi.fn(async () => true),
+}));
+vi.mock('../../hooks/useHabits.ts', () => ({ useAllHabits: () => etat.habits }));
+vi.mock('../../hooks/useReminders.ts', () => ({
+  requestReminderPermission: etat.requestReminderPermission,
+}));
 
 import { HabitForm } from './HabitForm.tsx';
 import { HABIT_TEMPLATES } from '../../constants/habitTemplates.ts';
@@ -32,7 +38,11 @@ const habit = (over: Partial<Habit> = {}): Habit => ({
   ...over,
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  etat.habits = [];
+  etat.requestReminderPermission.mockClear();
+});
 
 describe('HabitForm — création', () => {
   it('bloque l’envoi et affiche l’erreur tant que le nom est vide', async () => {
@@ -40,7 +50,7 @@ describe('HabitForm — création', () => {
     render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
 
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     expect(onSubmit).not.toHaveBeenCalled();
@@ -51,10 +61,10 @@ describe('HabitForm — création', () => {
     const onSubmit = vi.fn();
     render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
 
-    setInput(screen.getByPlaceholderText('ex. Méditation du matin'), '  Lecture  ');
+    setInput(screen.getByPlaceholderText('ex. Lire 20 pages à 21h'), '  Lecture  ');
 
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -67,45 +77,42 @@ describe('HabitForm — création', () => {
   it('bloque l’envoi en SPECIFIC_DAYS si aucun jour n’est sélectionné', async () => {
     const onSubmit = vi.fn();
     render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
-    setInput(screen.getByPlaceholderText('ex. Méditation du matin'), 'Course');
+    setInput(screen.getByPlaceholderText('ex. Lire 20 pages à 21h'), 'Course');
 
+    // « Au choix » part d'une semaine vide : deux jours, deux gestes.
     await act(async () => {
-      screen.getByText('Jours précis').click();
+      screen.getByText('Au choix').click();
     });
-    // Par défaut lun/mer/ven sont actifs (cf. HabitForm) : les décocher un par un.
-    for (const label of ['L', 'M', 'V']) {
-      const buttons = screen.getAllByText(label);
-      const dayButton = buttons.find((b) => b.getAttribute('aria-pressed') === 'true');
-      await act(async () => {
-        dayButton?.click();
-      });
-    }
+    expect(screen.queryByText('Choisis au moins un jour.')).toBeNull(); // pas avant l'envoi
 
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getByText('Sélectionne au moins un jour.')).toBeTruthy();
+    expect(screen.getByText('Choisis au moins un jour.')).toBeTruthy();
   });
 
   it('QUANTITY sans unité bloque l’envoi ; complétée, elle passe', async () => {
     const onSubmit = vi.fn();
     render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
-    setInput(screen.getByPlaceholderText('ex. Méditation du matin'), 'Hydratation');
+    setInput(screen.getByPlaceholderText('ex. Lire 20 pages à 21h'), 'Hydratation');
 
     await act(async () => {
-      screen.getByText('Valeur chiffrée').click();
+      screen.getByText('Une quantité').click();
     });
+    expect(screen.queryByRole('alert')).toBeNull(); // rien à reprocher avant l'envoi
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
     expect(onSubmit).not.toHaveBeenCalled();
+    // Le clic mène à ce qui manque, pas au nom déjà rempli.
+    expect(document.activeElement).toBe(screen.getByLabelText('Par jour'));
 
-    setInput(screen.getByPlaceholderText('ex. L, km, pages'), 'L');
-    setInput(screen.getByPlaceholderText('2'), '2');
+    setInput(screen.getByLabelText('Par jour'), '2');
+    setInput(screen.getByLabelText('De quoi ?'), 'L');
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -118,13 +125,13 @@ describe('HabitForm — checklist', () => {
   it('bloque l’envoi tant qu’aucune étape n’a d’intitulé', async () => {
     const onSubmit = vi.fn();
     render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
-    setInput(screen.getByPlaceholderText('ex. Méditation du matin'), 'Séance de sport');
+    setInput(screen.getByPlaceholderText('ex. Lire 20 pages à 21h'), 'Séance de sport');
 
     await act(async () => {
-      screen.getByText('Étapes').click();
+      screen.getByText('Des étapes').click();
     });
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     expect(onSubmit).not.toHaveBeenCalled();
@@ -134,17 +141,17 @@ describe('HabitForm — checklist', () => {
   it('envoie les étapes renseignées, en écartant les lignes laissées vides', async () => {
     const onSubmit = vi.fn();
     render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
-    setInput(screen.getByPlaceholderText('ex. Méditation du matin'), 'Séance de sport');
+    setInput(screen.getByPlaceholderText('ex. Lire 20 pages à 21h'), 'Séance de sport');
 
     await act(async () => {
-      screen.getByText('Étapes').click();
+      screen.getByText('Des étapes').click();
     });
     // Deux champs par défaut : on n'en remplit qu'un, le second doit disparaître
     // plutôt que devenir une étape sans intitulé, impossible à cocher.
     setInput(screen.getByLabelText('Étape 1'), '  Échauffement  ');
 
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     const draft = onSubmit.mock.calls[0]![0] as HabitDraft;
@@ -159,7 +166,7 @@ describe('HabitForm — checklist', () => {
   it('« Ajouter une étape » puis suppression : le dernier champ reste protégé', async () => {
     render(<HabitForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
     await act(async () => {
-      screen.getByText('Étapes').click();
+      screen.getByText('Des étapes').click();
     });
 
     await act(async () => {
@@ -218,7 +225,7 @@ describe('HabitForm — création depuis un modèle', () => {
     expect(screen.getByDisplayValue(modele.name)).toBeTruthy();
 
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -241,7 +248,7 @@ describe('HabitForm — création depuis un modèle', () => {
     setInput(screen.getByDisplayValue(modele.name), 'Lecture du soir');
 
     await act(async () => {
-      screen.getByText('Enregistrer').click();
+      screen.getByText('Créer l’habitude').click();
     });
 
     const draft = onSubmit.mock.calls[0]![0] as HabitDraft;
@@ -261,7 +268,178 @@ describe('HabitForm — création depuis un modèle', () => {
   });
 });
 
+describe('HabitForm — la phrase', () => {
+  const champ = () => screen.getByLabelText('Que veux-tu faire ?');
+  const cliquer = (el: HTMLElement) => act(async () => el.click());
+  const jour = (nom: string) => screen.getByRole('button', { name: nom }).getAttribute('aria-pressed');
+
+  function afficher(onSubmit = vi.fn()) {
+    render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
+    return async () => {
+      await cliquer(screen.getByText('Créer l’habitude'));
+      return onSubmit.mock.calls.at(-1)![0] as HabitDraft;
+    };
+  }
+
+  it('règle nom, objectif, jours et rappel, et le montre avant l’envoi', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Lire 20 pages mardi et jeudi à 21h');
+
+    expect(jour('Mardi')).toBe('true');
+    expect(jour('Lundi')).toBe('false');
+    expect(screen.getByLabelText('Par jour')).toHaveProperty('value', '20');
+    expect(screen.getByTestId('habit-resume').textContent).toBe('Mar · Jeu, 20 pages, rappel à 21:00');
+    expect(etat.requestReminderPermission).not.toHaveBeenCalled(); // pas pendant la frappe
+
+    expect(await creer()).toMatchObject({
+      name: 'Lire',
+      icon: 'book',
+      frequency: { type: 'SPECIFIC_DAYS', days: [2, 4] },
+      tracking: { type: 'QUANTITY', unit: 'pages', target: 20, inputMode: 'manual' },
+      reminderTime: '21:00',
+    });
+    expect(etat.requestReminderPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('une durée devient un chronomètre', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Méditer 10 min');
+    expect((await creer()).tracking).toEqual({
+      type: 'QUANTITY', unit: 'min', target: 10, inputMode: 'timer',
+    });
+  });
+
+  it('un mot mal compris se rend au nom d’un clic', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Lire 1984 pages');
+    await cliquer(screen.getByLabelText('Ne pas interpréter « 1984 pages »'));
+    expect(await creer()).toMatchObject({ name: 'Lire 1984 pages', tracking: { type: 'BOOLEAN' } });
+  });
+
+  it('un réglage fait à la main tient, jusqu’à ce qu’on en écrive un nouveau', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Courir le lundi');
+    await cliquer(screen.getByRole('button', { name: 'Mercredi' }));
+    setInput(champ(), 'Courir le lundi au parc');
+    expect(jour('Mercredi')).toBe('true');
+
+    setInput(champ(), 'Courir au parc en semaine');
+    expect((await creer()).frequency).toEqual({ type: 'SPECIFIC_DAYS', days: [1, 2, 3, 4, 5] });
+  });
+
+  it('prévient quand le rythme écrit n’existe pas dans l’app', () => {
+    afficher();
+    setInput(champ(), 'Courir 20 km par semaine');
+    expect(screen.getByText(/ne sait pas encore suivre « 20 km par semaine »/)).toBeTruthy();
+  });
+
+  it('« 3 fois par semaine » s’écrit, puis se corrige d’un geste', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Courir 3 fois par semaine');
+    expect(jour('3 fois par semaine')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Mardi' })).toBeNull();
+    expect(screen.getByTestId('habit-resume').textContent).toBe('3 fois par semaine');
+
+    await cliquer(screen.getByRole('button', { name: '4 fois par semaine' }));
+    expect(await creer()).toMatchObject({ name: 'Courir', frequency: { type: 'TIMES_PER_WEEK', times: 4 } });
+  });
+
+  it('« Fois par semaine » se choisit aussi sans l’écrire', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Courir');
+    await cliquer(screen.getByText('Fois par semaine'));
+    expect((await creer()).frequency).toEqual({ type: 'TIMES_PER_WEEK', times: 3 });
+  });
+
+  it('en édition, garde le nombre de fois', async () => {
+    const onSubmit = vi.fn();
+    const weekly = { type: 'TIMES_PER_WEEK' as const, times: 2 };
+    render(<HabitForm habit={habit({ frequency: weekly })} onSubmit={onSubmit} onCancel={vi.fn()} />);
+    expect(jour('2 fois par semaine')).toBe('true');
+    await cliquer(screen.getByText('Enregistrer'));
+    expect(onSubmit.mock.calls[0]![0].frequency).toEqual(weekly);
+  });
+
+  it('Entrée crée l’habitude, une seule fois même tapée deux fois', async () => {
+    let finir = () => {};
+    const onSubmit = vi.fn(() => new Promise<void>((ok) => (finir = ok)));
+    afficher(onSubmit);
+    setInput(champ(), 'Lire');
+    const entree = () =>
+      champ().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await act(async () => {
+      entree();
+      entree();
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => finir());
+  });
+});
+
+describe('HabitForm — modèles suggérés', () => {
+  const champ = () => screen.getByLabelText('Que veux-tu faire ?');
+  const suggestions = () =>
+    [...(screen.queryByRole('group', { name: 'Idées d’habitudes' })?.querySelectorAll('button') ?? [])]
+      .map((b) => b.textContent);
+
+  it('un modèle remplit tout, son nom restant tel quel', async () => {
+    const onSubmit = vi.fn();
+    render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
+    await act(async () => screen.getByText(/^Voir les \d+ idées$/).click());
+    expect(suggestions()).toHaveLength(HABIT_TEMPLATES.length);
+
+    // « Ranger 10 minutes » se lirait sinon « Ranger », 10 min.
+    await act(async () => screen.getByText('Ranger 10 minutes').click());
+    expect(suggestions()).toEqual([]);
+    await act(async () => screen.getByText('Créer l’habitude').click());
+    const modele = HABIT_TEMPLATES.find((t) => t.id === 'rangement')!;
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({
+      name: modele.name, icon: modele.icon, color: modele.color,
+      frequency: modele.frequency, tracking: modele.tracking, category: modele.category,
+    });
+  });
+
+  it('la frappe filtre les idées, sans tenir compte des accents', () => {
+    render(<HabitForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    setInput(champ(), 'medi');
+    expect(suggestions()).toEqual(['Méditation']);
+  });
+
+  it('une habitude déjà créée, même archivée, n’est plus proposée', () => {
+    etat.habits = [habit({ name: '  méditation ', archived: true })];
+    render(<HabitForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    setInput(champ(), 'médi');
+    expect(suggestions()).toEqual([]);
+  });
+
+  it('effacer le champ oublie le modèle', async () => {
+    const onSubmit = vi.fn();
+    render(<HabitForm onSubmit={onSubmit} onCancel={vi.fn()} />);
+    await act(async () => screen.getByText('Lecture').click());
+    setInput(champ(), '');
+    setInput(champ(), 'Danser');
+    await act(async () => screen.getByText('Créer l’habitude').click());
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({ name: 'Danser', tracking: { type: 'BOOLEAN' }, category: undefined });
+  });
+});
+
 describe('HabitForm — édition', () => {
+  it('le nom reste un nom : aucun réglage ne change en le modifiant', async () => {
+    const onSubmit = vi.fn();
+    render(<HabitForm habit={habit()} onSubmit={onSubmit} onCancel={vi.fn()} />);
+    setInput(screen.getByLabelText('Nom'), 'Méditer 10 min le lundi');
+    expect(screen.queryByRole('group', { name: 'Idées d’habitudes' })).toBeNull();
+    await act(async () => {
+      screen.getByText('Enregistrer').click();
+    });
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({
+      name: 'Méditer 10 min le lundi',
+      color: '#7C8BFF', // teinte d'une ancienne palette, conservée
+      frequency: { type: 'DAILY' },
+      tracking: { type: 'BOOLEAN' },
+    });
+  });
+
   it('préremplit le nom et propose archiver/supprimer', async () => {
     const onArchive = vi.fn();
     render(

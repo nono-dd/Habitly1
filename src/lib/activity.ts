@@ -1,7 +1,7 @@
 import { parseISO } from 'date-fns';
 import type { Habit, HabitLog, EarnedBadge } from '../db/types.ts';
 import type { IconName } from '../components/ui/Icon.tsx';
-import { getCurrentStreak } from './streaks.ts';
+import { getCurrentStreak, streakUnit } from './streaks.ts';
 import { dayKey } from './frequency.ts';
 import { isDayComplete, formatValue, formatProgress, trackingOf } from './tracking.ts';
 import { badgeById } from './badges.ts';
@@ -23,10 +23,8 @@ export interface ActivityItem {
   key: string;
   kind: ActivityKind;
   icon: IconName;
-  /** Couleur de l'icône. */
-  color: string;
-  /** Mise en avant visuelle (badges). */
-  accent: boolean;
+  /** Couleur de l'habitude concernée ; `null` sans habitude (badge global). */
+  color: string | null;
   title: string;
   meta: string;
   /** Timestamp ms pour le tri. */
@@ -42,10 +40,8 @@ export interface ActivityItem {
   note?: string;
 }
 
-const ACCENT = '#7C8BFF';
-
-function streakLabel(n: number): string {
-  return `Série de ${n} jour${n > 1 ? 's' : ''}`;
+function streakLabel(habit: Habit, n: number): string {
+  return `Série de ${n} ${streakUnit(habit, n)}`;
 }
 
 export function buildActivityFeed(
@@ -100,7 +96,6 @@ export function buildActivityFeed(
       kind: 'completion',
       icon: habit.icon as IconName,
       color: habit.color,
-      accent: false,
       title,
       meta: '', // rempli après la découpe, cf. plus bas
       ts: hasTime ? new Date(iso).getTime() : parseISO(log.date).getTime(),
@@ -126,8 +121,7 @@ export function buildActivityFeed(
       key: `b-${badge.id}`,
       kind: 'badge',
       icon: 'award',
-      color: ACCENT,
-      accent: true,
+      color: habit?.color ?? null,
       title: `Badge débloqué — ${def.sub}`,
       meta,
       ts: new Date(badge.earnedAt).getTime(),
@@ -147,7 +141,7 @@ export function buildActivityFeed(
   for (const { item, habit, log } of differes) {
     if (!retenus.has(item)) continue;
     item.meta = isDayComplete(habit, log)
-      ? streakLabel(getCurrentStreak(habit, logsByHabit.get(log.habitId)!, parseISO(log.date)))
+      ? streakLabel(habit, getCurrentStreak(habit, logsByHabit.get(log.habitId)!, parseISO(log.date)))
       : formatProgress(habit, log.value ?? 0);
   }
 

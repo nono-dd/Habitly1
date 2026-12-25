@@ -38,13 +38,21 @@ describe('INTENSITY_ALPHA', () => {
 });
 
 describe('cellColor', () => {
-  it('utilise les gris neutres pour empty/future, quelle que soit habit.color', () => {
-    expect(cellColor(habit, cell('empty'))).toBe('#262A33');
-    expect(cellColor(habit, cell('future'))).toBe('#191B21');
+  it('laisse vides les jours manqués et à venir, quelle que soit habit.color', () => {
+    expect(cellColor(habit, cell('empty'))).toBe('var(--color-surface-2)');
+    expect(cellColor(habit, cell('future'))).toBe('transparent');
   });
 
-  it('teinte habit.color à l’intensité du niveau pour une cellule filled', () => {
-    expect(cellColor(habit, cell('filled', 1))).toBe(tint(habit.color, INTENSITY_ALPHA[1]));
-    expect(cellColor(habit, cell('filled', 4))).toBe(tint(habit.color, INTENSITY_ALPHA[4]));
+  it('peint un jour « fait / pas fait » en aplat plein', () => {
+    expect(cellColor(habit, cell('filled', 1))).toBe(habit.color);
+  });
+
+  it('nuance un jour chiffré selon son intensité', () => {
+    const chiffree: Habit = {
+      ...habit,
+      tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' },
+    };
+    expect(cellColor(chiffree, cell('filled', 1))).toBe(tint(habit.color, INTENSITY_ALPHA[1]));
+    expect(cellColor(chiffree, cell('filled', 4))).toBe(tint(habit.color, INTENSITY_ALPHA[4]));
   });
 });

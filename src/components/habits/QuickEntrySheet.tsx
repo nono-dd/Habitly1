@@ -2,13 +2,30 @@ import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../../db/types.ts';
-import { formatProgress, trackingOf, timerTargetMs } from '../../lib/tracking.ts';
+import {
+  formatNumber,
+  progressPct,
+  quickAmounts,
+  targetOf,
+  timerTargetMs,
+  trackingOf,
+} from '../../lib/tracking.ts';
 import { parseQuantity, MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 import { armTimerSound, playTimerDone } from '../../lib/sound.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { tryBeginTimerStop, endTimerStop } from '../../hooks/useTimerAutoStop.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { Sheet } from '../ui/Sheet.tsx';
+import {
+  HabitTile,
+  IconButton,
+  ProgressBar,
+  dangerButton,
+  inputClass,
+  primaryButton,
+  secondaryButton,
+} from '../ui/kit.tsx';
 
 /**
  * Actions fermées sur l'identité de l'habitude/la date par l'appelant (même
@@ -18,6 +35,8 @@ import { Icon } from '../ui/Icon.tsx';
  */
 export interface QuickEntrySheetActions {
   addQuantityValue: (amount: number, note?: string) => Promise<void>;
+  /** Remplace le total du jour (0 = rien fait), au lieu de s'y ajouter. */
+  setQuantityValue: (value: number, note?: string) => Promise<void>;
   setNote: (note: string) => Promise<void>;
   startTimer: () => Promise<void>;
   /** Met en pause (le temps couru est mis en banque, cf. `Habit.timerAccumulatedMs`). */
@@ -42,11 +61,7 @@ interface QuickEntrySheetProps {
   onClose: () => void;
 }
 
-/**
- * Bottom sheet léger pour la saisie quantitative, le chronomètre et les notes.
- * Pas de composant Modal générique dans le projet (retiré lors du passage aux
- * écrans plein page) — celui-ci reste volontairement local à ce besoin précis.
- */
+/** Saisie d'un jour : quantité (ajout ou correction), chronomètre, étapes, note. */
 export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: QuickEntrySheetProps) {
   const tracking = trackingOf(habit);
   // Comparé au jour de `useToday`, jamais à l'horloge système directement (cf.
@@ -57,6 +72,8 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
   const isToday = forDate === undefined || dayKey(forDate) === dayKey(today);
   const dayLabel = isToday ? 'aujourd’hui' : format(forDate!, 'EEEE d MMMM', { locale: fr });
   const [amount, setAmount] = useState('');
+  /** Le champ REMPLACE le total du jour au lieu de s'y ajouter. */
+  const [correcting, setCorrecting] = useState(false);
   const [note, setNoteText] = useState(todayLog?.note ?? '');
   const [now, setNow] = useState(() => Date.now());
   // `habit` est un instantané passé en prop (pas une souscription live) : après un
@@ -108,8 +125,8 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
     window.setTimeout(onClose, 1600); // onClose est idempotent si déjà fermé à la main
     // eslint-disable-next-line react-hooks/exhaustive-deps -- déclenché une seule fois, à l'atteinte
   }, [reached]);
-  // Bornée par lib/validation : nombre fini, > 0 et ≤ MAX_QUANTITY_VALUE.
-  const amountNum = parseQuantity(amount);
+  // Bornée par lib/validation. Corriger accepte 0 : « finalement, rien fait ».
+  const amountNum = parseQuantity(amount, { allowZero: correcting });
   const amountValid = amountNum !== null;
   const currentValue = todayLog?.value ?? 0;
   /* `todayLog` est recalculé à chaque rendu depuis la requête live des logs
@@ -117,10 +134,35 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
      étape se reflète donc ici sans état local optimiste. */
   const checkedItems = todayLog?.checkedItems ?? [];
 
+  const noteChanged = note.trim() !== (todayLog?.note ?? '');
+
   async function handleAddManual() {
     if (amountNum === null) return;
     await actions.addQuantityValue(amountNum, note.trim() || undefined);
     onClose();
+  }
+
+  /** Ajout rapide : la feuille reste ouverte, on voit le total monter — et on
+   *  peut taper deux fois. */
+  async function handleQuickAdd(value: number) {
+    await actions.addQuantityValue(value, note.trim() || undefined);
+  }
+
+  function startCorrection() {
+    setAmount(currentValue > 0 ? String(currentValue).replace('.', ',') : '');
+    setCorrecting(true);
+  }
+
+  function cancelCorrection() {
+    setAmount('');
+    setCorrecting(false);
+  }
+
+  /** La feuille reste ouverte : le nouveau total confirme la correction. */
+  async function handleCorrect() {
+    if (amountNum === null) return;
+    await actions.setQuantityValue(amountNum, noteChanged ? note.trim() : undefined);
+    cancelCorrection();
   }
 
   /** Démarrer (à zéro) ou reprendre après une pause — la banque n'est vidée que
@@ -160,210 +202,214 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
     onClose();
   }
 
+  const isTimer = tracking.type === 'QUANTITY' && tracking.inputMode === 'timer';
+  /* Le chrono ne vaut que pour aujourd'hui : un jour passé se saisit en minutes. */
+  const showTimer = isTimer && isToday;
+  const target = targetOf(tracking, todayLog);
+  const canSaveNote = tracking.type !== 'QUANTITY' || (noteChanged && todayLog !== undefined);
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-8"
-      onClick={onClose}
-    >
-      {/* Feuille remontante tant que l'app remplit l'écran ; dès que le cadre flotte
-          (≥ sm), une feuille collée au bas du viewport en serait détachée → dialogue centré. */}
-      {/* `dialog` + `aria-modal` : même exposition que ConfirmDialog. Sans rôle,
-          un lecteur d'écran annonce une pile de champs sans dire qu'une feuille
-          s'est ouverte par-dessus l'écran ni sur quelle habitude elle porte. */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="saisie-titre"
-        className="w-full max-w-[420px] rounded-t-sheet border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-sheet sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
-
-        <div className="mb-4 flex items-center gap-3">
-          <span
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-            style={{ background: `${habit.color}22`, color: habit.color }}
-          >
-            <Icon name={habit.icon} size={20} />
-          </span>
-          <div className="min-w-0">
-            <div id="saisie-titre" className="text-base font-medium text-ink">
-              {habit.name}
-            </div>
-            {tracking.type === 'QUANTITY' || tracking.type === 'CHECKLIST' ? (
-              <div className="text-xs text-faint">
-                {formatProgress(habit, currentValue)} {dayLabel}
-              </div>
-            ) : (
-              !isToday && <div className="text-xs text-faint">{dayLabel}</div>
-            )}
-          </div>
+    <Sheet labelledBy="saisie-titre" onClose={onClose}>
+      <div className="mb-5 flex items-center gap-3">
+        <HabitTile habit={habit} />
+        <div className="min-w-0 flex-1">
+          <h2 id="saisie-titre" className="text-lg font-extrabold leading-tight tracking-tight text-ink">
+            {habit.name}
+          </h2>
+          <div className="mt-0.5 text-sm text-muted first-letter:uppercase">{dayLabel}</div>
         </div>
+        <IconButton icon="x" label="Fermer" onClick={onClose} />
+      </div>
 
-        {/* Checklist : les étapes se cochent une à une, le jour se valide tout
-            seul quand la dernière tombe (cf. `isDayComplete`). Pas de bouton
-            « Enregistrer » — chaque bascule est écrite immédiatement, comme un
-            check-in booléen. */}
-        {tracking.type === 'CHECKLIST' && (
-          <ul className="mb-4 flex flex-col gap-1.5">
-            {tracking.items.map((item) => {
-              const checked = checkedItems.includes(item.id);
-              return (
-                <li key={item.id}>
-                  <button
-                    onClick={() => void actions.toggleChecklistItem(item.id)}
-                    aria-pressed={checked}
-                    className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-colors hover:border-accent"
+      {tracking.type === 'CHECKLIST' && (
+        /* Chaque étape s'écrit au tap ; le jour se valide quand la dernière tombe. */
+        <ul className="mb-5 flex flex-col gap-2">
+          {tracking.items.map((item) => {
+            const checked = checkedItems.includes(item.id);
+            return (
+              <li key={item.id}>
+                <button
+                  onClick={() => void actions.toggleChecklistItem(item.id)}
+                  aria-pressed={checked}
+                  className={`flex min-h-14 w-full items-center gap-3 rounded-card px-4 py-3 text-left text-base font-medium transition-colors ${
+                    checked ? 'text-on-color' : 'bg-surface text-ink'
+                  }`}
+                  style={checked ? { background: habit.color } : undefined}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border-2 ${
+                      checked ? 'border-on-color bg-on-color' : 'border-control'
+                    }`}
+                    style={checked ? { color: habit.color } : undefined}
                   >
-                    <span
-                      aria-hidden="true"
-                      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[7px] border-2 transition-colors"
-                      style={
-                        checked
-                          ? { background: habit.color, borderColor: habit.color, color: '#0F1115' }
-                          : { borderColor: 'var(--color-ring-empty)' }
-                      }
-                    >
-                      {checked && <Icon name="check" size={13} stroke={3} />}
-                    </span>
-                    <span
-                      className={`min-w-0 flex-1 text-sm ${
-                        checked ? 'text-faint line-through' : 'text-ink'
-                      }`}
-                    >
-                      {item.label}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                    {checked && <Icon name="check" size={14} stroke={3.2} />}
+                  </span>
+                  <span className="min-w-0 flex-1">{item.label}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
-        {/* Saisie manuelle : mode manuel classique, OU rattrapage d'un jour passé
-            pour une habitude chrono (on ne chronomètre pas hier — on saisit les minutes). */}
-        {tracking.type === 'QUANTITY' && (tracking.inputMode === 'manual' || !isToday) && (
-          <div className="mb-4 flex gap-2">
-            <input
-              autoFocus
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder={`Ajouter (${tracking.unit})`}
-              className="flex-1 rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint focus:border-accent"
+      {tracking.type === 'QUANTITY' && (
+        <div className="mb-5 rounded-card bg-surface p-4">
+          {showTimer && (running || paused || finished) ? (
+            <div className="text-center">
+              <Digits ms={finished ? targetMs : elapsedMs} />
+              <div className="mt-1 text-sm text-muted">
+                {finished ? 'Objectif atteint 🎉' : `sur ${formatElapsed(targetMs)}`}
+              </div>
+              {paused && <div className="mt-1 text-sm font-semibold text-ink">En pause</div>}
+            </div>
+          ) : (
+            <p aria-live="polite" className="flex items-baseline gap-2">
+              <span className="text-5xl font-extrabold leading-none tracking-tighter text-ink">
+                {formatNumber(currentValue)}
+              </span>
+              <span className="text-lg text-muted">
+                sur {formatNumber(target)} {tracking.unit}
+              </span>
+            </p>
+          )}
+          <div className="mt-4">
+            <ProgressBar
+              color={habit.color}
+              pct={
+                running || paused
+                  ? Math.min(100, (elapsedMs / targetMs) * 100)
+                  : finished
+                    ? 100
+                    : progressPct(tracking, currentValue)
+              }
             />
+          </div>
+
+          {showTimer && !finished && !correcting && (
+            <div className="mt-4 flex gap-2">
+              {running ? (
+                <button onClick={() => void handlePause()} className={`${secondaryButton} flex-1`}>
+                  Pause
+                </button>
+              ) : (
+                <button onClick={() => void handleStartOrResume()} className={`${primaryButton} flex-1`}>
+                  <Icon name="play" size={18} />
+                  {paused ? 'Reprendre' : 'Démarrer'}
+                </button>
+              )}
+              {/* Arrêter reste possible EN PAUSE : enregistrer son temps ne doit
+                  pas demander de relancer le chrono. */}
+              {(running || paused) && (
+                <button onClick={() => void handleStop()} className={`${dangerButton} flex-1`}>
+                  Arrêter
+                </button>
+              )}
+            </div>
+          )}
+          {(running || paused) && (
             <button
-              onClick={() => void handleAddManual()}
-              disabled={!amountValid}
-              className="rounded-xl bg-accent px-5 text-sm font-medium text-frame disabled:opacity-40"
+              onClick={() => void handleCancelTimer()}
+              className="mx-auto mt-2 block min-h-10 px-3 text-sm font-medium text-muted hover:text-ink"
             >
-              Ajouter
+              Annuler sans enregistrer
             </button>
-          </div>
-        )}
-        {tracking.type === 'QUANTITY' && amount.trim() !== '' && !amountValid && (
-          <p className="-mt-2 mb-4 text-xs text-[#E0709A]">
-            Nombre entre 0 et {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} attendu.
-          </p>
-        )}
+          )}
 
-        {tracking.type === 'QUANTITY' && tracking.inputMode === 'timer' && isToday && (
-          <div className="mb-4 flex flex-col items-center gap-3 rounded-xl border border-line bg-surface py-6">
-            {finished ? (
-              <>
-                <div className="font-mono text-3xl font-medium text-accent">
-                  {formatElapsed(targetMs)}
-                </div>
-                <div className="text-sm font-semibold text-ink">Objectif atteint 🎉</div>
-              </>
-            ) : (
-              <>
-                <div className="font-mono text-3xl font-medium text-ink">
-                  {formatElapsed(elapsedMs)}
-                  <span className="text-xl text-faint"> / {formatElapsed(targetMs)}</span>
-                </div>
-                {(running || paused) && (
-                  <div className="h-1.5 w-40 overflow-hidden rounded-full bg-line">
-                    <div
-                      className={`h-full rounded-full bg-accent ${
-                        running ? 'transition-[width] duration-1000 ease-linear' : ''
-                      }`}
-                      style={{ width: `${Math.min(100, (elapsedMs / targetMs) * 100)}%` }}
-                    />
-                  </div>
-                )}
-                {paused && (
-                  <div className="text-xs font-medium text-faint">En pause</div>
-                )}
+          {!showTimer && !correcting && (
+            <div className="mt-4 flex gap-2">
+              {quickAmounts(target, tracking.unit).map((n) => (
+                <button
+                  key={n}
+                  onClick={() => void handleQuickAdd(n)}
+                  aria-label={`Ajouter ${formatNumber(n)} ${tracking.unit}`}
+                  className={`${secondaryButton} min-w-0 flex-1 px-2`}
+                >
+                  +{formatNumber(n)}
+                </button>
+              ))}
+            </div>
+          )}
 
-                <div className="flex items-center gap-2">
-                  {running ? (
-                    <button
-                      onClick={() => void handlePause()}
-                      className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold text-ink"
-                    >
-                      Pause
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => void handleStartOrResume()}
-                      className="rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-frame"
-                    >
-                      {paused ? 'Reprendre' : 'Démarrer'}
-                    </button>
-                  )}
-                  {/* Arrêter reste possible EN PAUSE : on doit pouvoir
-                      enregistrer son temps sans avoir à relancer le chrono. */}
-                  {(running || paused) && (
-                    <button
-                      onClick={() => void handleStop()}
-                      className="rounded-full bg-[#E0709A] px-6 py-2.5 text-sm font-semibold text-frame"
-                    >
-                      Arrêter
-                    </button>
-                  )}
-                </div>
-
-                {(running || paused) && (
-                  <button
-                    onClick={() => void handleCancelTimer()}
-                    className="text-xs text-faint hover:text-muted"
-                  >
-                    Annuler sans enregistrer
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        <textarea
-          value={note}
-          onChange={(e) => setNoteText(e.target.value)}
-          placeholder="Ajouter une note (optionnel)"
-          rows={2}
-          className="mb-4 w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-        />
-
-        <div className="flex gap-2">
-          <button
-            onClick={onClose}
-            className="flex-1 rounded-xl border border-line py-2.5 text-sm font-medium text-muted"
-          >
-            Fermer
-          </button>
-          {/* CHECKLIST comme BOOLEAN : aucun bouton de validation ne porte la
-              note (les étapes s'écrivent au clic), il en faut donc un ici. */}
-          {(tracking.type === 'BOOLEAN' || tracking.type === 'CHECKLIST') && (
-            <button
-              onClick={() => void handleSaveNoteOnly()}
-              className="flex-1 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame"
+          {(!showTimer || correcting) && (
+            <form
+              className="mt-2 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void (correcting ? handleCorrect() : handleAddManual());
+              }}
             >
-              Enregistrer la note
+              <input
+                key={correcting ? 'corriger' : 'ajouter'}
+                autoFocus={correcting}
+                onFocus={(e) => e.currentTarget.select()}
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder={`${correcting ? 'Nouveau total' : 'Ajouter'} (${tracking.unit})`}
+                aria-label={`${correcting ? 'Nouveau total' : 'Quantité à ajouter'} (${tracking.unit})`}
+                className={`${inputClass} flex-1`}
+              />
+              <button type="submit" disabled={!amountValid} className={primaryButton}>
+                {correcting ? 'Corriger' : 'Ajouter'}
+              </button>
+            </form>
+          )}
+          {amount.trim() !== '' && !amountValid && (
+            <p className="mt-2 text-sm text-danger">
+              Nombre entre 0 et {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} attendu.
+            </p>
+          )}
+
+          {!running && !paused && !finished && (correcting || currentValue > 0 || showTimer) && (
+            <button
+              onClick={correcting ? cancelCorrection : startCorrection}
+              className="mt-2 min-h-10 text-sm font-semibold text-muted underline decoration-control underline-offset-4 hover:text-ink"
+            >
+              {correcting
+                ? 'Annuler la correction'
+                : currentValue > 0
+                  ? 'Corriger le total'
+                  : 'Saisir le temps à la main'}
             </button>
           )}
         </div>
-      </div>
+      )}
+
+      <textarea
+        value={note}
+        onChange={(e) => setNoteText(e.target.value)}
+        placeholder="Ajouter une note (optionnel)"
+        aria-label="Note du jour"
+        rows={2}
+        className={`${inputClass} resize-none`}
+      />
+      {/* Une quantité emporte la note avec elle ; ce bouton ne sert alors qu'à
+          une note modifiée après coup. */}
+      {canSaveNote && (
+        <button onClick={() => void handleSaveNoteOnly()} className={`${primaryButton} mt-3 w-full`}>
+          Enregistrer la note
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+/** Temps affiché chiffre par chiffre, dans des cases de même largeur : DM Sans
+ *  n'a pas de chiffres tabulaires, le compteur tremblerait à chaque seconde. */
+function Digits({ ms }: { ms: number }) {
+  const text = formatElapsed(ms);
+  return (
+    <div
+      role="timer"
+      aria-label={text}
+      className="flex justify-center text-6xl font-extrabold leading-none tracking-tighter text-ink"
+    >
+      {[...text].map((c, i) => (
+        <span key={i} aria-hidden="true" className={`text-center ${c === ':' ? 'w-[0.3em]' : 'w-[0.62em]'}`}>
+          {c}
+        </span>
+      ))}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { addReview } from '../../hooks/useGoalReviews.ts';
+import { Sheet } from '../ui/Sheet.tsx';
+import { inputClass, primaryButton, secondaryButton } from '../ui/kit.tsx';
 
 interface GoalReviewSheetProps {
   goalId: string;
@@ -24,54 +26,52 @@ export function GoalReviewSheet({ goalId, currentTargetDate, onClose }: GoalRevi
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-8"
-      onClick={onClose}
-    >
-      {/* Feuille remontante en plein écran, dialogue centré dès que le cadre flotte. */}
-      <div
-        className="w-full max-w-[420px] rounded-t-sheet border-t border-line bg-frame p-5 pb-8 sm:max-w-[460px] sm:rounded-sheet sm:border sm:pb-6 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
+    <Sheet labelledBy="point-titre" onClose={onClose}>
+      <h2 id="point-titre" className="mb-4 text-xl font-extrabold tracking-tight text-ink">
+        Faire le point
+      </h2>
 
-        <div className="mb-4 text-base font-medium text-ink">Faire le point</div>
+      <textarea
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        aria-label="Ton point"
+        placeholder="Où en es-tu ? Qu'est-ce qui marche, qu'est-ce qui bloque…"
+        rows={4}
+        autoFocus
+        className={`${inputClass} resize-none`}
+      />
 
-        <textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Où en es-tu ? Qu'est-ce qui marche, qu'est-ce qui bloque…"
-          rows={4}
-          autoFocus
-          className="mb-3.5 w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+      <label className="mt-2 flex min-h-11 items-center gap-3 text-base text-ink">
+        <input
+          type="checkbox"
+          checked={adjustDate}
+          onChange={(e) => setAdjustDate(e.target.checked)}
+          className="h-5 w-5 accent-ink"
         />
+        Ajuster la date cible
+      </label>
+      {adjustDate && (
+        <input
+          type="date"
+          aria-label="Nouvelle date cible"
+          value={newTargetDate}
+          onChange={(e) => setNewTargetDate(e.target.value)}
+          className={`${inputClass} mt-1`}
+        />
+      )}
 
-        <label className="mb-3.5 flex items-center gap-2 text-sm text-muted">
-          <input type="checkbox" checked={adjustDate} onChange={(e) => setAdjustDate(e.target.checked)} />
-          Ajuster la date cible
-        </label>
-        {adjustDate && (
-          <input
-            type="date"
-            value={newTargetDate}
-            onChange={(e) => setNewTargetDate(e.target.value)}
-            className="mb-3.5 w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent"
-          />
-        )}
-
-        <div className="flex gap-2">
-          <button onClick={onClose} className="flex-1 rounded-xl border border-line py-2.5 text-sm font-medium text-muted">
-            Annuler
-          </button>
-          <button
-            onClick={() => void handleSubmit()}
-            disabled={!note.trim()}
-            className="flex-1 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame disabled:opacity-40"
-          >
-            Enregistrer
-          </button>
-        </div>
+      <div className="mt-5 flex gap-2">
+        <button onClick={onClose} className={`${secondaryButton} flex-1`}>
+          Annuler
+        </button>
+        <button
+          onClick={() => void handleSubmit()}
+          disabled={!note.trim()}
+          className={`${primaryButton} flex-1`}
+        >
+          Enregistrer
+        </button>
       </div>
-    </div>
+    </Sheet>
   );
 }

@@ -26,7 +26,9 @@ export interface BackupFile {
    * v4 : + profil — il ne vivait que dans localStorage, donc absent de toute
    *      sauvegarde, et perdu à chaque changement d'appareil.
    * v5 : + étapes des habitudes CHECKLIST, et cible figée sur chaque check-in
-   *      (`HabitLog.target`).
+   *      (`HabitLog.target`). Puis, sans changer de numéro (champ facultatif) :
+   *      anciennes fréquences d'une habitude (`Habit.frequencyHistory`),
+   *      et le rythme « N fois par semaine » (`TIMES_PER_WEEK`).
    *
    * Le numéro est purement documentaire : `parseBackup` ne le lit pas et
    * accepte tous les millésimes, les champs manquants retombant sur des
@@ -81,8 +83,51 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
+function isValidFrequency(f: unknown): boolean {
+  if (!isRecord(f)) return false;
+  if (f.type === 'DAILY') return true;
+  if (f.type === 'TIMES_PER_WEEK') {
+    return Number.isInteger(f.times) && (f.times as number) >= 1 && (f.times as number) <= 7;
+  }
+  return (
+    f.type === 'SPECIFIC_DAYS' &&
+    Array.isArray(f.days) &&
+    f.days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+  );
+}
+/** Absent sur les habitudes d'avant les types de suivi (cf. `trackingOf`). */
+function isValidTracking(t: unknown): boolean {
+  if (t === undefined) return true;
+  if (!isRecord(t)) return false;
+  if (t.type === 'BOOLEAN') return true;
+  if (t.type === 'QUANTITY') return typeof t.unit === 'string' && typeof t.target === 'number';
+  return (
+    t.type === 'CHECKLIST' &&
+    Array.isArray(t.items) &&
+    t.items.every((i) => isRecord(i) && typeof i.id === 'string' && typeof i.label === 'string')
+  );
+}
+function isValidFrequencyHistory(h: unknown): boolean {
+  return (
+    h === undefined ||
+    (Array.isArray(h) &&
+      h.every((p) => isRecord(p) && typeof p.until === 'string' && isValidFrequency(p.frequency)))
+  );
+}
+/** Exige tout ce que l'accueil lit sans repli possible : un seul de ces champs
+ *  manquant fait planter l'écran entier, pas seulement la ligne fautive. */
 function isValidHabit(h: unknown): boolean {
-  return isRecord(h) && typeof h.id === 'string' && typeof h.name === 'string';
+  return (
+    isRecord(h) &&
+    typeof h.id === 'string' &&
+    typeof h.name === 'string' &&
+    typeof h.color === 'string' &&
+    typeof h.createdAt === 'string' &&
+    !Number.isNaN(Date.parse(h.createdAt)) &&
+    isValidFrequency(h.frequency) &&
+    isValidFrequencyHistory(h.frequencyHistory) &&
+    isValidTracking(h.tracking)
+  );
 }
 function isValidLog(l: unknown): boolean {
   return (
@@ -128,9 +173,10 @@ function isValidProfile(p: unknown): p is Profile {
   );
 }
 
-/** Valide la structure d'un fichier importé. Ne valide pas chaque champ en
- *  profondeur (ex. la forme de `Frequency`) — un enregistrement partiellement
- *  malformé s'affichera mal plutôt que de bloquer tout l'import. */
+/** Valide la structure d'un fichier importé. Seuls les champs des habitudes dont
+ *  l'absence ferait planter l'app sont vérifiés en profondeur ; ailleurs, un
+ *  enregistrement partiellement malformé s'affichera mal plutôt que de bloquer
+ *  tout l'import. */
 export function parseBackup(raw: unknown): ParseResult {
   if (!isRecord(raw)) return { ok: false, error: 'Fichier invalide.' };
   if (raw.app !== 'habit-tracker') {

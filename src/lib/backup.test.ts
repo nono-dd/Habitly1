@@ -87,6 +87,36 @@ describe('buildBackup / parseBackup', () => {
     expect(result.ok).toBe(false);
   });
 
+  it.each([
+    ['sans fréquence', { frequency: undefined }],
+    ['à fréquence inconnue', { frequency: { type: 'WEEKLY' } }],
+    ['à jours précis sans liste de jours', { frequency: { type: 'SPECIFIC_DAYS' } }],
+    ['à rythme impossible', { frequency: { type: 'TIMES_PER_WEEK', times: 0 } }],
+    ['sans date de création', { createdAt: undefined }],
+    ['à suivi incomplet', { tracking: { type: 'CHECKLIST' } }],
+  ])('rejette une habitude %s : l’accueil planterait en l’affichant', (_cas, champs) => {
+    const result = parseBackup({
+      app: 'habit-tracker',
+      habits: [{ ...habit, ...champs }],
+      habitLogs: [],
+      earnedBadges: [],
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('conserve « 3 fois par semaine », y compris comme ancien rythme', () => {
+    const weekly = { type: 'TIMES_PER_WEEK', times: 3 };
+    const saved = { ...habit, frequency: weekly, frequencyHistory: [{ frequency: weekly, until: '2026-06-01' }] };
+    const result = parseBackup({ app: 'habit-tracker', habits: [saved], habitLogs: [], earnedBadges: [] });
+    expect(result.ok && result.data.habits[0]).toMatchObject(saved);
+  });
+
+  it('accepte une habitude d’avant les types de suivi (champ `tracking` absent)', () => {
+    const { tracking: _tracking, ...ancienne } = habit;
+    const result = parseBackup({ app: 'habit-tracker', habits: [ancienne], habitLogs: [], earnedBadges: [] });
+    expect(result.ok).toBe(true);
+  });
+
   it('accepte un fichier sans exportedAt en retombant sur la date courante', () => {
     const result = parseBackup({ app: 'habit-tracker', habits: [], habitLogs: [], earnedBadges: [] });
     expect(result.ok).toBe(true);

@@ -156,7 +156,6 @@ describe('PrivateGate — déverrouillage (coffre existant)', () => {
 describe('PrivateGate — import de sauvegarde', () => {
   it('demande confirmation avant d’écraser le coffre ; annuler n’importe rien', async () => {
     etat.hasVault = false;
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
 
     const file = new File(['{}'], 'prive.json', { type: 'application/json' });
@@ -166,14 +165,15 @@ describe('PrivateGate — import de sauvegarde', () => {
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    await act(async () => {
+      screen.getByText('Annuler').click();
+    });
     expect(ecrire.importPrivateBackup).not.toHaveBeenCalled();
-    confirmSpy.mockRestore();
   });
 
   it('une fois confirmé, importe le fichier choisi', async () => {
     etat.hasVault = false;
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
 
     const file = new File(['{}'], 'prive.json', { type: 'application/json' });
@@ -183,7 +183,9 @@ describe('PrivateGate — import de sauvegarde', () => {
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
+    await act(async () => {
+      screen.getByText('Remplacer').click();
+    });
     expect(ecrire.importPrivateBackup).toHaveBeenCalledWith(file);
-    vi.restoreAllMocks();
   });
 });

@@ -38,6 +38,7 @@ const habit = (over: Partial<Habit> = {}): Habit => ({
 function actions(): QuickEntrySheetActions {
   return {
     addQuantityValue: vi.fn(async () => {}),
+    setQuantityValue: vi.fn(async () => {}),
     setNote: vi.fn(async () => {}),
     startTimer: vi.fn(async () => {}),
     pauseTimer: vi.fn(async () => {}),
@@ -101,6 +102,50 @@ describe('QuickEntrySheet — QUANTITY manuelle', () => {
 
     expect(a.addQuantityValue).toHaveBeenCalledWith(0.5, undefined);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('QuickEntrySheet — corriger le total', () => {
+  const quantityHabit = habit({ tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } });
+  const todayLog = { id: 'l', habitId: 'h1', date: '2026-08-12', value: 5, createdAt: '2026-08-12T08:00:00.000Z' };
+
+  it('remplace le total au lieu de s’y ajouter', async () => {
+    // Le bug d'origine : 5 L saisis pour 0,5 ne pouvaient plus que grandir.
+    const a = actions();
+    render(<QuickEntrySheet habit={quantityHabit} todayLog={todayLog} actions={a} onClose={vi.fn()} />);
+
+    await act(async () => {
+      screen.getByText('Corriger le total').click();
+    });
+    setInput(screen.getByLabelText('Nouveau total (L)'), '0,5');
+    await act(async () => {
+      screen.getByText('Corriger').click();
+    });
+
+    expect(a.setQuantityValue).toHaveBeenCalledWith(0.5, undefined);
+    expect(a.addQuantityValue).not.toHaveBeenCalled();
+  });
+
+  it('accepte 0 (rien fait finalement), refuse un négatif', async () => {
+    const a = actions();
+    render(<QuickEntrySheet habit={quantityHabit} todayLog={todayLog} actions={a} onClose={vi.fn()} />);
+    await act(async () => {
+      screen.getByText('Corriger le total').click();
+    });
+
+    setInput(screen.getByLabelText('Nouveau total (L)'), '-1');
+    expect(screen.getByText('Corriger')).toHaveProperty('disabled', true);
+
+    setInput(screen.getByLabelText('Nouveau total (L)'), '0');
+    await act(async () => {
+      screen.getByText('Corriger').click();
+    });
+    expect(a.setQuantityValue).toHaveBeenCalledWith(0, undefined);
+  });
+
+  it('n’est pas proposé tant que rien n’est saisi', () => {
+    render(<QuickEntrySheet habit={quantityHabit} todayLog={undefined} actions={actions()} onClose={vi.fn()} />);
+    expect(screen.queryByText('Corriger le total')).toBeNull();
   });
 });
 
@@ -174,7 +219,7 @@ describe('QuickEntrySheet — chrono', () => {
     expect(screen.getByText('En pause')).toBeTruthy();
     expect(screen.queryByText('Démarrer')).toBeNull();
     // 2 min en banque doivent s'afficher, pas 00:00.
-    expect(screen.getByText(/02:00/)).toBeTruthy();
+    expect(screen.getByRole('timer', { name: /02:00/ })).toBeTruthy();
   });
 });
 

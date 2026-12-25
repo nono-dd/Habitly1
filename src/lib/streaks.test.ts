@@ -6,8 +6,11 @@ import {
   scanStreaks,
   missedExpectedDaysBeforeLastLog,
   countCompleteDays,
+  expectedDays,
+  weekCount,
   FREEZE_BANK_CAP,
 } from './streaks.ts';
+import { logsByDate } from './tracking.ts';
 
 /** Fige « aujourd'hui » au 2026-06-29 (un lundi) pour des assertions stables. */
 beforeEach(() => {
@@ -212,5 +215,85 @@ describe('countCompleteDays', () => {
   it('QUANTITY : ne compte que les jours où l’objectif est atteint', () => {
     const logs = [log('2026-06-27', 2), log('2026-06-28', 0.5), log('2026-06-29', 3)];
     expect(countCompleteDays(water, logs)).toBe(2);
+  });
+});
+
+/* 2026-06-29 est un lundi : les semaines ci-dessous sont celles des 1er, 8, 15 et 22 juin. */
+describe('« 3 fois par semaine »', () => {
+  const thrice: Habit = { ...daily, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
+  const june = (...days: number[]) => days.map((d) => log(`2026-06-${String(d).padStart(2, '0')}`));
+  const at = (day: number) => new Date(2026, 5, day);
+  const streakAt = (habit: Habit, logs: HabitLog[], day: number) => scanStreaks(habit, logs, at(day)).current;
+  /** Jours attendus de la semaine commençant le lundi donné. */
+  const expectedIn = (habit: Habit, logs: HabitLog[], monday: number) => {
+    const isExpected = expectedDays(habit, logsByDate(logs));
+    return [0, 1, 2, 3, 4, 5, 6].map((i) => monday + i).filter((d) => isExpected(at(d)));
+  };
+
+  it('peu importe les jours : la série continue d’une semaine à l’autre', () => {
+    expect(streakAt(thrice, june(1, 2, 3, 12, 13, 14, 15, 18, 20), 21)).toBe(9);
+  });
+
+  it('attend exactement 3 jours par semaine, quel que soit ce qui est fait', () => {
+    expect(expectedIn(thrice, june(9, 10, 13), 8)).toEqual([9, 10, 13]);
+    expect(expectedIn(thrice, june(8), 8)).toEqual([8, 13, 14]); // manques en fin de semaine
+    expect(expectedIn(thrice, june(13, 14), 8)).toEqual([12, 13, 14]);
+    expect(expectedIn(thrice, [], 8)).toEqual([12, 13, 14]);
+  });
+
+  it('une quatrième séance est un bonus : ni attendue, ni comptée dans la série', () => {
+    expect(expectedIn(thrice, june(8, 9, 10, 11), 8)).toEqual([8, 9, 10]);
+    expect(streakAt(thrice, june(8, 9, 10, 11), 14)).toBe(3);
+  });
+
+  it('ne casse qu’au jour où la semaine devient impossible à tenir', () => {
+    const logs = june(1, 2, 3, 8); // semaine du 8 : une seule séance
+    expect(streakAt(thrice, logs, 13)).toBe(4); // samedi : samedi et dimanche suffisent encore
+    expect(streakAt(thrice, logs, 14)).toBe(0); // samedi raté : trop tard
+  });
+
+  it('un gel sauve une séance manquée', () => {
+    const logs = june(1, 2, 3, 8, 9, 10, 15, 16, 22, 23, 24); // 7e séance le 15, une manque ensuite
+    const scan = scanStreaks(thrice, logs, at(28));
+    expect(scan).toMatchObject({ current: 11, freezes: 0, frozenDays: ['2026-06-21'] });
+  });
+
+  it('même effort, même série que lundi, mercredi et vendredi', () => {
+    const logs = june(1, 3, 5, 8, 10, 12, 15, 17, 19, 22);
+    expect(scanStreaks(thrice, logs, at(23))).toEqual(scanStreaks(mwf, logs, at(23)));
+  });
+
+  it('la semaine de création, prise en route, ne réclame rien ; la suivante si', () => {
+    const born = { ...thrice, createdAt: new Date(2026, 5, 11, 9).toISOString() }; // un jeudi
+    expect(expectedIn(born, june(13), 8)).toEqual([13]);
+    expect(expectedIn(born, june(13), 15)).toEqual([19, 20, 21]);
+  });
+
+  it('changer de rythme en route garde la série et ne réclame rien cette semaine-là', () => {
+    const changed: Habit = {
+      ...thrice,
+      frequencyHistory: [{ frequency: { type: 'DAILY' }, until: '2026-06-10' }],
+    };
+    const logs = june(1, 2, 3, 4, 5, 6, 7, 8, 9);
+    expect(streakAt(changed, logs, 14)).toBe(9);
+    expect(scanStreaks(changed, logs, at(20))).toMatchObject({ current: 9, freezes: 0 }); // le 19 est gelé
+  });
+
+  it('compte la semaine, quantités incomplètes exclues', () => {
+    const drink: Habit = { ...water, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
+    const logs = [log('2026-06-08', 2), log('2026-06-09', 1), log('2026-06-14', 3), log('2026-06-15', 2)];
+    expect(weekCount(drink, logsByDate(logs), at(10))).toEqual({ done: 2, times: 3 });
+    expect(weekCount(daily, logsByDate(logs), at(10))).toBeNull();
+  });
+
+  it('une semaine tenue n’est pas une pause pour le badge « Reprise »', () => {
+    expect(missedExpectedDaysBeforeLastLog(thrice, june(1, 2, 3, 12))).toBe(0);
+    expect(missedExpectedDaysBeforeLastLog(thrice, june(1, 2, 3, 22))).toBe(6);
+  });
+
+  it('le changement d’heure ne décale pas la semaine', () => {
+    // Heure d'hiver dans la nuit du 24 au 25 octobre 2026, un dimanche.
+    const logs = ['2026-10-23', '2026-10-24', '2026-10-25'].map((d) => log(d));
+    expect(scanStreaks(thrice, logs, new Date(2026, 9, 26)).current).toBe(3);
   });
 });

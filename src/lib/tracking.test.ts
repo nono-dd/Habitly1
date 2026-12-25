@@ -2,13 +2,14 @@ import { describe, it, expect } from 'vitest';
 import type { Habit, HabitLog } from '../db/types.ts';
 import {
   isDayComplete,
+  correctQuantity,
+  quickAmounts,
   currentTarget,
   targetOf,
   progressPct,
   formatNumber,
   formatValue,
   formatProgress,
-  describeTracking,
   computeElapsedValue,
   elapsedValueFromMs,
   timerElapsedMs,
@@ -157,6 +158,45 @@ describe('cible figée sur le check-in (`HabitLog.target`)', () => {
   });
 });
 
+describe('correctQuantity', () => {
+  const eau = waterHabit.tracking;
+
+  it('remplace la valeur en gardant la cible figée et la note', () => {
+    expect(correctQuantity({ value: 30, target: 1.5, note: 'gourde' }, 3, eau)).toEqual({
+      value: 3, target: 1.5, note: 'gourde',
+    });
+  });
+
+  it('fige l’objectif courant quand le jour n’a pas encore de saisie', () => {
+    expect(correctQuantity(undefined, 1, eau)).toEqual({ value: 1, target: 2 });
+  });
+
+  it('à zéro, supprime le check-in — sauf s’il porte une note', () => {
+    expect(correctQuantity({ value: 3, target: 2 }, 0, eau)).toBeNull();
+    expect(correctQuantity({ value: 3, target: 2, note: 'malade' }, 0, eau)).toEqual({
+      value: 0, target: 2, note: 'malade',
+    });
+  });
+
+  it('à zéro, un ancien jour « fait » (cible 0) ne reste pas validé', () => {
+    const corrige = correctQuantity({ target: 0, note: 'x' }, 0, eau)!;
+    expect(isDayComplete(waterHabit, { ...log(), ...corrige })).toBe(false);
+  });
+});
+
+describe('quickAmounts', () => {
+  it('propose des ajouts ronds, croissants, qui ne dépassent pas l’objectif', () => {
+    expect(quickAmounts(2, 'L')).toEqual([0.25, 0.5, 1]);
+    expect(quickAmounts(20, 'pages')).toEqual([2, 5, 10]);
+    expect(quickAmounts(10000, 'pas')).toEqual([1000, 2000, 5000]);
+  });
+
+  it('ne coupe pas une unité entière en fractions', () => {
+    expect(quickAmounts(1, 'verres')).toEqual([1]);
+    for (const a of quickAmounts(8, 'verres')) expect(Number.isInteger(a)).toBe(true);
+  });
+});
+
 describe('progressPct', () => {
   it('ratio borné à 100, même en cas de dépassement', () => {
     expect(progressPct(waterHabit.tracking, 1)).toBe(50);
@@ -230,28 +270,6 @@ describe('formatValue / formatProgress', () => {
 
   it('formatProgress vide pour une habitude BOOLEAN', () => {
     expect(formatProgress(boolHabit, 1)).toBe('');
-  });
-});
-
-describe('describeTracking', () => {
-  it('décrit un objectif manuel, milliers groupés', () => {
-    expect(describeTracking({ type: 'QUANTITY', unit: 'pas', target: 10000, inputMode: 'manual' }))
-      .toBe(`10${NBSP}000 pas par jour`);
-  });
-
-  it('décrit un chronomètre', () => {
-    expect(describeTracking({ type: 'QUANTITY', unit: 'min', target: 10, inputMode: 'timer' }))
-      .toBe('Chrono 10 min');
-  });
-
-  it('ne décrit rien pour BOOLEAN (la fréquence dit déjà tout)', () => {
-    expect(describeTracking({ type: 'BOOLEAN' })).toBeNull();
-  });
-
-  it('décrit une checklist par son nombre d’étapes, accordé', () => {
-    expect(describeTracking(checklistHabit.tracking)).toBe('2 étapes');
-    expect(describeTracking({ type: 'CHECKLIST', items: [{ id: 'a', label: 'A' }] }))
-      .toBe('1 étape');
   });
 });
 

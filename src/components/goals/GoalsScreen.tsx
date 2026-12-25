@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
-import type { Goal, GoalPriority, Milestone, Measurement } from '../../db/types.ts';
+import type { Goal, GoalPriority, Habit, Milestone, Measurement } from '../../db/types.ts';
 import { useActiveGoals, useCompletedOrAbandonedGoals } from '../../hooks/useGoals.ts';
 import { useAllMilestones } from '../../hooks/useMilestones.ts';
 import { useAllMeasurements } from '../../hooks/useMeasurements.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogsByHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
-import { goalProgress, daysRemaining, PRIORITY_COLOR } from '../../lib/goals.ts';
+import { goalProgress, daysRemaining } from '../../lib/goals.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { EmptyState, PageHeader, ProgressBar, clickableCard, pageWidth, primaryButton } from '../ui/kit.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
 import { ChallengeSection } from './ChallengeSection.tsx';
 
@@ -16,7 +17,7 @@ interface GoalsScreenProps {
   onCreate: () => void;
 }
 
-const PRIORITY_LABEL: Record<GoalPriority, string> = { low: 'Basse', medium: 'Moyenne', high: 'Haute' };
+const PRIORITY_LABEL: Record<GoalPriority, string> = { low: 'basse', medium: 'moyenne', high: 'haute' };
 
 /** Écran Objectifs : liste des objectifs actifs (progression, jours restants,
  *  priorité) + section terminés/abandonnés repliable, façon ArchivedSection. */
@@ -55,24 +56,25 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
 
   return (
     <div>
-      <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-4 pt-6 backdrop-blur-xl">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Objectifs</h1>
-        <div className="mt-0.5 text-sm text-muted">
-          {goals ? `${goals.length} actif${goals.length > 1 ? 's' : ''}` : ' '}
-        </div>
-      </header>
+      <PageHeader title="Objectifs">
+        {/* Dès la tablette, la navigation latérale porte cette action. */}
+        <button onClick={onCreate} className={`${primaryButton} !px-4 text-sm md:hidden`}>
+          <Icon name="plus" size={18} stroke={2.4} />
+          <span>Nouvel objectif</span>
+        </button>
+      </PageHeader>
 
-      <div className="flex flex-col gap-3 px-5 pb-7 pt-4">
+      {/* Ordinateur : objectifs à gauche, défis du mois à droite. */}
+      <div
+        className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:pt-6 xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start xl:gap-x-8 2xl:grid-cols-[minmax(0,1fr)_420px]`}
+      >
+        <div className="min-w-0">
         {loading ? (
-          <p className="py-10 text-center text-sm text-faint">Chargement…</p>
+          <p className="py-10 text-center text-base text-muted">Chargement…</p>
         ) : goals.length === 0 ? (
-          <div className="rounded-card border border-dashed border-line py-12 text-center text-sm text-faint">
-            Aucun objectif. Touche « Nouvel objectif » pour commencer.
-          </div>
+          <EmptyState>Aucun objectif. Choisis « Nouvel objectif » pour commencer.</EmptyState>
         ) : (
-          // Cadre élargi (md) : les fiches d'objectif passent sur deux colonnes ;
-          // le reste de l'écran (création, défis, terminés) garde la pleine largeur.
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 md:grid-cols-2 md:gap-4 2xl:grid-cols-3">
             {goals.map((goal) => {
               const habit = goal.tracking.type === 'QUALITATIVE' ? habitsById.get(goal.tracking.habitId) : undefined;
               const habitLogs = habit ? logsByHabit.get(habit.id) ?? [] : [];
@@ -84,19 +86,19 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
                 today,
               });
               return (
-                <GoalCard key={goal.id} goal={goal} pct={pct} today={today} onOpen={() => onOpenGoal(goal)} />
+                <GoalCard
+                  key={goal.id}
+                  goal={goal}
+                  habit={habit}
+                  pct={pct}
+                  today={today}
+                  onOpen={() => onOpenGoal(goal)}
+                />
               );
             })}
           </div>
         )}
-
-        <button
-          onClick={onCreate}
-          className="mt-1 flex items-center justify-center gap-2 rounded-xl border border-dashed border-line py-3 text-sm font-medium text-muted hover:text-ink"
-        >
-          <Icon name="plus" size={16} />
-          Nouvel objectif
-        </button>
+        </div>
 
         {/* Les logs lui sont passés, pas relus : deux `useAllLogs` sur le même
             écran, c'est deux relectures de toute la table à chaque check-in. */}
@@ -110,11 +112,14 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
 
 function GoalCard({
   goal,
+  habit,
   pct,
   today,
   onOpen,
 }: {
   goal: Goal;
+  /** Habitude liée, s'il y en a une : elle prête sa couleur à la barre. */
+  habit: Habit | undefined;
   pct: number;
   today: Date;
   onOpen: () => void;
@@ -127,34 +132,25 @@ function GoalCard({
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={onActivateKey(onOpen)}
-      className="flex cursor-pointer flex-col gap-3 rounded-card border border-line bg-surface px-4 py-4"
+      className={`flex flex-col rounded-card bg-surface p-4 md:min-h-[156px] md:p-5 ${clickableCard}`}
     >
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate text-base font-medium text-ink">{goal.title}</div>
-          {goal.category && <div className="mt-0.5 text-xs text-faint">{goal.category}</div>}
+          <h2 className="text-lg font-bold leading-snug text-ink">{goal.title}</h2>
+          <div className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-muted">
+            {goal.category && <span>{goal.category}</span>}
+            <span>Priorité {PRIORITY_LABEL[goal.priority]}</span>
+          </div>
         </div>
-        <span
-          className="shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium"
-          style={{
-            color: PRIORITY_COLOR[goal.priority],
-            borderColor: `${PRIORITY_COLOR[goal.priority]}55`,
-            background: `${PRIORITY_COLOR[goal.priority]}1A`,
-          }}
-        >
-          {PRIORITY_LABEL[goal.priority]}
+        <span className="shrink-0 text-3xl font-extrabold leading-none tracking-tighter text-ink">
+          {pct}%
         </span>
       </div>
-
-      <div className="h-2 overflow-hidden rounded-full bg-[#23262E]">
-        <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
-      </div>
-
-      <div className="flex items-center justify-between text-xs text-faint">
-        <span className="font-mono text-muted">{pct}%</span>
-        <span className={overdue ? 'text-[#E0709A]' : ''}>
+      <div className="mt-auto pt-4">
+        <ProgressBar pct={pct} {...(habit ? { color: habit.color } : {})} />
+        <div className={`mt-2 text-sm ${overdue ? 'font-semibold text-danger' : 'text-muted'}`}>
           {overdue ? `En retard de ${Math.abs(remaining)} j` : `${remaining} j restants`}
-        </span>
+        </div>
       </div>
     </div>
   );
@@ -170,10 +166,12 @@ function CompletedOrAbandonedSection({ onOpenGoal }: { onOpenGoal: (goal: Goal) 
     <div className="mt-2 flex flex-col gap-2">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 self-start text-xs font-medium text-faint hover:text-muted"
+        aria-expanded={open}
+        className="flex min-h-11 items-center gap-2 self-start text-sm font-semibold text-muted hover:text-ink"
       >
-        <Icon name="archive" size={14} />
-        Terminés / abandonnés ({goals.length}) {open ? '▾' : '▸'}
+        <Icon name="archive" size={16} />
+        <span>Terminés / abandonnés ({goals.length})</span>
+        <Icon name={open ? 'chevronUp' : 'chevronDown'} size={16} stroke={2} />
       </button>
       {open &&
         goals.map((goal) => (
@@ -183,11 +181,11 @@ function CompletedOrAbandonedSection({ onOpenGoal }: { onOpenGoal: (goal: Goal) 
             tabIndex={0}
             onClick={() => onOpenGoal(goal)}
             onKeyDown={onActivateKey(() => onOpenGoal(goal))}
-            className="flex cursor-pointer items-center gap-3.5 rounded-card border border-line bg-surface/60 px-4 py-3 opacity-70"
+            className={`rounded-card bg-surface px-4 py-3 ${clickableCard}`}
           >
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium text-ink">{goal.title}</div>
-              <div className="mt-0.5 text-xs text-faint">{goal.status === 'completed' ? 'Terminé' : 'Abandonné'}</div>
+            <div className="text-base font-semibold text-ink">{goal.title}</div>
+            <div className={`text-sm ${goal.status === 'completed' ? 'text-success' : 'text-muted'}`}>
+              {goal.status === 'completed' ? 'Terminé' : 'Abandonné'}
             </div>
           </div>
         ))}

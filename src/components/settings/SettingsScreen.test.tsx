@@ -68,16 +68,29 @@ describe('SettingsScreen — profil', () => {
 
     expect(ecrire.saveProfile).not.toHaveBeenCalled();
     expect(
-      screen.getByText('Prénom et nom requis, en lettres uniquement — une saisie invalide n\'est pas enregistrée.'),
+      screen.getByText('Prénom requis, lettres uniquement : une saisie invalide n\'est pas enregistrée.'),
     ).toBeTruthy();
   });
 
-  it('prénom + nom valides enregistrent le profil nettoyé', async () => {
+  it.each([
+    ['dans le futur', '2099-01-01'],
+    ['qui donnerait plus de 120 ans', '1901-01-01'],
+  ])('une date de naissance %s n’est pas enregistrée', (_, date) => {
+    afficher();
+    setInput(screen.getByLabelText('Prénom'), 'Alex');
+    ecrire.saveProfile.mockClear();
+    setInput(screen.getByLabelText('Date de naissance (facultative)'), date);
+
+    expect(ecrire.saveProfile).not.toHaveBeenCalled();
+    expect(screen.getByText(/120 ans maximum/)).toBeTruthy();
+  });
+
+  it('enregistre le profil nettoyé ; le nom est facultatif', async () => {
     afficher();
     setInput(screen.getByLabelText('Prénom'), '  Alex  ');
-    setInput(screen.getByLabelText('Nom'), 'Durand');
+    expect(ecrire.saveProfile).toHaveBeenLastCalledWith({ firstName: 'Alex', lastName: '' });
 
-    expect(ecrire.saveProfile).toHaveBeenCalledTimes(1);
+    setInput(screen.getByLabelText('Nom'), 'Durand');
     expect(ecrire.saveProfile).toHaveBeenLastCalledWith({ firstName: 'Alex', lastName: 'Durand' });
   });
 });

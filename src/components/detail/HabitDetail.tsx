@@ -6,6 +6,7 @@ import {
   useLogsOfHabit,
   addQuantityValue,
   setNote,
+  setQuantityValue,
   toggleChecklistItem,
 } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
@@ -18,12 +19,13 @@ import {
   stopTimer,
   cancelTimer,
 } from '../../hooks/useHabits.ts';
-import { getHabitStats } from '../../lib/streaks.ts';
-import { formatProgress, trackingOf } from '../../lib/tracking.ts';
+import { describeWeek, getHabitStats } from '../../lib/streaks.ts';
+import { formatProgress, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
 import { describeFrequency, dayKey } from '../../lib/frequency.ts';
 import { buildYearHeatmap } from '../../lib/heatmap.ts';
 import { tint, cellColor, INTENSITY_ALPHA } from '../../lib/color.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { IconButton, clickableCard, pageWidth } from '../ui/kit.tsx';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 
 interface HabitDetailProps {
@@ -55,12 +57,13 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
     [dbLogs, checkins.pending, today],
   );
 
-  const { logs, stats, heatmap, todayLog } = useMemo(() => {
+  const { logs, stats, weekLabel, heatmap, todayLog } = useMemo(() => {
     // Plus de filtre par habitude : la requête ne rapporte que celle-ci.
     const logs = allLogs ?? [];
     return {
       logs,
       stats: getHabitStats(habit, logs, today),
+      weekLabel: describeWeek(habit, logsByDate(logs), today, today),
       heatmap: buildYearHeatmap(habit, logs, today),
       todayLog: logs.find((l) => l.date === todayKey),
     };
@@ -87,129 +90,135 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
 
   return (
     <div>
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line-soft bg-frame/85 px-3.5 py-4 backdrop-blur-xl">
-        <button
-          onClick={onBack}
-          aria-label="Retour"
-          className="flex h-[38px] w-[38px] items-center justify-center rounded-full text-muted hover:text-ink"
-        >
-          <Icon name="chevronLeft" size={22} stroke={1.8} />
-        </button>
-        <div className="truncate text-base font-medium text-ink">{habit.name}</div>
-        <button
-          onClick={() => onEdit(habit)}
-          aria-label="Modifier"
-          className="flex h-[38px] w-[38px] items-center justify-center rounded-full text-muted hover:text-ink"
-        >
-          <Icon name="pen" size={18} stroke={1.7} />
-        </button>
-      </header>
+      {/* L'en-tête prend la couleur de l'habitude : on sait où on est avant de lire.
+          Au téléphone une carte arrondie, sur grand écran un bandeau bord à bord. */}
+      <div className="rounded-b-sheet pb-6 text-on-color md:rounded-none" style={{ background: habit.color }}>
+        <header className={`${pageWidth} flex items-center justify-between !px-2.5 py-2.5 md:min-h-[72px] md:!pl-5 md:!pr-7 xl:!pr-8 2xl:!pl-7 2xl:!pr-10`}>
+          <div className="flex items-center gap-1.5">
+            <IconButton icon="chevronLeft" label="Retour" onClick={onBack} className="text-on-color" />
+            <span aria-hidden="true" className="hidden text-base font-medium md:block">Aujourd’hui</span>
+          </div>
+          <IconButton
+            icon="pen"
+            label="Modifier"
+            labelled
+            onClick={() => onEdit(habit)}
+            className="text-on-color md:bg-on-color/10 md:hover:bg-on-color/20"
+          />
+        </header>
+        <div className={`${pageWidth} md:flex md:items-end md:justify-between md:gap-10`}>
+          <div className="flex min-w-0 items-center gap-5">
+            <span className="hidden h-16 w-16 shrink-0 xl:h-20 xl:w-20 items-center justify-center rounded-card bg-on-color md:flex" style={{ color: habit.color }}>
+              <Icon name={habit.icon} size={38} stroke={1.8} />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-3xl font-extrabold leading-tight tracking-tight xl:text-4xl">{habit.name}</h1>
+              <div className="mt-1 text-base font-medium">
+                {[describeFrequency(habit.frequency), weekLabel].filter(Boolean).join(', ')}
+              </div>
+            </div>
+          </div>
+          <div className="mt-7 flex items-end gap-6 md:mt-0 md:shrink-0 md:gap-9">
+            <Stat value={stats.current} label="Série actuelle" main />
+            <Stat value={stats.best} label="Meilleure série" />
+            <Stat value={stats.total} label="Complétions" />
+          </div>
+        </div>
+      </div>
 
-      <div className="px-5 pb-8 pt-5">
+      <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-4 md:grid md:grid-cols-2 md:gap-4 md:pt-6 xl:grid-cols-3`}>
         {checkins.error && (
-          <p className="mb-4 rounded-card border border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-2.5 text-sm text-ink">
+          <p role="alert" className="rounded-card bg-surface px-4 py-3 text-sm text-danger md:col-span-full">
             {checkins.error}
           </p>
         )}
 
-        <div className="mb-[22px] flex items-center gap-3.5">
-          <span
-            className="flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-2xl"
-            style={{ background: tint(habit.color), color: habit.color }}
-          >
-            <Icon name={habit.icon} size={26} />
-          </span>
-          <div className="min-w-0">
-            <div className="font-display text-2xl font-semibold leading-tight tracking-tight text-ink">
-              {habit.name}
-            </div>
-            <div className="mt-1 text-sm text-faint">{describeFrequency(habit.frequency)}</div>
-          </div>
-        </div>
-
-        {/* CHECKLIST comme QUANTITY : sans ce cas, une habitude à étapes n'avait
-            aucun point d'entrée vers la saisie du jour depuis cette fiche — il
-            fallait passer par un tap sur la heatmap pour cocher ses étapes. */}
+        {/* Quantité, chrono ou étapes : la saisie du jour se fait aussi d'ici. */}
         {tracking.type !== 'BOOLEAN' && (
           <button
             onClick={() => setSheetFor(todayKey)}
-            className="mb-[22px] flex w-full items-center justify-between rounded-card border border-line bg-surface p-4 text-left"
+            className={`relative isolate flex min-h-[72px] w-full items-center justify-between gap-3 overflow-hidden rounded-card bg-surface px-4 py-3 text-left ${clickableCard}`}
           >
-            <div>
-              <div className="text-xs text-faint">Aujourd’hui</div>
-              <div className="mt-1 font-mono text-lg font-medium text-ink">
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 -z-10 transition-[width] duration-300"
+              style={{
+                width: `${progressPct(tracking, todayLog?.value)}%`,
+                background: `color-mix(in srgb, ${habit.color} 32%, var(--color-surface))`,
+              }}
+            />
+            <span className="text-ink">
+              <span className="block text-sm">Aujourd’hui</span>
+              <span className="block text-xl font-extrabold tracking-tight">
                 {formatProgress(habit, todayLog?.value ?? 0)}
-              </div>
-            </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-frame">
-              <Icon name="plus" size={18} stroke={2} />
+              </span>
+            </span>
+            <span className="flex min-h-11 items-center rounded-chip bg-ink px-4 text-sm font-semibold text-frame">
+              {todayLog ? 'Modifier' : 'Saisir'}
             </span>
           </button>
         )}
 
-        <div className="mb-[22px] grid grid-cols-3 gap-2.5">
-          <StatCard value={stats.current} label="Série actuelle" accent />
-          <StatCard value={stats.best} label="Meilleure série" />
-          <StatCard value={stats.total} label="Complétions" />
-        </div>
-
         {stats.freezes > 0 && (
-          <div className="mb-[22px] flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3">
-            <Icon name="snowflake" size={17} stroke={1.7} className="shrink-0 text-accent" />
+          <div className="flex items-center gap-3 rounded-card bg-surface px-4 py-3.5">
+            <Icon name="snowflake" size={20} stroke={1.9} className="shrink-0 text-ink" />
             <span className="text-sm leading-snug text-muted">
-              {stats.freezes === 1 ? '1 gel de série en réserve' : `${stats.freezes} gels de série en réserve`}
-              {' '}— un jour manqué ne cassera pas ta série.
+              {stats.freezes === 1 ? '1 gel en réserve' : `${stats.freezes} gels en réserve`} :{' '}
+              {weekLabel ? 'une fois manquée' : 'un jour manqué'} ne casse pas ta série.
             </span>
           </div>
         )}
 
         {todayLog?.note && (
-          <div className="mb-[22px] rounded-card border border-line bg-surface p-4">
-            <div className="mb-1.5 flex items-center gap-1.5 text-xs text-faint">
-              <Icon name="pen" size={12} stroke={1.7} />
-              Note du jour
-            </div>
-            <p className="text-sm text-ink">{todayLog.note}</p>
+          <div className="rounded-card bg-surface p-4">
+            <h2 className="text-sm font-semibold text-muted">Note du jour</h2>
+            <p className="mt-1 text-base text-ink">{todayLog.note}</p>
           </div>
         )}
 
-        <div className="rounded-card border border-line bg-surface px-4 py-5">
-          <div className="mb-3.5 flex items-center justify-between">
-            <div className="text-sm font-semibold text-ink">12 derniers mois</div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-faint">Moins</span>
-              {([1, 2, 3, 4] as const).map((level) => (
-                <span
-                  key={level}
-                  className="h-[11px] w-[11px] rounded-[3px]"
-                  style={{ background: tint(habit.color, INTENSITY_ALPHA[level]) }}
-                />
-              ))}
-              <span className="text-xs text-faint">Plus</span>
-            </div>
+        {/* L'année, en pleine largeur : sur grand écran elle passe en premier. */}
+        <div className="min-w-0 rounded-card bg-surface p-4 sm:p-5 md:order-first md:col-span-full xl:p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-lg font-extrabold tracking-tight text-ink">12 derniers mois</h2>
+            {/* « Fait / pas fait » n'a pas de degré : l'échelle n'y dirait rien. */}
+            {tracking.type === 'QUANTITY' && (
+              <div className="flex items-center gap-1 text-xs text-muted">
+                <span className="mr-0.5">Atteint</span>
+                {([1, 2, 3, 4] as const).map((level) => (
+                  <span
+                    key={level}
+                    className="h-3.5 w-3.5 rounded-[3px]"
+                    style={{ background: tint(habit.color, INTENSITY_ALPHA[level]) }}
+                  />
+                ))}
+                <span className="ml-0.5">Doublé</span>
+              </div>
+            )}
           </div>
 
           <div ref={heatScroll} className="scrollarea overflow-x-auto">
-            <div className="min-w-max">
-              <div className="relative mb-1.5 h-3.5">
+            {/* Colonnes d'égale largeur, 16 px au moins : la grille défile au téléphone
+                et s'étire jusqu'aux bords dès qu'elle a la place. */}
+            <div className="min-w-[1007px] xl:min-w-0">
+              <div className="relative mb-1.5 h-4">
                 {heatmap.months.map((m) => (
                   <span
                     key={m.key}
-                    className="absolute font-mono text-2xs text-faint"
-                    style={{ left: m.left }}
+                    className="absolute text-2xs text-muted"
+                    style={{ left: `${(m.week / heatmap.weeks.length) * 100}%` }}
                   >
                     {m.label}
                   </span>
                 ))}
               </div>
-              <div className="flex gap-1">
+              <div className="flex">
                 {heatmap.weeks.map((wk) => (
-                  <div key={wk.key} className="flex flex-col gap-1">
+                  <div key={wk.key} className="flex min-w-0 flex-1 flex-col gap-[3px] pr-[3px]">
                     {wk.days.map((cell) =>
                       cell.state === 'future' ? (
                         <span
                           key={cell.key}
-                          className="h-[11px] w-[11px] rounded-[3px]"
+                          className="aspect-square w-full rounded-[4px]"
                           style={{ background: cellColor(habit, cell) }}
                         />
                       ) : (
@@ -222,7 +231,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
                             { locale: fr },
                           )}`}
                           title={format(parseISO(cell.date), 'EEE d MMM yyyy', { locale: fr })}
-                          className="h-[11px] w-[11px] rounded-[3px] transition-transform hover:scale-125 hover:ring-1 hover:ring-ink/40"
+                          className="aspect-square w-full rounded-[4px] hover:ring-2 hover:ring-ink"
                           style={{ background: cellColor(habit, cell) }}
                         />
                       ),
@@ -232,8 +241,8 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
               </div>
             </div>
           </div>
-          <p className="mt-3 text-xs text-faint">
-            Touche un jour pour corriger un oubli — la série se recalcule aussitôt.
+          <p className="mt-3 text-sm text-muted">
+            Choisis un jour pour corriger un oubli : la série se recalcule aussitôt.
           </p>
         </div>
       </div>
@@ -246,6 +255,8 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
           actions={{
             addQuantityValue: (amount, note) =>
               addQuantityValue(habit.id, parseISO(sheetFor), amount, note),
+            setQuantityValue: (value, note) =>
+              setQuantityValue(habit.id, parseISO(sheetFor), value, note),
             setNote: (note) => setNote(habit.id, parseISO(sheetFor), note),
             startTimer: () => startTimer(habit.id),
             pauseTimer: () => pauseTimer(habit.id),
@@ -262,15 +273,15 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
   );
 }
 
-function StatCard({ value, label, accent }: { value: number; label: string; accent?: boolean }) {
+function Stat({ value, label, main }: { value: number; label: string; main?: boolean }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface px-3 py-4 text-center">
+    <div className={main ? 'mr-auto' : ''}>
       <div
-        className={`font-mono text-3xl font-medium leading-none ${accent ? 'text-accent' : 'text-ink'}`}
+        className={`font-extrabold leading-none tracking-tighter ${main ? 'text-7xl' : 'text-3xl'}`}
       >
         {value}
       </div>
-      <div className="mt-1.5 text-xs text-muted">{label}</div>
+      <div className="mt-1 text-sm font-medium">{label}</div>
     </div>
   );
 }

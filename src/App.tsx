@@ -1,4 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
+import { format, isSameDay } from 'date-fns';
+import { fr } from 'date-fns/locale';
 import type { Habit, Goal } from './db/types.ts';
 import type { Profile } from './lib/profile.ts';
 import type { HabitTemplate } from './constants/habitTemplates.ts';
@@ -9,6 +11,7 @@ import {
   deleteHabit,
   type HabitDraft,
 } from './hooks/useHabits.ts';
+import { nextDueDate } from './lib/frequency.ts';
 import { createGoal, updateGoal, setGoalStatus, type GoalDraft } from './hooks/useGoals.ts';
 import { HomeScreen } from './components/checkin/HomeScreen.tsx';
 import { HabitDetail } from './components/detail/HabitDetail.tsx';
@@ -25,6 +28,7 @@ import { useReminders } from './hooks/useReminders.ts';
 import { useTimerAutoStop } from './hooks/useTimerAutoStop.ts';
 import { useWriteErrors } from './hooks/useWriteErrors.ts';
 import { Icon } from './components/ui/Icon.tsx';
+import { IconButton } from './components/ui/kit.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 
 /* ── Écrans chargés à la demande ──
@@ -44,11 +48,6 @@ const GoalDetailScreen = lazy(() =>
 const HabitForm = lazy(() =>
   import('./components/habits/HabitForm.tsx').then((m) => ({ default: m.HabitForm })),
 );
-const HabitTemplateGallery = lazy(() =>
-  import('./components/habits/HabitTemplateGallery.tsx').then((m) => ({
-    default: m.HabitTemplateGallery,
-  })),
-);
 const GoalForm = lazy(() =>
   import('./components/goals/GoalForm.tsx').then((m) => ({ default: m.GoalForm })),
 );
@@ -65,7 +64,6 @@ const PrivateScreen = lazy(() =>
 type Screen =
   | TabbedScreen
   | 'detail'
-  | 'habitTemplates'
   | 'form'
   | 'settings'
   | 'private'
@@ -91,20 +89,19 @@ type Screen =
  * l'enveloppe — cadre + padding dépassaient le viewport, qui se mettait à défiler
  * derrière la zone défilante interne (mesuré : 6 px de trop en 1280×720).
  *
- * La largeur de LECTURE n'est pas portée par le cadre mais par la colonne de
- * contenu (cf. `narrowColumn` plus bas) : le fond va d'un bord à l'autre, le texte
- * garde une longueur de ligne lisible.
+ * La largeur du CONTENU n'est pas portée par le cadre : chaque écran pose
+ * `pageWidth` (cf. ui/kit) sur son en-tête et sur son contenu. Le filet de
+ * l'en-tête va ainsi d'un bord à l'autre, le contenu s'arrête à 1600 px.
  */
 const FRAME_BASE =
   'relative flex h-full w-full flex-col overflow-hidden bg-frame ' +
   'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]';
 
 /** Raccourci PWA (cf. `shortcuts` du manifeste) : `/?action=new` démarre
- *  directement sur la création d'habitude — donc la galerie de modèles, même
- *  point d'entrée que le bouton « Nouvelle habitude » (cf. `openCreate`). */
+ *  directement sur la création d'habitude, comme le bouton « Nouvelle habitude ». */
 function initialScreen(): Screen {
   return new URLSearchParams(window.location.search).get('action') === 'new'
-    ? 'habitTemplates'
+    ? 'form'
     : 'home';
 }
 
@@ -120,10 +117,11 @@ export default function App() {
     if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
   }, []);
   const [editing, setEditing] = useState<Habit | null>(null);
-  /** Modèle choisi dans la galerie, prérempli dans le formulaire de création.
-   *  `null` = « partir de zéro ». Purement transitoire : rien n'en subsiste une
-   *  fois l'habitude créée. */
+  /** Modèle touché sur l'accueil, point de départ du formulaire de création. */
   const [template, setTemplate] = useState<HabitTemplate | null>(null);
+  /** Confirmation d'une création, sur l'accueil : l'habitude peut s'y trouver
+   *  sous la ligne de flottaison, ou être absente si elle n'est pas prévue ce jour-là. */
+  const [created, setCreated] = useState<string | null>(null);
   const [detail, setDetail] = useState<Habit | null>(null);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [goalDetail, setGoalDetail] = useState<Goal | null>(null);
@@ -133,14 +131,8 @@ export default function App() {
   function goBack() {
     switch (screen) {
       case 'form':
-        // En création, le parent est la galerie de modèles qu'on vient de
-        // traverser — pas l'accueil : revenir en arrière doit permettre de
-        // choisir un autre modèle sans repartir du bouton « Nouvelle habitude ».
-        setScreen(editing ? 'detail' : 'habitTemplates');
+        setScreen(editing ? 'detail' : 'home');
         setEditing(null);
-        break;
-      case 'habitTemplates':
-        setScreen('home');
         break;
       case 'goalForm':
         setScreen(editingGoal ? 'goalDetail' : 'goals');
@@ -163,6 +155,11 @@ export default function App() {
   // couvrir tous les écrans.
   const writeErrors = useWriteErrors();
 
+  // La confirmation ne vaut que pour ce passage sur l'accueil.
+  useEffect(() => {
+    if (screen !== 'home') setCreated(null);
+  }, [screen]);
+
   useBackButton(screen, screen === 'home', goBack);
   // Actifs sur tous les écrans : rappels d'habitudes et arrêt auto des chronos.
   useReminders();
@@ -173,12 +170,10 @@ export default function App() {
     setScreen('detail');
   }
 
-  /** Création : passe d'abord par la galerie de modèles (elle porte aussi
-   *  « Partir de zéro », donc rien n'oblige à en choisir un). */
-  function openCreate() {
+  function openCreate(suggested?: HabitTemplate) {
     setEditing(null);
-    setTemplate(null);
-    setScreen('habitTemplates');
+    setTemplate(suggested ?? null);
+    setScreen('form');
   }
 
   function openEdit(habit: Habit) {
@@ -190,12 +185,19 @@ export default function App() {
     if (editing) {
       // Édition ouverte depuis Détail (seul point d'entrée actuel) : on y revient,
       // avec les champs modifiés reflétés immédiatement (pas d'attente du re-fetch).
-      await updateHabit(editing.id, draft);
-      setDetail({ ...editing, ...draft });
+      const updated = await updateHabit(editing.id, draft);
+      setDetail(updated ?? { ...editing, ...draft });
       setEditing(null);
       setScreen('detail');
     } else {
       await createHabit(draft);
+      const today = new Date();
+      const next = nextDueDate(draft.frequency, today);
+      const later = next && !isSameDay(next, today);
+      setCreated(
+        `« ${draft.name} » est ajoutée.` +
+          (later ? ` Premier jour : ${format(next, 'EEEE', { locale: fr })}.` : ''),
+      );
       setScreen('home');
     }
   }
@@ -243,7 +245,7 @@ export default function App() {
     setScreen('goalForm');
   }
 
-  async function handleGoalSubmit(draft: GoalDraft) {
+  async function handleGoalSubmit(draft: GoalDraft, steps: string[]) {
     if (editingGoal) {
       // Même logique que handleSubmit (habitudes) : retour à la fiche avec les
       // champs modifiés reflétés immédiatement, pas d'attente du re-fetch.
@@ -252,7 +254,7 @@ export default function App() {
       setEditingGoal(null);
       setScreen('goalDetail');
     } else {
-      await createGoal(draft);
+      await createGoal(draft, steps);
       setScreen('goals');
     }
   }
@@ -267,24 +269,12 @@ export default function App() {
   const showTabbed =
     screen === 'home' || screen === 'stats' || screen === 'goals' || screen === 'badges' || screen === 'activity';
 
-  /** Colonne de lecture sur grand écran : les écrans de saisie (formulaires,
-   *  réglages) restent étroits — un champ de 850 px ne se lit pas — alors que les
-   *  listes et tableaux de bord exploitent toute la largeur disponible. */
-  const narrowColumn =
-    screen === 'form' || screen === 'goalForm' || screen === 'settings' || screen === 'private';
-
   if (!profile) {
     return (
       <div className="h-dvh w-full overflow-hidden">
         <div className={FRAME_BASE}>
           <main className="scrollarea flex-1 animate-fadeup overflow-y-auto overflow-x-hidden">
-            {/* Le fond va d'un bord à l'autre, le formulaire non : étiré sur toute
-                la largeur d'un écran de bureau, il deviendrait illisible.
-                `h-full` : hauteur définie, sans quoi le `min-h-full` qui centre
-                verticalement le formulaire retomberait à zéro. */}
-            <div className="mx-auto h-full w-full max-w-[440px]">
-              <OnboardingScreen onDone={saveProfile} />
-            </div>
+            <OnboardingScreen onDone={saveProfile} />
           </main>
         </div>
       </div>
@@ -297,13 +287,13 @@ export default function App() {
      toutes les tailles d'écran. */
   return (
     <div className="h-dvh w-full overflow-hidden">
-      {/* Jusqu'à `lg` : une seule colonne, navigation en bas (zone du pouce).
-          ≥ lg : le rail latéral prend le relais, d'où le passage en ligne. */}
-      <div className={`${FRAME_BASE} lg:flex-row`}>
+      {/* Téléphone : une colonne, navigation en bas (zone du pouce).
+          ≥ md : la navigation passe à gauche, d'où le passage en ligne. */}
+      <div className={`${FRAME_BASE} md:flex-row`}>
         <SideNav
           current={showTabbed ? (screen as TabbedScreen) : null}
           onNavigate={(s) => setScreen(s)}
-          onCreate={screen === 'goals' ? openGoalCreate : openCreate}
+          onCreate={() => (screen === 'goals' ? openGoalCreate() : openCreate())}
           onOpenSettings={() => setScreen('settings')}
           settingsActive={screen === 'settings'}
           firstName={profile.firstName}
@@ -322,19 +312,8 @@ export default function App() {
               d'atteindre le contenu sans retraverser la navigation à chaque écran. */}
           <main
             key={screen}
-            className="scrollarea flex-1 animate-fadeup overflow-y-auto overflow-x-hidden"
+            className="pagescroll flex-1 animate-fadeup overflow-y-auto overflow-x-hidden"
           >
-            {/* Seule barrière de largeur de l'app depuis que le cadre va d'un bord
-                à l'autre : les plafonds `md` reprennent la largeur qu'avait le
-                cadre à cette taille (720 px), pour que le passage au bord à bord
-                n'étire pas les listes sur une tablette. */}
-            <div
-              className={`mx-auto w-full ${
-                narrowColumn
-                  ? 'md:max-w-[620px]'
-                  : 'md:max-w-[720px] lg:max-w-[900px] xl:max-w-[1000px]'
-              }`}
-            >
               {/* Frontière d'erreur PAR ÉCRAN, hors de la navigation : un écran qui
                   casse n'emporte plus l'app entière. `key={screen}` la réarme au
                   changement d'onglet — sinon l'erreur survivrait à la navigation.
@@ -344,25 +323,15 @@ export default function App() {
                   fallback={<p className="py-16 text-center text-sm text-faint">Chargement…</p>}
                 >
               {screen === 'home' && (
-                <HomeScreen onOpenHabit={openDetail} onOpenSettings={() => setScreen('settings')} />
+                <HomeScreen
+                  onOpenHabit={openDetail}
+                  onOpenSettings={() => setScreen('settings')}
+                  onCreate={openCreate}
+                />
               )}
 
               {screen === 'detail' && detail && (
                 <HabitDetail habit={detail} onBack={goBack} onEdit={openEdit} />
-              )}
-
-              {screen === 'habitTemplates' && (
-                <HabitTemplateGallery
-                  onPick={(t) => {
-                    setTemplate(t);
-                    setScreen('form');
-                  }}
-                  onScratch={() => {
-                    setTemplate(null);
-                    setScreen('form');
-                  }}
-                  onCancel={goBack}
-                />
               )}
 
               {screen === 'form' && (
@@ -412,23 +381,34 @@ export default function App() {
               )}
                 </Suspense>
               </ErrorBoundary>
-            </div>
           </main>
+
+          {created && screen === 'home' && (
+            <div
+              role="status"
+              className="flex shrink-0 items-center gap-3 border-t border-line bg-surface py-1.5 pl-4 pr-1.5"
+            >
+              <Icon name="check" size={16} stroke={2.4} className="shrink-0 text-ink" />
+              <span className="min-w-0 flex-1 text-sm leading-snug text-ink">{created}</span>
+              <button
+                onClick={() => openCreate()}
+                aria-label="En créer une autre"
+                className="min-h-11 shrink-0 px-2 text-sm font-semibold text-ink underline underline-offset-4"
+              >
+                Une autre
+              </button>
+              <IconButton icon="x" label="Masquer la confirmation" onClick={() => setCreated(null)} />
+            </div>
+          )}
 
           {writeErrors.message && (
             <div
               role="alert"
-              className="flex shrink-0 items-center gap-3 border-t border-[#E0709A]/40 bg-[#E0709A]/10 px-4 py-3"
+              className="flex shrink-0 items-center gap-3 border-t border-line bg-surface py-1.5 pl-4 pr-1.5"
             >
-              <Icon name="x" size={16} stroke={1.9} className="shrink-0 text-[#E0709A]" />
-              <span className="text-xs leading-snug text-ink">{writeErrors.message}</span>
-              <button
-                onClick={writeErrors.dismiss}
-                aria-label="Masquer l’alerte"
-                className="ml-auto shrink-0 text-faint hover:text-muted"
-              >
-                <Icon name="x" size={15} stroke={1.8} />
-              </button>
+              <Icon name="x" size={16} stroke={1.9} className="shrink-0 text-danger" />
+              <span className="min-w-0 flex-1 text-sm leading-snug text-ink">{writeErrors.message}</span>
+              <IconButton icon="x" label="Masquer l’alerte" onClick={writeErrors.dismiss} />
             </div>
           )}
 
@@ -436,7 +416,7 @@ export default function App() {
             <BottomNav
               current={screen}
               onNavigate={(s) => setScreen(s)}
-              onCreate={screen === 'goals' ? openGoalCreate : openCreate}
+              onCreate={() => (screen === 'goals' ? openGoalCreate() : openCreate())}
             />
           )}
         </div>

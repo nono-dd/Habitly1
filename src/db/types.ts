@@ -8,14 +8,17 @@
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 /**
- * Fréquence d'une habitude. Deux modes seulement pour le MVP (cf. CLAUDE.md) :
+ * Fréquence d'une habitude :
  * - DAILY : tous les jours
  * - SPECIFIC_DAYS : certains jours de la semaine
- * Le mode "X fois/semaine" est hors scope (l'unité du streak changerait).
+ * - TIMES_PER_WEEK : `times` fois (1 à 6) du lundi au dimanche, peu importe les
+ *   jours. La série compte des séances tenues, comme pour SPECIFIC_DAYS (cf.
+ *   `expectedDays`) : même effort, même série, mêmes badges.
  */
 export type Frequency =
   | { type: 'DAILY' }
-  | { type: 'SPECIFIC_DAYS'; days: Weekday[] };
+  | { type: 'SPECIFIC_DAYS'; days: Weekday[] }
+  | { type: 'TIMES_PER_WEEK'; times: number };
 
 /**
  * Mode de suivi d'une habitude :
@@ -43,6 +46,13 @@ export type TrackingType =
    *  badges et défis n'ont rien à savoir de ce type. */
   | { type: 'CHECKLIST'; items: ChecklistItem[] };
 
+/** Fréquence qui a cessé de s'appliquer (cf. `Habit.frequencyHistory`). */
+export interface PastFrequency {
+  frequency: Frequency;
+  /** Premier jour (yyyy-MM-dd) où elle ne s'applique PLUS. */
+  until: string;
+}
+
 export interface Habit {
   id: string;
   name: string;
@@ -51,6 +61,14 @@ export interface Habit {
   /** Couleur d'accent (hex), choisie par l'utilisateur. */
   color: string;
   frequency: Frequency;
+  /**
+   * Fréquences précédentes, de la plus ancienne à la plus récente. Un jour passé
+   * se juge avec la fréquence en vigueur CE JOUR-LÀ (cf. `expectedDays`) : sans
+   * cela, passer de lun/mer/ven à « tous les jours » transformait les anciens
+   * jours de repos en jours manqués et effaçait la série. Pendant de
+   * `HabitLog.target`, côté calendrier. Absent si la fréquence n'a jamais changé.
+   */
+  frequencyHistory?: PastFrequency[];
   tracking: TrackingType;
   /** ISO 8601 (`new Date().toISOString()`). */
   createdAt: string;
@@ -127,6 +145,10 @@ export interface HabitLog {
    * alors sur la cible courante, c'est-à-dire l'ancien comportement. Aucune
    * migration de données n'est donc nécessaire, et rien ne change pour
    * l'historique existant — seuls les nouveaux check-ins figent leur cible.
+   *
+   * Changer le suivi d'une habitude fige aussi l'ancienne cible sur les check-ins
+   * qui n'en ont pas (cf. lib/habitHistory). `0` = validé par sa seule présence,
+   * ce que vaut un jour coché du temps où l'habitude était « fait / pas fait ».
    */
   target?: number;
   note?: string;
@@ -260,6 +282,14 @@ export interface StoredPrivateHabit extends EncryptedPayload {
   archived: boolean;
   activeTimerStartedAt: string | null;
   timerAccumulatedMs?: number;
+  /**
+   * Copie EN CLAIR de l'heure et du rythme, présente seulement s'il y a un rappel :
+   * la clé quitte la mémoire dès qu'on sort de la section, un rappel chiffré ne
+   * pourrait donc jamais partir. Compromis choisi par l'utilisateur. La vérité
+   * reste dans le blob ; rien d'autre ne doit s'ajouter ici, et l'export du coffre
+   * ne l'emporte pas.
+   */
+  reminder?: { time: string; frequency: Frequency } | undefined;
 }
 
 /** Forme déchiffrée de `StoredPrivateHabit.cipher` — identique à `HabitDraft`

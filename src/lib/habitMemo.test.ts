@@ -38,6 +38,18 @@ describe('habitSignature', () => {
     expect(sig(eau, avant)).not.toBe(sig(eau, apres));
   });
 
+  it('une valeur DÉCIMALE qui atteint l’objectif change la signature (1 L → 1,5 L)', () => {
+    // L'empreinte tronquait les décimales : la série restait affichée à 30 jours
+    // alors que l'objectif du jour venait d'être atteint.
+    const eau: Habit = { ...habit, tracking: { type: 'QUANTITY', unit: 'L', target: 1.5, inputMode: 'manual' } };
+    expect(sig(eau, [log(JOUR, 1)])).not.toBe(sig(eau, [log(JOUR, 1.5)]));
+  });
+
+  it('la cible figée d’un jour entre dans la signature (elle décide du verdict)', () => {
+    const jour = log(JOUR, 2);
+    expect(sig(habit, [{ ...jour, target: 2 }])).not.toBe(sig(habit, [{ ...jour, target: 3 }]));
+  });
+
   it('un log ajouté ou retiré change la signature', () => {
     const base = [log('2026-06-28'), log('2026-06-29')];
     expect(sig(habit, base)).not.toBe(sig(habit, [...base, log('2026-06-27')]));

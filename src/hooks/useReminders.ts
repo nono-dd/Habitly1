@@ -2,9 +2,9 @@ import { useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
-import { dueReminders, reminderKey, pruneNotifiedKeys } from '../lib/reminders.ts';
-import { dayKey } from '../lib/frequency.ts';
-import { useLogsOn } from './useHabitLogs.ts';
+import { dueReminders, duePrivateReminders, reminderKey, pruneNotifiedKeys } from '../lib/reminders.ts';
+import { currentWeekKey } from '../lib/weeklyRecap.ts';
+import { useLogsSince } from './useHabitLogs.ts';
 import { useToday } from './useToday.ts';
 
 /**
@@ -40,13 +40,23 @@ export function useReminders(): void {
   const habits = useLiveQuery(() => db.habits.toArray(), []);
   // Ce hook est monté sur TOUS les écrans, et `useLiveQuery` rejoue sa requête à
   // chaque écriture : s'abonner à toute la table ferait relire l'historique
-  // complet à chaque check-in. `dueReminders` ne consulte que le log du jour.
+  // complet à chaque check-in. La semaine en cours suffit à `dueReminders`.
   const today = useToday();
-  const logs = useLogsOn(dayKey(today));
+  const weekKey = currentWeekKey(today);
+  const logs = useLogsSince(weekKey);
+  // Section privée : lue telle que stockée, sans la clé (cf. `duePrivateReminders`).
+  const privateHabits = useLiveQuery(
+    () => db.privateHabits.filter((h) => h.reminder !== undefined).toArray(),
+    [],
+  );
+  const privateLogs = useLiveQuery(
+    () => db.privateHabitLogs.where('date').aboveOrEqual(weekKey).toArray(),
+    [weekKey],
+  );
 
   useEffect(() => {
-    if (!habits || !logs) return;
-    if (!habits.some((h) => h.reminderTime && !h.archived)) return;
+    if (!habits || !logs || !privateHabits || !privateLogs) return;
+    if (privateHabits.length === 0 && !habits.some((h) => h.reminderTime && !h.archived)) return;
 
     function check() {
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
@@ -73,7 +83,16 @@ export function useReminders(): void {
         }).catch(() => {});
         kept.push(key);
       }
-      if (due.length > 0 || kept.length !== stored.length) {
+      // Une seule notification, muette sur son origine : ni nom, ni nombre, ni
+      // mention de la section — elle peut s'afficher devant n'importe qui.
+      const duePrivate = duePrivateReminders(privateHabits!, privateLogs!, now, new Set(kept)).map(
+        (id) => reminderKey(id, now),
+      );
+      if (duePrivate.length > 0) {
+        void showReminderNotification('Rappel', { tag: duePrivate[0]! }).catch(() => {});
+        kept.push(...duePrivate);
+      }
+      if (due.length > 0 || duePrivate.length > 0 || kept.length !== stored.length) {
         localStorage.setItem(NOTIFIED_KEY, JSON.stringify(kept));
       }
     }
@@ -81,5 +100,5 @@ export function useReminders(): void {
     check();
     const id = setInterval(check, 30_000);
     return () => clearInterval(id);
-  }, [habits, logs]);
+  }, [habits, logs, privateHabits, privateLogs]);
 }

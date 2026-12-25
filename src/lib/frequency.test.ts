@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isHabitDueOn, dayKey, describeFrequency, msUntilNextDay } from './frequency.ts';
+import { isHabitDueOn, dayKey, describeFrequency, msUntilNextDay, nextDueDate } from './frequency.ts';
 import type { Frequency } from '../db/types.ts';
 
 // 2026-06-29 est un lundi (getDay → 1).
@@ -55,5 +55,14 @@ describe('describeFrequency', () => {
     expect(describeFrequency({ type: 'SPECIFIC_DAYS', days: [0, 1, 5] })).toBe(
       'Lun · Ven · Dim',
     );
+  });
+});
+
+describe('nextDueDate', () => {
+  it('compte le jour de départ, puis passe au suivant prévu', () => {
+    expect(nextDueDate({ type: 'DAILY' }, monday)).toEqual(monday);
+    expect(nextDueDate({ type: 'SPECIFIC_DAYS', days: [1] }, monday)).toEqual(monday);
+    expect(nextDueDate({ type: 'SPECIFIC_DAYS', days: [1, 3] }, sunday)).toEqual(monday);
+    expect(nextDueDate({ type: 'SPECIFIC_DAYS', days: [] }, monday)).toBeNull();
   });
 });

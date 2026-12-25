@@ -48,7 +48,7 @@ describe('buildActivityFeed', () => {
     ];
     const feed = buildActivityFeed([habit], [], badges);
     expect(feed[0]!.meta).toBe('Toutes habitudes');
-    expect(feed[0]!.accent).toBe(true);
+    expect(feed[0]!.color).toBeNull();
   });
 
   it('respecte la limite en gardant les plus récents', () => {

@@ -25,14 +25,15 @@ describe('computeAge', () => {
 });
 
 describe('isProfileComplete', () => {
-  it('vrai avec prénom et nom non vides, âge facultatif', () => {
+  it('vrai dès que le prénom est renseigné, nom et âge facultatifs', () => {
+    expect(isProfileComplete({ firstName: 'Alex', lastName: '' })).toBe(true);
     expect(isProfileComplete({ firstName: 'Alex', lastName: 'Durand' })).toBe(true);
     expect(isProfileComplete({ firstName: 'Alex', lastName: 'Durand', birthDate: '2000-01-01' })).toBe(true);
   });
 
-  it('faux si null, ou prénom/nom vide ou blanc', () => {
+  it('faux si null, ou prénom vide ou blanc', () => {
     expect(isProfileComplete(null)).toBe(false);
     expect(isProfileComplete({ firstName: '', lastName: 'Durand' })).toBe(false);
-    expect(isProfileComplete({ firstName: 'Alex', lastName: '   ' })).toBe(false);
+    expect(isProfileComplete({ firstName: '   ', lastName: 'Durand' })).toBe(false);
   });
 });

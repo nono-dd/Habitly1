@@ -19,8 +19,17 @@ import { useGoal, setGoalStatus } from '../../hooks/useGoals.ts';
 import { goalProgress, daysRemaining, nextMilestone, qualitativeWeeklySeries } from '../../lib/goals.ts';
 import { getCurrentStreak } from '../../lib/streaks.ts';
 import { MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
-import { tint } from '../../lib/color.ts';
 import { Icon } from '../ui/Icon.tsx';
+import {
+  BackHeader,
+  HabitTile,
+  IconButton,
+  ProgressBar,
+  inputClass,
+  pageWidth,
+  primaryButton,
+  secondaryButton,
+} from '../ui/kit.tsx';
 import { GoalReviewSheet } from './GoalReviewSheet.tsx';
 
 interface GoalDetailScreenProps {
@@ -29,7 +38,7 @@ interface GoalDetailScreenProps {
   onEdit: (goal: Goal) => void;
 }
 
-const PRIORITY_LABEL: Record<GoalPriority, string> = { low: 'Basse', medium: 'Moyenne', high: 'Haute' };
+const PRIORITY_LABEL: Record<GoalPriority, string> = { low: 'basse', medium: 'moyenne', high: 'haute' };
 const STATUS_LABEL: Record<GoalStatus, string> = { active: 'Actif', completed: 'Terminé', abandoned: 'Abandonné' };
 
 /** Fiche + tableau de bord fusionnés (périmètre v1). */
@@ -64,57 +73,54 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
 
   return (
     <div>
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line-soft bg-frame/85 px-3.5 py-4 backdrop-blur-xl">
-        <button
-          onClick={onBack}
-          aria-label="Retour"
-          className="flex h-[38px] w-[38px] items-center justify-center rounded-full text-muted hover:text-ink"
-        >
-          <Icon name="chevronLeft" size={22} stroke={1.8} />
-        </button>
-        <div className="truncate text-base font-medium text-ink">{goal.title}</div>
-        <button
-          onClick={() => onEdit(goal)}
-          aria-label="Modifier"
-          className="flex h-[38px] w-[38px] items-center justify-center rounded-full text-muted hover:text-ink"
-        >
-          <Icon name="pen" size={18} stroke={1.7} />
-        </button>
-      </header>
+      <BackHeader title="Objectif" parent="Objectifs" onBack={onBack}>
+        <IconButton icon="pen" label="Modifier" labelled className="text-muted hover:text-ink md:bg-surface-2 md:text-ink" onClick={() => onEdit(goal)} />
+      </BackHeader>
 
-      <div className="flex flex-col gap-5 px-5 pb-8 pt-5">
-        <div className="rounded-card border border-line bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <span className="rounded-full border border-line px-2 py-0.5 text-xs text-muted">
-              {PRIORITY_LABEL[goal.priority]}
-            </span>
-            <span className="text-xs text-muted">{STATUS_LABEL[goal.status]}</span>
+      {/* Ordinateur : le résumé et ses actions restent à gauche, le suivi se
+          déroule à droite. Au téléphone, l'ordre du code. */}
+      <div
+        className={`${pageWidth} flex flex-col gap-3 pb-8 pt-2 md:gap-4 md:pt-6 xl:grid xl:grid-cols-[360px_minmax(0,1fr)] xl:grid-rows-[auto_1fr] xl:items-start xl:gap-x-6 2xl:grid-cols-[420px_minmax(0,1fr)]`}
+      >
+        <section className="mb-3 md:mb-0 md:rounded-card md:bg-surface md:p-6">
+          <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-ink">{goal.title}</h1>
+          <div className="mt-1 flex flex-wrap gap-x-3 text-base text-muted">
+            <span>{STATUS_LABEL[goal.status]}</span>
+            <span>Priorité {PRIORITY_LABEL[goal.priority]}</span>
           </div>
-          {goal.description && <p className="mt-2.5 text-sm text-muted">{goal.description}</p>}
+          {goal.description && <p className="mt-3 text-base text-ink">{goal.description}</p>}
 
-          <div className="mt-4 grid grid-cols-3 gap-2.5">
-            <StatCard value={`${pct}%`} label="Progression" accent />
-            <StatCard
-              value={String(Math.abs(remaining))}
-              label={overdue ? 'Jours de retard' : 'Jours restants'}
-              danger={overdue}
-            />
-            <StatCard value={upcoming ? upcoming.title : '—'} label="Prochain jalon" />
-          </div>
-        </div>
-
-        {goal.tracking.type === 'MILESTONES' ? (
-          <div className="rounded-card border border-line bg-surface p-4">
-            <div className="mb-2 text-sm font-semibold text-ink">Progression</div>
-            <div className="h-2.5 overflow-hidden rounded-full bg-[#23262E]">
-              <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+          <div className="mt-6 flex items-end justify-between gap-4">
+            <div>
+              <div className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">{pct}%</div>
+              <div className="mt-2 text-sm text-muted">Progression</div>
+            </div>
+            <div className="text-right">
+              <div
+                className={`text-3xl font-extrabold leading-none tracking-tighter ${
+                  overdue ? 'text-danger' : 'text-ink'
+                }`}
+              >
+                {Math.abs(remaining)}
+              </div>
+              <div className="mt-1 text-sm text-muted">{overdue ? 'Jours de retard' : 'Jours restants'}</div>
             </div>
           </div>
-        ) : goal.tracking.type === 'QUANTITATIVE' ? (
+          <div className="mt-4">
+            <ProgressBar pct={pct} {...(linkedHabit ? { color: linkedHabit.color } : {})} />
+          </div>
+          {upcoming && (
+            <p className="mt-3 text-base text-muted">
+              Prochaine étape : <span className="font-semibold text-ink">{upcoming.title}</span>
+            </p>
+          )}
+        </section>
+
+        <div className="flex min-w-0 flex-col gap-3 md:gap-4 xl:col-start-2 xl:row-span-2 xl:row-start-1">
+        {goal.tracking.type === 'QUANTITATIVE' && (
           <QuantitativeChart tracking={goal.tracking} measurements={measurements ?? []} />
-        ) : (
-          linkedHabit && <QualitativeChart goal={goal} habit={linkedHabit} logs={habitLogs} today={today} />
         )}
+        {linkedHabit && <QualitativeChart goal={goal} habit={linkedHabit} logs={habitLogs} today={today} />}
 
         {goal.tracking.type === 'MILESTONES' && <MilestonesSection goalId={goal.id} milestones={milestones ?? []} />}
 
@@ -123,66 +129,62 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
         )}
 
         {goal.tracking.type === 'QUALITATIVE' && (
-          <div className="rounded-card border border-line bg-surface p-4">
-            <div className="text-sm font-semibold text-ink">Habitude liée</div>
+          <div className="rounded-card bg-surface p-4">
+            <h2 className={cardTitle}>Habitude liée</h2>
             {linkedHabit ? (
               <div className="mt-3 flex items-center gap-3">
-                <span
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-                  style={{ background: tint(linkedHabit.color), color: linkedHabit.color }}
-                >
-                  <Icon name={linkedHabit.icon} size={20} />
-                </span>
+                <HabitTile habit={linkedHabit} />
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-ink">{linkedHabit.name}</div>
-                  <div className="mt-0.5 text-xs text-faint">
+                  <div className="text-base font-semibold text-ink">{linkedHabit.name}</div>
+                  <div className="mt-0.5 text-sm text-muted">
                     Série actuelle : {getCurrentStreak(linkedHabit, habitLogs, today)} j
                   </div>
                 </div>
               </div>
             ) : (
-              <p className="mt-2 text-xs text-faint">Habitude indisponible (archivée).</p>
+              <p className="mt-2 text-sm text-muted">Habitude indisponible (archivée).</p>
             )}
           </div>
         )}
 
-        <div className="rounded-card border border-line bg-surface p-4">
+        <div className="rounded-card bg-surface p-4">
           <div className="flex items-center justify-between">
-            <div className="text-sm font-semibold text-ink">Révisions</div>
-            <button onClick={() => setReviewOpen(true)} className="text-xs font-medium text-accent">
+            <h2 className={cardTitle}>Révisions</h2>
+            <button onClick={() => setReviewOpen(true)} className="min-h-11 rounded-chip bg-surface-2 px-4 text-sm font-semibold text-ink">
               Faire le point
             </button>
           </div>
           {!reviews || reviews.length === 0 ? (
-            <p className="mt-2 text-xs text-faint">Aucune révision pour l’instant.</p>
+            <p className="mt-2 text-sm text-muted">Aucune révision pour l’instant.</p>
           ) : (
             <div className="mt-3 flex flex-col gap-3">
               {reviews.map((r, i) => (
-                <div key={r.id} className={i > 0 ? 'border-t border-line-soft pt-3' : ''}>
-                  <div className="text-xs text-faint">
-                    {format(new Date(r.date), 'd MMM yyyy · HH:mm', { locale: fr })}
+                <div key={r.id} className={i > 0 ? 'border-t border-line pt-3' : ''}>
+                  <div className="text-sm text-muted">
+                    {format(new Date(r.date), "d MMM yyyy 'à' HH:mm", { locale: fr })}
                   </div>
-                  <p className="mt-1 text-sm text-ink">{r.note}</p>
+                  <p className="mt-0.5 text-base text-ink">{r.note}</p>
                   {r.newTargetDate && (
-                    <div className="mt-1 text-xs text-accent">Nouvelle date cible : {r.newTargetDate}</div>
+                    <div className="mt-1 text-sm font-semibold text-ink">Nouvelle date cible : {r.newTargetDate}</div>
                   )}
                 </div>
               ))}
             </div>
           )}
         </div>
+        </div>
 
         {goal.status === 'active' && (
           <div className="flex gap-2">
             <button
               onClick={() => void setGoalStatus(goal.id, 'completed')}
-              className="flex-1 rounded-xl bg-accent py-2.5 text-sm font-medium text-frame"
+              className={`${primaryButton} flex-1`}
             >
               Marquer terminé
             </button>
             <button
               onClick={() => void setGoalStatus(goal.id, 'abandoned')}
-              className="flex-1 rounded-xl border border-line py-2.5 text-sm font-medium text-muted"
+              className={`${secondaryButton} flex-1`}
             >
               Abandonner
             </button>
@@ -197,20 +199,9 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
   );
 }
 
-function StatCard({ value, label, accent, danger }: { value: string; label: string; accent?: boolean; danger?: boolean }) {
-  return (
-    <div className="rounded-2xl border border-line bg-surface px-2.5 py-4 text-center">
-      <div
-        className={`truncate font-mono text-lg font-medium leading-none ${
-          danger ? 'text-[#E0709A]' : accent ? 'text-accent' : 'text-ink'
-        }`}
-      >
-        {value}
-      </div>
-      <div className="mt-1.5 text-xs text-muted">{label}</div>
-    </div>
-  );
-}
+const cardTitle = 'text-lg font-extrabold tracking-tight text-ink';
+/** Graduations : lisibles dans les deux thèmes, aux couleurs du système. */
+const tick = { fill: 'var(--color-muted)', fontSize: 12 };
 
 function QuantitativeChart({
   tracking,
@@ -221,29 +212,29 @@ function QuantitativeChart({
 }) {
   const data = [...measurements].sort((a, b) => (a.date < b.date ? -1 : 1));
   return (
-    <div className="rounded-card border border-line bg-surface px-4 py-5">
-      <div className="mb-3 text-sm font-semibold text-ink">Évolution</div>
+    <div className="rounded-card bg-surface px-4 py-5">
+      <h2 className={`${cardTitle} mb-3`}>Évolution</h2>
       {/* Le conteneur dimensionné reste toujours monté (même vide) : si on ne le
           monte qu'au moment où `data` devient non vide, ResponsiveContainer mesure
           sa taille dans le même tick que l'apparition de son parent et se fige à
           0×0 (ResizeObserver rate la première mesure). */}
-      <div className="flex h-[160px] items-center justify-center">
+      <div className="flex h-[160px] items-center justify-center md:h-[260px] xl:h-[300px]">
         {data.length === 0 ? (
-          <p className="text-sm text-faint">Aucun relevé pour l’instant.</p>
+          <p className="text-sm text-muted">Aucun relevé pour l’instant.</p>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
-              <CartesianGrid stroke="#23262E" vertical={false} />
+              <CartesianGrid stroke="var(--color-line)" vertical={false} />
               <XAxis
                 dataKey="date"
                 tickFormatter={(d: string) => format(new Date(d), 'd MMM', { locale: fr })}
-                tick={{ fill: '#6E7079', fontSize: 9.5, fontFamily: 'JetBrains Mono, monospace' }}
+                tick={tick}
                 axisLine={false}
                 tickLine={false}
               />
-              <YAxis tick={{ fill: '#6E7079', fontSize: 9.5 }} axisLine={false} tickLine={false} width={36} />
-              <ReferenceLine y={tracking.targetValue} stroke="#3A4150" strokeDasharray="4 4" />
-              <Line type="monotone" dataKey="value" stroke="#7C8BFF" strokeWidth={2} dot={{ r: 3 }} />
+              <YAxis tick={tick} axisLine={false} tickLine={false} width={36} />
+              <ReferenceLine y={tracking.targetValue} stroke="var(--color-control)" strokeDasharray="4 4" />
+              <Line type="monotone" dataKey="value" stroke="var(--color-ink)" strokeWidth={3} dot={{ r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -265,24 +256,24 @@ function QualitativeChart({
 }) {
   const points = qualitativeWeeklySeries(goal, habit, logs, today);
   return (
-    <div className="rounded-card border border-line bg-surface px-4 py-5">
-      <div className="mb-3 text-sm font-semibold text-ink">Évolution hebdomadaire</div>
-      <div className="flex h-[160px] items-center justify-center">
+    <div className="rounded-card bg-surface px-4 py-5">
+      <h2 className={`${cardTitle} mb-3`}>Évolution hebdomadaire</h2>
+      <div className="flex h-[160px] items-center justify-center md:h-[260px] xl:h-[300px]">
         {points.length === 0 ? (
-          <p className="text-sm text-faint">Pas encore de données sur cette période.</p>
+          <p className="text-sm text-muted">Pas encore de données sur cette période.</p>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
-              <CartesianGrid stroke="#23262E" vertical={false} />
+              <CartesianGrid stroke="var(--color-line)" vertical={false} />
               <XAxis
                 dataKey="weekStart"
                 tickFormatter={(d: string) => format(new Date(d), 'd MMM', { locale: fr })}
-                tick={{ fill: '#6E7079', fontSize: 9.5, fontFamily: 'JetBrains Mono, monospace' }}
+                tick={tick}
                 axisLine={false}
                 tickLine={false}
               />
-              <YAxis domain={[0, 100]} tick={{ fill: '#6E7079', fontSize: 9.5 }} axisLine={false} tickLine={false} width={36} />
-              <Line type="monotone" dataKey="pct" stroke="#7C8BFF" strokeWidth={2} dot={{ r: 3 }} />
+              <YAxis domain={[0, 100]} tick={tick} axisLine={false} tickLine={false} width={36} />
+              <Line type="monotone" dataKey="pct" stroke={habit.color} strokeWidth={3} dot={{ r: 3, fill: habit.color }} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -301,54 +292,54 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
   }
 
   return (
-    <div className="rounded-card border border-line bg-surface p-4">
-      <div className="mb-3 text-sm font-semibold text-ink">Jalons</div>
+    <div className="rounded-card bg-surface p-4">
+      <h2 className={`${cardTitle} mb-3`}>Étapes</h2>
       {milestones.length === 0 ? (
-        <p className="mb-3 text-xs text-faint">Aucun jalon pour l’instant.</p>
+        <p className="mb-3 text-sm text-muted">Aucune étape pour l’instant.</p>
       ) : (
         <div className="mb-3 flex flex-col gap-2">
           {milestones.map((m, i) => (
-            <div key={m.id} className="flex items-center gap-2.5 rounded-xl border border-line bg-frame/40 px-3 py-2.5">
+            <div key={m.id} className="flex items-center gap-1 rounded-chip bg-surface-2 py-1 pl-1 pr-1">
               <button
                 onClick={() => void toggleMilestone(m.id)}
                 aria-pressed={m.done}
-                aria-label={m.done ? 'Marquer non fait' : 'Marquer fait'}
-                className="shrink-0"
+                aria-label={`${m.done ? 'Marquer non fait' : 'Marquer fait'} : ${m.title}`}
+                className="flex h-11 w-11 shrink-0 items-center justify-center"
               >
                 {m.done ? (
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-frame">
-                    <Icon name="check" size={13} stroke={2.5} />
+                  <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-ink text-frame">
+                    <Icon name="check" size={16} stroke={3} />
                   </span>
                 ) : (
-                  <span className="block h-6 w-6 rounded-full border-2 border-ring-empty" />
+                  <span className="block h-7 w-7 rounded-[8px] border-2 border-control bg-surface" />
                 )}
               </button>
-              <span className={`min-w-0 flex-1 truncate text-sm ${m.done ? 'text-faint line-through' : 'text-ink'}`}>
+              <span className={`min-w-0 flex-1 text-base ${m.done ? 'text-muted line-through' : 'text-ink'}`}>
                 {m.title}
               </span>
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="flex shrink-0 items-center">
                 <button
                   onClick={() => void reorderMilestone(m.id, 'up')}
                   disabled={i === 0}
                   aria-label="Monter"
-                  className="flex h-6 w-6 items-center justify-center text-faint hover:text-ink disabled:opacity-30"
+                  className="flex h-10 w-8 items-center justify-center text-muted hover:text-ink disabled:opacity-30"
                 >
-                  <Icon name="chevronUp" size={14} />
+                  <Icon name="chevronUp" size={18} />
                 </button>
                 <button
                   onClick={() => void reorderMilestone(m.id, 'down')}
                   disabled={i === milestones.length - 1}
                   aria-label="Descendre"
-                  className="flex h-6 w-6 items-center justify-center text-faint hover:text-ink disabled:opacity-30"
+                  className="flex h-10 w-8 items-center justify-center text-muted hover:text-ink disabled:opacity-30"
                 >
-                  <Icon name="chevronDown" size={14} />
+                  <Icon name="chevronDown" size={18} />
                 </button>
                 <button
                   onClick={() => void deleteMilestone(m.id)}
                   aria-label="Supprimer"
-                  className="flex h-6 w-6 items-center justify-center text-faint hover:text-ink"
+                  className="flex h-10 w-8 items-center justify-center text-muted hover:text-ink"
                 >
-                  <Icon name="trash" size={13} />
+                  <Icon name="trash" size={16} />
                 </button>
               </div>
             </div>
@@ -359,16 +350,16 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Nouveau jalon"
+          placeholder="Nouvelle étape"
           onKeyDown={(e) => {
             if (e.key === 'Enter') void handleAdd();
           }}
-          className="flex-1 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+          className={`${inputClass} flex-1`}
         />
         <button
           onClick={() => void handleAdd()}
           disabled={!title.trim()}
-          className="rounded-xl bg-accent px-4 text-sm font-medium text-frame disabled:opacity-40"
+          className={`${primaryButton} shrink-0`}
         >
           Ajouter
         </button>
@@ -393,26 +384,26 @@ function MeasurementSection({ goalId, unit }: { goalId: string; unit: string }) 
   }
 
   return (
-    <div className="rounded-card border border-line bg-surface p-4">
-      <div className="mb-3 text-sm font-semibold text-ink">Ajouter un relevé</div>
+    <div className="rounded-card bg-surface p-4">
+      <h2 className={`${cardTitle} mb-3`}>Ajouter un relevé</h2>
       <div className="flex gap-2">
         <input
           inputMode="decimal"
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder={`Valeur (${unit})`}
-          className="flex-1 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+          className={`${inputClass} flex-1`}
         />
         <button
           onClick={() => void handleAdd()}
           disabled={!valid}
-          className="rounded-xl bg-accent px-4 text-sm font-medium text-frame disabled:opacity-40"
+          className={`${primaryButton} shrink-0`}
         >
           Ajouter
         </button>
       </div>
       {value.trim() !== '' && !valid && (
-        <p className="mt-2 text-xs text-[#E0709A]">
+        <p className="mt-2 text-sm text-danger">
           Valeur entre -{MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} et{' '}
           {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')}.
         </p>
@@ -421,7 +412,7 @@ function MeasurementSection({ goalId, unit }: { goalId: string; unit: string }) 
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="Note (optionnel)"
-        className="mt-2.5 w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+        className={`${inputClass} mt-2.5`}
       />
     </div>
   );

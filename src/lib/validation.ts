@@ -54,11 +54,12 @@ export function isValidBirthDate(value: string, ref: Date): boolean {
 }
 
 /** Parse une saisie quantitative (virgule ou point) et la borne : `null` si ce
- *  n'est pas un nombre fini strictement positif ≤ MAX_QUANTITY_VALUE. */
-export function parseQuantity(raw: string): number | null {
+ *  n'est pas un nombre fini strictement positif ≤ MAX_QUANTITY_VALUE.
+ *  `allowZero` : pour CORRIGER un total, 0 est légitime (« je n'ai rien fait »). */
+export function parseQuantity(raw: string, { allowZero = false } = {}): number | null {
   const trimmed = raw.trim();
   if (trimmed === '') return null;
   const n = Number(trimmed.replace(',', '.'));
-  if (!Number.isFinite(n) || n <= 0 || n > MAX_QUANTITY_VALUE) return null;
+  if (!Number.isFinite(n) || n < 0 || (n === 0 && !allowZero) || n > MAX_QUANTITY_VALUE) return null;
   return n;
 }

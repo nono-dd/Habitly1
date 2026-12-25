@@ -1,5 +1,7 @@
-import { useMemo, useState, type CSSProperties } from 'react';
-import { addMonths, startOfMonth, subDays } from 'date-fns';
+import { useMemo, useState, type ReactNode } from 'react';
+import { addMonths, format, startOfMonth, subDays } from 'date-fns';
+import { fr } from 'date-fns/locale';
+import type { Weekday } from '../../db/types.ts';
 import { BarChart, Bar, Cell, XAxis, LabelList, ResponsiveContainer } from 'recharts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogDates } from '../../hooks/useHabitLogs.ts';
@@ -11,10 +13,12 @@ import { buildMonthCalendar, type MonthDayCell } from '../../lib/heatmap.ts';
 import { isDayComplete } from '../../lib/tracking.ts';
 import { WEEKDAYS_ORDERED, WEEKDAY_INITIALS, dayKey } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { HabitTile, IconButton, PageHeader, ProgressBar, Segmented, pageWidth } from '../ui/kit.tsx';
 
 /** Fenêtres d'analyse proposées (jours). */
 const PERIODS = [7, 30, 90] as const;
 type Period = (typeof PERIODS)[number];
+const PERIOD_OPTIONS = PERIODS.map((p) => ({ value: p, label: `${p} j` }));
 
 /** Écran Stats : vue d'ensemble sur période au choix, complétion par habitude
  *  (avec tendance), corrélations entre habitudes, heatmap mensuel, meilleurs/
@@ -114,165 +118,166 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
 
   return (
     <div>
-      <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-4 pt-6 backdrop-blur-xl">
-        <div className="flex items-end justify-between">
-          <div>
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Statistiques</h1>
-            <div className="mt-0.5 text-sm text-muted">{period} derniers jours</div>
-          </div>
-          <div className="inline-flex rounded-full border border-line bg-surface p-1">
-            {PERIODS.map((p) => (
-              <button
-                key={p}
-                onClick={() => setPeriod(p)}
-                aria-pressed={period === p}
-                className={`rounded-full px-3 py-2 font-mono text-xs font-medium transition-colors ${
-                  period === p ? 'bg-ink text-frame' : 'text-muted'
-                }`}
-              >
-                {p} j
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
+      <PageHeader title="Statistiques">
+        <Segmented options={PERIOD_OPTIONS} value={period} onChange={setPeriod} />
+      </PageHeader>
 
-      {/* Dès que le cadre s'élargit (md) : tableau de bord sur deux colonnes — chaque
-          carte garde la largeur pour laquelle elle est dessinée (le calendrier mensuel
-          étiré sur 700 px donnerait des cellules énormes). `items-start` évite que les
-          cartes d'une même rangée s'étirent à la hauteur de la plus haute. */}
-      <div className="flex flex-col gap-4 px-5 pb-7 pt-5 md:grid md:grid-cols-2 md:items-start">
+      {/* Deux colonnes sur tablette, trois sur ordinateur : chaque carte garde la largeur pour laquelle elle
+          est dessinée (un calendrier étiré sur 700 px aurait des cases énormes). */}
+      <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:grid md:grid-cols-2 md:gap-4 md:pt-6 xl:grid-cols-3`}>
+        <div className="flex flex-col gap-3 md:col-span-full xl:mb-2 xl:flex-row xl:items-end xl:justify-between xl:gap-12">
         {trend && (
-          <div className="rounded-card border border-line bg-surface px-4 py-5 md:col-span-2">
-            <div className="text-sm font-semibold text-ink">Vue d’ensemble</div>
-            <div className="mt-2 flex items-baseline gap-2.5">
-              <span className="font-mono text-3xl font-medium leading-none text-accent">
+          <section>
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+              <span className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">
                 {trend.pct}%
               </span>
               {trend.deltaPct !== null && trend.deltaPct !== 0 && (
-                <span
-                  className={`inline-flex items-center gap-0.5 text-xs font-medium ${
-                    trend.deltaPct > 0 ? 'text-accent' : 'text-faint'
-                  }`}
-                >
-                  <Icon
-                    name={trend.deltaPct > 0 ? 'chevronUp' : 'chevronDown'}
-                    size={13}
-                    stroke={2}
-                    className="self-center"
-                  />
-                  {trend.deltaPct > 0 ? '+' : ''}
-                  {trend.deltaPct} pts vs les {period} jours précédents
+                <span className="text-base text-muted">
+                  {Math.abs(trend.deltaPct)} points de {trend.deltaPct > 0 ? 'plus' : 'moins'} que les{' '}
+                  {period} jours d’avant
                 </span>
               )}
             </div>
             {bestDay && (
-              <p className="mt-2 text-sm text-muted">
-                Ton meilleur jour : <span className="text-ink">{bestDay.label}</span> ({bestDay.pct}
-                %{worstDay && worstDay.weekday !== bestDay.weekday
-                  ? `) — le plus dur : ${worstDay.label} (${worstDay.pct}%`
-                  : ''}
-                ).
+              <p className="mt-3 text-base text-muted">
+                Ton meilleur jour est le <span className="font-semibold text-ink">{dayName(bestDay.weekday)}</span>
+                {worstDay && worstDay.weekday !== bestDay.weekday && (
+                  <>
+                    , le plus dur le <span className="font-semibold text-ink">{dayName(worstDay.weekday)}</span>
+                  </>
+                )}
+                .
               </p>
             )}
-          </div>
+          </section>
         )}
 
         {summary && (
-          <div className="grid grid-cols-3 gap-2.5 md:col-span-2">
-            <SummaryCard value={summary.checkins} label="Check-ins" icon="check" />
-            <SummaryCard value={summary.perfectDays} label="Jours parfaits" icon="sparkles" accent />
-            <SummaryCard value={summary.bestStreak} label="Record série" icon="flame" />
+          <div className="my-2 flex gap-4 xl:my-0 xl:shrink-0 xl:gap-14">
+            <Summary value={summary.checkins} label="Check-ins" />
+            <Summary value={summary.perfectDays} label="Jours parfaits" />
+            <Summary value={summary.bestStreak} label="Record série" />
           </div>
         )}
+        </div>
 
-        <div className="rounded-card border border-line bg-surface px-4 py-5">
-          <div className="mb-4 text-sm font-semibold text-ink">Taux de complétion par habitude</div>
+        <Card title="Par habitude" hint="Part des jours prévus qui ont été tenus">
           {!rates ? (
-            <p className="text-sm text-faint">Chargement…</p>
+            <p className="text-sm text-muted">Chargement…</p>
           ) : rates.length === 0 ? (
-            <p className="text-sm text-faint">Aucune habitude.</p>
+            <p className="text-sm text-muted">Aucune habitude.</p>
           ) : (
-            rates.map((r) => {
-              const prev = prevRates?.get(r.habit.id);
-              const delta = prev === undefined ? null : r.pct - prev;
-              return (
-                <div key={r.habit.id} className="mb-3.5 flex items-center gap-3 last:mb-0">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: r.habit.color }}
-                  />
-                  <span className="w-24 shrink-0 truncate text-sm text-[#D7D8DC]">
-                    {r.habit.name}
-                  </span>
-                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#23262E]">
-                    <div
-                      className="h-full rounded-full"
-                      style={{ width: `${r.pct}%`, background: r.habit.color }}
-                    />
+            <div className="flex flex-col gap-4 xl:gap-5">
+              {rates.map((r) => {
+                const prev = prevRates?.get(r.habit.id);
+                const delta = prev == null || r.pct === null ? 0 : r.pct - prev;
+                return (
+                  <div key={r.habit.id}>
+                    <div className="mb-1.5 flex items-baseline gap-2 text-sm">
+                      <span className="min-w-0 flex-1 font-semibold text-ink">{r.habit.name}</span>
+                      {delta !== 0 && (
+                        <span className="shrink-0 text-muted" title={`par rapport aux ${period} jours d’avant`}>
+                          {delta > 0 ? '+' : '−'}
+                          {Math.abs(delta)}
+                        </span>
+                      )}
+                      <span className="min-w-11 shrink-0 text-right font-extrabold text-ink">
+                        {r.pct === null ? <span className="font-medium text-muted">À venir</span> : `${r.pct}%`}
+                      </span>
+                    </div>
+                    <ProgressBar pct={r.pct ?? 0} color={r.habit.color} />
                   </div>
-                  <span className="w-9 shrink-0 text-right font-mono text-xs text-muted">
-                    {r.pct}%
-                  </span>
-                  <span
-                    className={`w-8 shrink-0 text-right font-mono text-2xs ${
-                      delta === null || delta === 0
-                        ? 'text-faint'
-                        : delta > 0
-                          ? 'text-accent'
-                          : 'text-[#E0709A]'
-                    }`}
-                    title={`vs les ${period} jours précédents`}
-                  >
-                    {delta === null || delta === 0 ? '—' : `${delta > 0 ? '+' : ''}${delta}`}
-                  </span>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
+        </Card>
+
+        <Card
+          title={monthCalendar ? monthCalendar.monthLabel : 'Mois'}
+          action={
+            <div className="-mr-2 flex">
+              <IconButton
+                icon="chevronLeft"
+                label="Mois précédent"
+                onClick={() => setMonthOffset((o) => o - 1)}
+              />
+              <IconButton
+                icon="chevronRight"
+                label="Mois suivant"
+                disabled={monthOffset >= 0}
+                onClick={() => setMonthOffset((o) => Math.min(0, o + 1))}
+              />
+            </div>
+          }
+        >
+          {!monthCalendar ? (
+            <p className="text-sm text-muted">Chargement…</p>
+          ) : (
+            <div className="mx-auto flex max-w-[360px] flex-col gap-1 xl:max-w-[440px]">
+              <div className="grid grid-cols-7 gap-1">
+                {WEEKDAYS_ORDERED.map((wd) => (
+                  <span key={wd} className="text-center text-xs text-muted">
+                    {WEEKDAY_INITIALS[wd]}
+                  </span>
+                ))}
+              </div>
+              {monthCalendar.weeks.filter((w) => w.days.some((d) => d.inMonth)).map((week) => (
+                <div key={week.key} className="grid grid-cols-7 gap-1">
+                  {week.days.map((day) => (
+                    <MonthCell key={day.key} day={day} />
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {/* Sur ordinateur, les deux graphiques se partagent la troisième colonne. */}
+        <div className="flex flex-col gap-3 md:col-span-full md:grid md:grid-cols-2 md:gap-4 xl:col-span-1 xl:grid-cols-1">
+        <Card
+          title="Par jour de la semaine"
+          {...(habits?.some((h) => h.frequency.type === 'TIMES_PER_WEEK')
+            ? { hint: 'Seulement les habitudes à jours fixes' }
+            : {})}
+        >
+          {!weekdayRates ? (
+            <p className="text-sm text-muted">Chargement…</p>
+          ) : weekdayRates.every((w) => w.sampleSize === 0) ? (
+            <p className="text-sm text-muted">Pas encore assez de données.</p>
+          ) : (
+            <PctBars data={weekdayRates} highlight={(w) => w.weekday === bestDay?.weekday} />
+          )}
+        </Card>
+
+        <Card title="Semaine après semaine" hint="S est la semaine en cours">
+          {weekly && <PctBars data={weekly} highlight={(_, i) => i === weekly.length - 1} />}
+        </Card>
         </div>
 
         {correlations && (
-          <div className="rounded-card border border-line bg-surface px-4 py-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-              <Icon name="link" size={15} stroke={1.8} className="text-accent" />
-              Corrélations
-            </div>
-            <div className="mb-3 mt-1.5 text-xs text-faint">
-              Tes habitudes qui vont ensemble · {CORRELATION_WINDOW_DAYS} derniers jours
-            </div>
+          <Card
+            title="Elles vont ensemble"
+            hint={`Sur les ${CORRELATION_WINDOW_DAYS} derniers jours`}
+            className="md:col-span-full"
+          >
             {correlations.length === 0 ? (
-              <p className="text-sm text-faint">
-                Pas encore de lien net entre tes habitudes — reviens quand tu auras plus
-                d’historique.
+              <p className="text-sm text-muted">
+                Pas encore de lien net entre tes habitudes. Reviens quand tu auras plus d’historique.
               </p>
             ) : (
-              <div className="flex flex-col gap-3">
+              <ul className="flex flex-col gap-4 xl:grid xl:grid-cols-3 xl:gap-8">
                 {correlations.map((c) => (
-                  <div
-                    key={`${c.a.id}-${c.b.id}`}
-                    className="rounded-xl border border-line bg-surface-2/40 px-3 py-2.5"
-                  >
-                    <div className="flex items-center gap-1.5 text-sm text-ink">
-                      <span className="inline-flex items-center gap-1 font-medium">
-                        <span className="h-2 w-2 rounded-full" style={{ background: c.a.color }} />
-                        {c.a.name}
-                      </span>
-                      <Icon
-                        name={c.phi > 0 ? 'link' : 'x'}
-                        size={12}
-                        stroke={2}
-                        className={c.phi > 0 ? 'text-accent' : 'text-[#E0709A]'}
-                      />
-                      <span className="inline-flex items-center gap-1 font-medium">
-                        <span className="h-2 w-2 rounded-full" style={{ background: c.b.color }} />
-                        {c.b.name}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-muted">
+                  <li key={`${c.a.id}-${c.b.id}`} className="flex items-center gap-3">
+                    <span className="flex shrink-0 gap-1">
+                      <HabitTile habit={c.a} size={36} />
+                      <HabitTile habit={c.b} size={36} />
+                    </span>
+                    <p className="text-sm leading-snug text-ink">
                       {c.phi > 0 ? (
                         <>
-                          Quand tu fais « {c.a.name} », tu fais aussi « {c.b.name} » {c.pctWhenA} %
+                          Quand tu fais « {c.a.name} », tu fais aussi « {c.b.name} » {c.pctWhenA} %{' '}
                           du temps (contre {c.pctWhenNotA} % sinon).
                         </>
                       ) : (
@@ -282,190 +287,119 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
                         </>
                       )}
                     </p>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
-          </div>
+          </Card>
         )}
 
-        <div className="rounded-card border border-line bg-surface px-4 py-5">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="text-sm font-semibold text-ink">
-              {monthCalendar ? monthCalendar.monthLabel : 'Heatmap mensuel'}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setMonthOffset((o) => o - 1)}
-                aria-label="Mois précédent"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-muted hover:text-ink"
-              >
-                <Icon name="chevronLeft" size={16} stroke={1.8} />
-              </button>
-              <button
-                onClick={() => setMonthOffset((o) => Math.min(0, o + 1))}
-                disabled={monthOffset >= 0}
-                aria-label="Mois suivant"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-muted hover:text-ink disabled:opacity-30 disabled:hover:text-muted"
-              >
-                <Icon name="chevronRight" size={16} stroke={1.8} />
-              </button>
-            </div>
-          </div>
-
-          {!monthCalendar ? (
-            <p className="text-sm text-faint">Chargement…</p>
-          ) : (
-            <div className="flex flex-col gap-1">
-              <div className="grid grid-cols-7 gap-1">
-                {WEEKDAYS_ORDERED.map((wd) => (
-                  <span key={wd} className="text-center font-mono text-2xs text-faint">
-                    {WEEKDAY_INITIALS[wd]}
-                  </span>
-                ))}
-              </div>
-              {monthCalendar.weeks.map((week) => (
-                <div key={week.key} className="grid grid-cols-7 gap-1">
-                  {week.days.map((day) => (
-                    <span key={day.key} className="aspect-square rounded-[4px]" style={monthCellStyle(day)} />
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-card border border-line bg-surface px-4 py-5">
-          <div className="text-sm font-semibold text-ink">Meilleurs / pires jours</div>
-          <div className="mb-4 mt-1.5 text-xs text-faint">
-            {bestDay && worstDay
-              ? `Meilleur : ${bestDay.label} · ${bestDay.pct}% — Plus dur : ${worstDay.label} · ${worstDay.pct}%`
-              : `${period} derniers jours`}
-          </div>
-          {!weekdayRates ? (
-            <p className="text-sm text-faint">Chargement…</p>
-          ) : weekdayRates.every((w) => w.sampleSize === 0) ? (
-            <p className="text-sm text-faint">Pas encore assez de données.</p>
-          ) : (
-            <div className="h-[140px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={weekdayRates} margin={{ top: 16, right: 0, bottom: 0, left: 0 }}>
-                  <XAxis
-                    dataKey="label"
-                    tickLine={false}
-                    axisLine={false}
-                    interval={0}
-                    tick={{ fill: '#6E7079', fontSize: 9.5, fontFamily: 'JetBrains Mono, monospace' }}
-                  />
-                  <Bar dataKey="pct" radius={[6, 6, 3, 3]} maxBarSize={24}>
-                    <LabelList
-                      dataKey="pct"
-                      position="top"
-                      fill="#A5A7AE"
-                      fontSize={10}
-                      fontFamily="JetBrains Mono, monospace"
-                    />
-                    {weekdayRates.map((w) => (
-                      <Cell key={w.weekday} fill={w.weekday === bestDay?.weekday ? '#7C8BFF' : '#3A4150'} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-card border border-line bg-surface px-4 py-5">
-          <div className="text-sm font-semibold text-ink">Complétion par semaine</div>
-          <div className="mb-4 mt-1.5 text-xs text-faint">Toutes habitudes confondues</div>
-          {weekly && (
-            <div className="h-[140px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={weekly} margin={{ top: 16, right: 0, bottom: 0, left: 0 }}>
-                  <XAxis
-                    dataKey="label"
-                    tickLine={false}
-                    axisLine={false}
-                    interval={0}
-                    tick={{ fill: '#6E7079', fontSize: 9.5, fontFamily: 'JetBrains Mono, monospace' }}
-                  />
-                  <Bar dataKey="pct" radius={[6, 6, 3, 3]} maxBarSize={24}>
-                    <LabelList
-                      dataKey="pct"
-                      position="top"
-                      fill="#A5A7AE"
-                      fontSize={10}
-                      fontFamily="JetBrains Mono, monospace"
-                    />
-                    {weekly.map((b, i) => (
-                      <Cell key={b.key} fill={i === weekly.length - 1 ? '#7C8BFF' : '#3A4150'} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-        {/* Entrée vers le fil d'activité. Il a quitté la barre du bas (cf.
-            layout/tabs.ts) : à six destinations plus le bouton de création, les
-            libellés touchaient le bord à 320 px. Sa place est ici — Stats et
-            Activité regardent tous deux en arrière, l'un agrégé, l'autre
-            détaillé. Le rail latéral, lui, y mène toujours directement. */}
+        {/* « Activité » a quitté la barre du bas, faute de place à 320 px (cf.
+            layout/tabs.ts) : sur petit écran, on y entre d'ici. */}
         <button
           onClick={onOpenActivity}
-          className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 text-left md:col-span-2 lg:hidden"
+          className="flex min-h-14 items-center justify-between gap-3 rounded-card bg-surface px-4 text-left text-base font-bold text-ink md:hidden"
         >
-          <Icon name="activity" size={17} stroke={1.7} className="shrink-0 text-accent" />
-          <span className="text-sm leading-snug text-muted">
-            Voir tout le fil d’activité — chaque check-in, jour par jour
-          </span>
-          <Icon name="chevronRight" size={16} stroke={1.8} className="ml-auto shrink-0 text-faint" />
+          Voir tout le fil d’activité
+          <Icon name="chevronRight" size={20} stroke={2} className="shrink-0 text-faint" />
         </button>
       </div>
     </div>
   );
 }
 
-function SummaryCard({
-  value,
-  label,
-  icon,
-  accent,
-}: {
-  value: number;
-  label: string;
-  icon: 'check' | 'sparkles' | 'flame';
-  accent?: boolean;
-}) {
+function Summary({ value, label }: { value: number; label: string }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface px-2 py-3.5 text-center">
-      <Icon
-        name={icon}
-        size={15}
-        stroke={1.8}
-        className={`mx-auto ${accent ? 'text-accent' : 'text-faint'}`}
-      />
-      <div
-        className={`mt-1.5 font-mono text-2xl font-medium leading-none ${
-          accent ? 'text-accent' : 'text-ink'
-        }`}
-      >
-        {value}
-      </div>
-      <div className="mt-1 text-2xs text-muted">{label}</div>
+    <div className="flex-1">
+      <div className="text-3xl font-extrabold leading-none tracking-tighter text-ink">{value}</div>
+      <div className="mt-1 text-sm text-muted xl:whitespace-nowrap">{label}</div>
     </div>
   );
 }
 
-/** Couleur d'une cellule du calendrier mensuel : accent global à opacité
- *  proportionnelle au ratio (agrégation multi-habitudes, aucune couleur
- *  d'habitude n'a de sens ici), neutre si `ratio` est `null` (rien de prévu),
- *  transparente hors-mois. Anneau distinct pour le jour courant. */
-function monthCellStyle(day: MonthDayCell): CSSProperties {
-  const today: CSSProperties = day.isToday ? { boxShadow: 'inset 0 0 0 1.5px var(--color-accent)' } : {};
-  if (day.ratio === null) {
-    return { ...today, background: day.inMonth ? 'var(--color-line)' : 'transparent' };
-  }
-  return { ...today, background: 'var(--color-accent)', opacity: 0.15 + (day.ratio / 100) * 0.85 };
+function Card({
+  title,
+  hint,
+  action,
+  className = '',
+  children,
+}: {
+  title: string;
+  hint?: string;
+  action?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={`rounded-card bg-surface p-4 sm:p-5 ${className}`}>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-extrabold tracking-tight text-ink">{title}</h2>
+          {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Barres en pourcentage, une seule mise en avant à l'encre. */
+function PctBars<T extends { label: string; pct: number }>({
+  data,
+  highlight,
+}: {
+  data: T[];
+  highlight: (item: T, index: number) => boolean;
+}) {
+  return (
+    <div className="h-[160px]">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 20, right: 0, bottom: 0, left: 0 }}>
+          <XAxis
+            dataKey="label"
+            tickLine={false}
+            axisLine={false}
+            interval={0}
+            tick={{ fill: 'var(--color-muted)', fontSize: 12 }}
+          />
+          <Bar dataKey="pct" radius={[5, 5, 5, 5]} maxBarSize={36}>
+            <LabelList dataKey="pct" position="top" fill="var(--color-ink)" fontSize={12} fontWeight={600} />
+            {data.map((d, i) => (
+              <Cell key={d.label} fill={highlight(d, i) ? 'var(--color-ink)' : 'var(--color-control)'} />
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** Une journée du calendrier : l'encre fonce avec la part d'habitudes tenues
+ *  (toutes habitudes mêlées, aucune couleur d'habitude n'aurait de sens ici). */
+function MonthCell({ day }: { day: MonthDayCell }) {
+  if (!day.inMonth) return <span className="aspect-square" />;
+  const ratio = day.ratio ?? 0;
+  return (
+    <span
+      title={day.ratio === null ? undefined : `${day.date.getDate()} : ${day.ratio} %`}
+      className={`flex aspect-square items-center justify-center rounded-cell text-xs font-medium ${
+        ratio >= 50 ? 'text-frame' : 'text-ink'
+      } ${day.isToday ? 'ring-2 ring-ink ring-offset-2 ring-offset-surface' : ''}`}
+      style={{
+        background: `color-mix(in srgb, var(--color-ink) ${inkShare(ratio)}%, var(--color-surface-2))`,
+      }}
+    >
+      {day.date.getDate()}
+    </span>
+  );
+}
+
+/** « lundi », « mardi »… (le 4 janvier 1970 était un dimanche). */
+const dayName = (weekday: Weekday) => format(new Date(1970, 0, 4 + weekday), 'EEEE', { locale: fr });
+
+/** Part d'encre d'une case. Le palier à 50 % saute les gris moyens, sur lesquels
+ *  ni le texte clair ni le texte foncé ne se lit. */
+function inkShare(ratio: number): number {
+  return ratio >= 50 ? 62 + (ratio - 50) * 0.76 : ratio * 0.4;
 }

@@ -113,12 +113,12 @@ describe('HabitDetail — accès à la saisie du jour', () => {
     // tap sur la heatmap — la carte n'existait que pour les habitudes chiffrées.
     afficher([], checklist);
 
-    expect(screen.getByText('Aujourd’hui')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Aujourd’hui/ })).toBeTruthy();
     expect(screen.getByText('0 / 2 étapes')).toBeTruthy();
   });
 
   it('une habitude BOOLEAN n’en a pas (rien à saisir)', () => {
     afficher([]);
-    expect(screen.queryByText('Aujourd’hui')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Aujourd’hui/ })).toBeNull();
   });
 });

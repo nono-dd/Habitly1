@@ -3,7 +3,8 @@ import { db } from '../db/db.ts';
 import type { Habit } from '../db/types.ts';
 import { awardGlobal } from './useBadges.ts';
 import { addQuantityValue } from './useHabitLogs.ts';
-import { elapsedValueFromMs, timerElapsedMs, timerState, trackingOf } from '../lib/tracking.ts';
+import { timerElapsedMs, timerResult, timerState, trackingOf } from '../lib/tracking.ts';
+import { nextFrequencyHistory, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
 import { sortHabits } from '../lib/habitOrder.ts';
 
 /**
@@ -13,7 +14,12 @@ import { sortHabits } from '../lib/habitOrder.ts';
 
 export type HabitDraft = Omit<
   Habit,
-  'id' | 'createdAt' | 'archived' | 'activeTimerStartedAt' | 'timerAccumulatedMs'
+  | 'id'
+  | 'createdAt'
+  | 'archived'
+  | 'activeTimerStartedAt'
+  | 'timerAccumulatedMs'
+  | 'frequencyHistory'
 >;
 
 /** Habitudes actives (non archivées), dans l'ordre manuel (`order`, cf.
@@ -62,11 +68,33 @@ export async function createHabit(draft: HabitDraft): Promise<string> {
   return habit.id;
 }
 
+/**
+ * Modifie une habitude SANS réécrire son passé (cf. lib/habitHistory) : les
+ * check-ins gardent la règle sous laquelle ils ont été faits, l'ancienne
+ * fréquence reste mémorisée pour les jours qu'elle couvrait. Renvoie l'habitude
+ * telle qu'enregistrée, à afficher sans attendre la relecture.
+ */
 export async function updateHabit(
   id: string,
   changes: Partial<HabitDraft>,
-): Promise<void> {
-  await db.habits.update(id, changes);
+): Promise<Habit | undefined> {
+  return db.transaction('rw', [db.habits, db.habitLogs], async () => {
+    const before = await db.habits.get(id);
+    if (!before) return undefined;
+    const tracking = trackingOf(before);
+    if (trackingChanged(tracking, changes.tracking)) {
+      await db.habitLogs
+        .where('habitId')
+        .equals(id)
+        .modify((log) => {
+          const target = targetToFreeze(log, tracking);
+          if (target !== undefined) log.target = target;
+        });
+    }
+    const frequencyHistory = nextFrequencyHistory(before, changes.frequency, new Date());
+    await db.habits.update(id, { ...changes, ...(frequencyHistory ? { frequencyHistory } : {}) });
+    return db.habits.get(id);
+  });
 }
 
 export async function archiveHabit(id: string): Promise<void> {
@@ -141,7 +169,7 @@ export async function cancelTimer(habitId: string): Promise<void> {
 
 /**
  * Arrête le chronomètre : convertit le total écoulé (banque des pauses COMPRISE)
- * dans l'unité de l'habitude (minutes ou secondes, cf. lib/tracking), l'ajoute
+ * dans l'unité de l'habitude, plafonné à l'objectif (cf. `timerResult`), l'ajoute
  * (cumul) au total du jour, puis remet le chrono à zéro. Fonctionne aussi bien
  * sur un chrono en marche qu'en pause — on doit pouvoir enregistrer sans avoir à
  * reprendre d'abord. No-op si le chrono n'a jamais démarré.
@@ -149,12 +177,10 @@ export async function cancelTimer(habitId: string): Promise<void> {
 export async function stopTimer(habitId: string, note?: string): Promise<void> {
   const habit = await db.habits.get(habitId);
   if (!habit || timerState(habit) === 'idle') return;
-  const tracking = trackingOf(habit);
-  const unit = tracking.type === 'QUANTITY' ? tracking.unit : 'min';
-  const elapsed = elapsedValueFromMs(unit, timerElapsedMs(habit, new Date()));
+  const { value, at } = timerResult(habit, trackingOf(habit), new Date());
   await db.habits.update(habitId, (h) => {
     h.activeTimerStartedAt = null;
     delete h.timerAccumulatedMs;
   });
-  if (elapsed > 0) await addQuantityValue(habitId, new Date(), elapsed, note);
+  if (value > 0) await addQuantityValue(habitId, at, value, note);
 }

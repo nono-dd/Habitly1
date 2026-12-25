@@ -87,11 +87,11 @@ describe('buildYearHeatmap', () => {
     expect(hm.weeks[week]!.days[day]!.state).not.toBe('future');
   });
 
-  it('place une étiquette de mois en première colonne, left croissants', () => {
+  it('place une étiquette de mois en première colonne, rangs croissants', () => {
     const hm = buildYearHeatmap(daily, [], ref);
-    expect(hm.months[0]!.left).toBe(0);
-    const lefts = hm.months.map((m) => m.left);
-    expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
+    expect(hm.months[0]!.week).toBe(0);
+    const ranks = hm.months.map((m) => m.week);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     expect(hm.months.length).toBeGreaterThanOrEqual(12);
     expect(hm.months.length).toBeLessThanOrEqual(14);
   });

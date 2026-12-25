@@ -13,14 +13,33 @@ import {
   MAX_AGE_YEARS,
 } from '../../lib/validation.ts';
 import { dayKey } from '../../lib/frequency.ts';
-import { tint } from '../../lib/color.ts';
-import { FIELD_COLOR } from '../../constants/habitOptions.ts';
+import { useTheme, type Theme } from '../../hooks/useTheme.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
 import { useToday } from '../../hooks/useToday.ts';
-import { Icon, type IconName } from '../ui/Icon.tsx';
+import { Icon } from '../ui/Icon.tsx';
+import {
+  BackHeader,
+  Segmented,
+  clickableCard,
+  inputClass,
+  pageWidth,
+  primaryButton,
+  secondaryButton,
+} from '../ui/kit.tsx';
 import { Spinner } from '../ui/Spinner.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+
+const titleClass = 'text-lg font-extrabold tracking-tight text-ink';
+
+const THEMES: { value: Theme; label: string }[] = [
+  { value: 'auto', label: 'Automatique' },
+  { value: 'light', label: 'Clair' },
+  { value: 'dark', label: 'Sombre' },
+];
+
+/** Le nom est facultatif : vide est valide, le reste suit la règle des prénoms. */
+const isValidLastName = (name: string) => name.trim() === '' || isValidPersonName(name);
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -47,12 +66,13 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
   /** Fichier choisi, en attente de confirmation (l'import écrase tout). */
   const [pendingImport, setPendingImport] = useState<File | null>(null);
   const [profile, saveProfile] = useProfile();
-  // Brouillon local : on ne persiste que des valeurs valides (prénom/nom non
-  // vides), sinon vider un champ relancerait l'onboarding au prochain démarrage.
+  // Brouillon local : on ne persiste que des valeurs valides (prénom non
+  // vide), sinon vider le champ relancerait l'onboarding au prochain démarrage.
   const [firstName, setFirstName] = useState(profile?.firstName ?? '');
   const [lastName, setLastName] = useState(profile?.lastName ?? '');
   const [birthDate, setBirthDate] = useState(profile?.birthDate ?? '');
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(getLastBackupAt);
+  const [theme, setTheme] = useTheme();
   const storagePersisted = useStoragePersisted();
   const exportAction = useAsyncAction();
   /** Confirmation fugace du profil. Pas de spinner ici : l'enregistrement est
@@ -63,7 +83,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
 
   const today = useToday();
   const age = computeAge(birthDate || undefined, today);
-  const namesValid = isValidPersonName(firstName) && isValidPersonName(lastName);
+  const namesValid = isValidPersonName(firstName) && isValidLastName(lastName);
   const birthValid = isValidBirthDate(birthDate, today);
 
   /** Reflète chaque frappe dans le brouillon, ne persiste que si valide
@@ -74,7 +94,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
     setBirthDate(nextBirth);
     if (
       isValidPersonName(nextFirst) &&
-      isValidPersonName(nextLast) &&
+      isValidLastName(nextLast) &&
       isValidBirthDate(nextBirth, new Date())
     ) {
       saveProfile({
@@ -124,91 +144,88 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
 
   return (
     <div>
-      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line-soft bg-frame/85 px-3.5 py-4 backdrop-blur-xl">
-        <button
-          onClick={onBack}
-          aria-label="Retour"
-          className="flex h-[38px] w-[38px] items-center justify-center rounded-full text-muted hover:text-ink"
-        >
-          <Icon name="chevronLeft" size={22} stroke={1.8} />
-        </button>
-        <div className="text-[15px] font-medium text-ink">Réglages</div>
-      </header>
+      <BackHeader title="Réglages" onBack={onBack} />
 
-      <div className="flex flex-col gap-4 px-5 pb-8 pt-[22px]">
-        <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
-            <SectionIcon name="user" color={FIELD_COLOR.identity} />
-            Profil
+      {/* Ordinateur : les préférences à gauche, les données à droite. */}
+      <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-2 md:gap-4 md:pt-6 xl:grid xl:grid-cols-2 xl:items-start`}>
+        <div className="flex flex-col gap-3 md:gap-4">
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <div className="flex items-center justify-between">
+            <h2 className={titleClass}>Profil</h2>
             {profileSaved && (
               <span
                 role="status"
-                className="ml-auto inline-flex items-center gap-1 text-[11.5px] font-medium text-accent"
+                className="inline-flex items-center gap-1 text-sm font-semibold text-success"
               >
                 <Icon name="check" size={12} stroke={2.4} />
                 Enregistré
               </span>
             )}
           </div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+          <p className="mt-1 text-sm leading-relaxed text-muted">
             Ton prénom apparaît dans la salutation de l'accueil.
             {age !== null && ` Tu as ${age} ans.`}
           </p>
-          <div className="mt-3.5 flex gap-2">
+          <div className="mt-4 flex gap-2">
             <input
               value={firstName}
               maxLength={NAME_MAX_LENGTH}
               onChange={(e) => updateProfile(e.target.value, lastName, birthDate)}
               placeholder="Prénom"
               aria-label="Prénom"
-              className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+              className={`${inputClass} flex-1`}
             />
             <input
               value={lastName}
               maxLength={NAME_MAX_LENGTH}
               onChange={(e) => updateProfile(firstName, e.target.value, birthDate)}
-              placeholder="Nom"
+              placeholder="Nom (facultatif)"
               aria-label="Nom"
-              className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+              className={`${inputClass} flex-1`}
             />
           </div>
           <label className="mt-2.5 block">
-            <span className="mb-1 block text-[12px] text-faint">Date de naissance (facultative)</span>
+            <span className="mb-1.5 block text-sm text-muted">Date de naissance (facultative)</span>
             <input
               type="date"
               value={birthDate}
               min={MIN_BIRTH_DATE}
               max={dayKey(today)}
               onChange={(e) => updateProfile(firstName, lastName, e.target.value)}
-              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none [color-scheme:dark] focus:border-accent"
+              className={inputClass}
             />
           </label>
           {!namesValid && (
-            <p className="mt-2 text-[12px] text-[#E0709A]">
-              Prénom et nom requis, en lettres uniquement — une saisie invalide n'est pas
-              enregistrée.
+            <p className="mt-2 text-sm text-danger">
+              Prénom requis, lettres uniquement : une saisie invalide n'est pas enregistrée.
             </p>
           )}
           {!birthValid && (
-            <p className="mt-2 text-[12px] text-[#E0709A]">
+            <p className="mt-2 text-sm text-danger">
               Date de naissance entre le 01/01/1900 et aujourd’hui, {MAX_AGE_YEARS} ans maximum.
             </p>
           )}
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
-          <button onClick={onOpenPrivate} className="flex w-full items-center gap-3 text-left">
-            <SectionIcon name="book" color={FIELD_COLOR.appearance} />
-            <span className="text-sm font-medium text-ink">Notes</span>
-          </button>
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <h2 className={titleClass}>Apparence</h2>
+          <Segmented className="mt-3" options={THEMES} value={theme} onChange={setTheme} />
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
-            <SectionIcon name="archive" color={FIELD_COLOR.tracking} />
-            Exporter mes données
-          </div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+        <button
+          onClick={onOpenPrivate}
+          className={`flex min-h-14 items-center justify-between rounded-card bg-surface px-4 text-left text-base font-bold text-ink sm:px-5 ${clickableCard}`}
+        >
+          Notes
+          <Icon name="chevronRight" size={20} stroke={2} className="text-faint" />
+        </button>
+
+        </div>
+
+        <div className="flex flex-col gap-3 md:gap-4">
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <h2 className={titleClass}>Exporter mes données</h2>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
             Télécharge un fichier JSON avec toutes tes habitudes, check-ins, badges, objectifs, défis
             et ton profil. Utile avant de changer de navigateur ou d'appareil.
           </p>
@@ -216,27 +233,24 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             onClick={() => exportAction.run(handleExport)}
             disabled={exportAction.busy}
             aria-busy={exportAction.busy}
-            className="mt-3.5 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-frame disabled:opacity-60"
+            className={`${primaryButton} mt-4`}
           >
             {exportAction.busy && <Spinner size={14} />}
             {exportAction.busy ? 'Export en cours…' : 'Exporter'}
           </button>
           {exportAction.error && (
-            <p className="mt-3 text-[13px] text-[#E0709A]">{exportAction.error}</p>
+            <p className="mt-3 text-sm text-danger">{exportAction.error}</p>
           )}
-          <p className="mt-3 text-[12px] text-faint">
+          <p className="mt-3 text-sm text-muted">
             {lastBackupAt
               ? `Dernière sauvegarde : ${format(new Date(lastBackupAt), 'd MMMM yyyy', { locale: fr })}`
               : 'Aucune sauvegarde exportée pour l’instant.'}
           </p>
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
-            <SectionIcon name="repeat" color={FIELD_COLOR.schedule} />
-            Importer une sauvegarde
-          </div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <h2 className={titleClass}>Importer une sauvegarde</h2>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
             Remplace toutes tes données actuelles par celles d'un fichier exporté
             précédemment. Cette action ne peut pas être annulée.
           </p>
@@ -244,7 +258,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             onClick={() => fileInput.current?.click()}
             disabled={importState.status === 'busy'}
             aria-busy={importState.status === 'busy'}
-            className="mt-3.5 inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-50"
+            className={`${secondaryButton} mt-4`}
           >
             {importState.status === 'busy' && <Spinner size={14} />}
             {importState.status === 'busy' ? 'Import en cours…' : 'Choisir un fichier'}
@@ -267,19 +281,16 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             />
           )}
           {importState.status === 'done' && (
-            <p className="mt-3 text-[13px] text-accent">{importState.summary}</p>
+            <p className="mt-3 text-sm text-success">{importState.summary}</p>
           )}
           {importState.status === 'error' && (
-            <p className="mt-3 text-[13px] text-[#E0709A]">{importState.message}</p>
+            <p className="mt-3 text-sm text-danger">{importState.message}</p>
           )}
         </section>
 
-        <section className="rounded-[18px] border border-line bg-surface p-4">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
-            <SectionIcon name="layers" color={FIELD_COLOR.organize} />
-            Stockage local
-          </div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-faint">
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <h2 className={titleClass}>Stockage local</h2>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
             {storagePersisted === true &&
               'Stockage protégé : le navigateur ne supprimera pas tes données automatiquement.'}
             {storagePersisted === false &&
@@ -288,22 +299,8 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
               'Statut de protection du stockage indisponible sur ce navigateur. Exporte régulièrement par précaution.'}
           </p>
         </section>
+        </div>
       </div>
     </div>
-  );
-}
-
-/** Pastille colorée devant l'intitulé d'une section (cf. `FIELD_COLOR`) — même
- *  technique que les champs de HabitForm/GoalForm, appliquée ici à l'échelle
- *  de la section plutôt que du champ (les réglages n'ont pas de granularité
- *  plus fine que « une carte = un réglage »). */
-function SectionIcon({ name, color }: { name: IconName; color: string }) {
-  return (
-    <span
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px]"
-      style={{ background: tint(color), color }}
-    >
-      <Icon name={name} size={14} stroke={2} />
-    </span>
   );
 }

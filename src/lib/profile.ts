@@ -1,13 +1,15 @@
 import { differenceInYears, isValid, parseISO, startOfDay } from 'date-fns';
 
 /**
- * Profil utilisateur (mono-utilisateur, cf. CLAUDE.md). Prénom/nom sont saisis
- * à la première ouverture (onboarding) puis modifiables dans les réglages.
+ * Profil utilisateur (mono-utilisateur, cf. CLAUDE.md). Le prénom est demandé
+ * à la première ouverture ; le nom et la date de naissance, facultatifs, se
+ * complètent dans les réglages.
  * On stocke la DATE DE NAISSANCE, jamais l'âge : une valeur dérivée stockée
  * serait fausse à chaque anniversaire — même règle que pour les streaks.
  */
 export interface Profile {
   firstName: string;
+  /** Vide tant qu'il n'a pas été renseigné. */
   lastName: string;
   /** yyyy-MM-dd — facultative (l'onboarding permet de la laisser vide). */
   birthDate?: string;
@@ -23,8 +25,7 @@ export function computeAge(birthDate: string | undefined, ref: Date): number | n
   return age < 0 ? null : age;
 }
 
-/** Un profil est complet quand prénom ET nom sont renseignés (l'âge reste
- *  facultatif) — c'est la condition de sortie de l'onboarding. */
+/** Le prénom suffit : c'est la condition de sortie de l'onboarding. */
 export function isProfileComplete(profile: Profile | null): profile is Profile {
-  return profile !== null && profile.firstName.trim() !== '' && profile.lastName.trim() !== '';
+  return profile !== null && profile.firstName.trim() !== '';
 }

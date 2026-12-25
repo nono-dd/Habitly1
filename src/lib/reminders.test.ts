@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import type { Habit, HabitLog } from '../db/types.ts';
-import { dueReminders, reminderKey, pruneNotifiedKeys } from './reminders.ts';
+import type { Habit, HabitLog, StoredPrivateHabit } from '../db/types.ts';
+import { dueReminders, duePrivateReminders, reminderKey, pruneNotifiedKeys } from './reminders.ts';
 
 /** Lundi 29 juin 2026, 09:30 heure locale. */
 const now = new Date(2026, 5, 29, 9, 30);
@@ -61,5 +61,50 @@ describe('pruneNotifiedKeys', () => {
   it('ne garde que les clés du jour courant', () => {
     const keys = [reminderKey('h', now), 'h@2026-06-28', 'z@2025-01-01'];
     expect(pruneNotifiedKeys(keys, now)).toEqual(['h@2026-06-29']);
+  });
+});
+
+describe('dueReminders — « 2 fois par semaine »', () => {
+  const twice = habit({ frequency: { type: 'TIMES_PER_WEEK', times: 2 } });
+  const thursday = new Date(2026, 6, 2, 9, 30);
+  const on = (...dates: string[]) => logs(dates.map((date) => ({ ...logToday, id: date, date })));
+
+  it('rappelle tant que la semaine n’est pas tenue, puis se tait', () => {
+    expect(dueReminders([twice], on('2026-06-29'), thursday, new Set())).toHaveLength(1);
+    expect(dueReminders([twice], on('2026-06-29', '2026-07-01'), thursday, new Set())).toEqual([]);
+  });
+
+  it('rien si la séance du jour est faite', () => {
+    expect(dueReminders([twice], on('2026-07-02'), thursday, new Set())).toEqual([]);
+  });
+});
+
+describe('duePrivateReminders — sans la clé', () => {
+  const row = (over: Partial<StoredPrivateHabit> = {}): StoredPrivateHabit => ({
+    id: 'p', createdAt: '2026-01-01T00:00:00.000Z', archived: false, activeTimerStartedAt: null,
+    iv: 'iv', cipher: 'illisible', reminder: { time: '09:00', frequency: { type: 'DAILY' } },
+    ...over,
+  });
+  const entry = (date: string) => ({ id: date, habitId: 'p', date });
+
+  it('part à l’heure dite, une seule fois', () => {
+    expect(duePrivateReminders([row()], [], now, new Set())).toEqual(['p']);
+    expect(duePrivateReminders([row()], [], new Date(2026, 5, 29, 8, 59), new Set())).toEqual([]);
+    expect(duePrivateReminders([row()], [], now, new Set([reminderKey('p', now)]))).toEqual([]);
+  });
+
+  it('se tait si l’habitude est saisie, archivée, sans rappel ou non prévue', () => {
+    const { reminder: _reminder, ...silent } = row();
+    const tuesday = { time: '09:00', frequency: { type: 'SPECIFIC_DAYS' as const, days: [2 as const] } };
+    expect(duePrivateReminders([row()], [entry('2026-06-29')], now, new Set())).toEqual([]);
+    expect(duePrivateReminders([row({ archived: true }), silent], [], now, new Set())).toEqual([]);
+    expect(duePrivateReminders([row({ reminder: tuesday })], [], now, new Set())).toEqual([]);
+  });
+
+  it('« 2 fois par semaine » : se tait une fois la semaine tenue', () => {
+    const thursday = new Date(2026, 6, 2, 9, 30);
+    const twice = row({ reminder: { time: '09:00', frequency: { type: 'TIMES_PER_WEEK', times: 2 } } });
+    expect(duePrivateReminders([twice], [entry('2026-06-29')], thursday, new Set())).toEqual(['p']);
+    expect(duePrivateReminders([twice], [entry('2026-06-29'), entry('2026-06-30')], thursday, new Set())).toEqual([]);
   });
 });

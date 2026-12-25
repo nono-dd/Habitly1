@@ -1,145 +1,91 @@
 import { useState } from 'react';
-import { dayKey } from '../../lib/frequency.ts';
 import type { Profile } from '../../lib/profile.ts';
-import {
-  sanitizeText,
-  isValidPersonName,
-  isValidBirthDate,
-  NAME_MAX_LENGTH,
-  MIN_BIRTH_DATE,
-  MAX_AGE_YEARS,
-} from '../../lib/validation.ts';
+import { sanitizeText, isValidPersonName, NAME_MAX_LENGTH } from '../../lib/validation.ts';
 import { legacyUserName } from '../../hooks/useProfile.ts';
-import { useToday } from '../../hooks/useToday.ts';
-import { Icon } from '../ui/Icon.tsx';
+import { FieldError, HabitTile, inputClass, primaryButton } from '../ui/kit.tsx';
 
 interface OnboardingScreenProps {
   onDone: (profile: Profile) => void;
 }
 
+/** Démonstration du principe : trois lignes qui se colorient. */
+const DEMO = [
+  { name: 'Boire de l’eau', icon: 'droplet', color: '#5DB9F5', pct: 100 },
+  { name: 'Méditation', icon: 'sun', color: '#8396FF', pct: 60 },
+  { name: 'Lecture', icon: 'book', color: '#F6C445', pct: 0 },
+] as const;
+
 /**
- * Écran de bienvenue affiché au tout premier lancement (profil absent).
- * Prénom et nom sont requis, la date de naissance est facultative — le tout
- * reste modifiable ensuite dans les réglages.
+ * Premier lancement. Montre l'idée avant de demander quoi que ce soit, et ne
+ * demande que le prénom : nom et date de naissance se complètent dans les
+ * réglages, ils ne servent à rien pour commencer.
  */
 export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
   const [firstName, setFirstName] = useState(legacyUserName);
-  const [lastName, setLastName] = useState('');
-  const [birthDate, setBirthDate] = useState('');
-
-  const today = useToday();
-  const todayKey = dayKey(today);
-  // Règles centralisées dans lib/validation : lettres seulement pour les noms,
-  // date bornée 1900→aujourd'hui. `min`/`max` sur l'input ne suffisent pas
-  // (saisie clavier possible) : tout est revalidé ici.
-  const firstNameValid = isValidPersonName(firstName);
-  const lastNameValid = isValidPersonName(lastName);
-  const birthDateValid = isValidBirthDate(birthDate, today);
-  const canSubmit = firstNameValid && lastNameValid && birthDateValid;
+  const valid = isValidPersonName(firstName);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canSubmit) return;
-    onDone({
-      firstName: sanitizeText(firstName, NAME_MAX_LENGTH),
-      lastName: sanitizeText(lastName, NAME_MAX_LENGTH),
-      ...(birthDate ? { birthDate } : {}),
-    });
+    if (!valid) return;
+    onDone({ firstName: sanitizeText(firstName, NAME_MAX_LENGTH), lastName: '' });
   }
 
   return (
-    <div className="flex min-h-full flex-col justify-center px-7 py-10">
-      <span className="mb-6 flex h-16 w-16 items-center justify-center self-center rounded-sheet bg-accent/15 text-accent">
-        <Icon name="flame" size={30} stroke={1.6} />
-      </span>
+    <div className="mx-auto flex min-h-full w-full max-w-[440px] flex-col justify-center px-6 py-8 lg:grid lg:max-w-[1200px] lg:grid-cols-2 lg:items-center lg:gap-20 lg:px-12">
+      <div aria-hidden="true" className="flex flex-col gap-2 lg:order-last lg:gap-3">
+        {DEMO.map((h, i) => (
+          <div
+            key={h.name}
+            className="relative isolate flex h-16 items-center gap-3 overflow-hidden rounded-card bg-surface px-3 lg:h-24 lg:px-6"
+          >
+            <span
+              className="absolute inset-y-0 left-0 -z-10 origin-left"
+              style={{
+                width: `${h.pct}%`,
+                background:
+                  h.pct === 100
+                    ? h.color
+                    : `color-mix(in srgb, ${h.color} 32%, var(--color-surface))`,
+                animation: `paint .7s cubic-bezier(.2,.8,.3,1) ${0.25 + i * 0.35}s both`,
+              }}
+            />
+            <HabitTile habit={h} size={40} />
+            <span className={`text-base font-bold ${h.pct === 100 ? 'text-on-color' : 'text-ink'}`}>
+              {h.name}
+            </span>
+          </div>
+        ))}
+      </div>
 
-      <h1 className="text-center font-display text-2xl font-semibold tracking-tight text-ink">
-        Bienvenue
+      <div>
+      <h1 className="mt-8 text-4xl lg:mt-0 lg:text-6xl font-extrabold leading-[1.05] tracking-tight text-ink">
+        Colorie tes journées, une habitude à la fois
       </h1>
-      <p className="mt-2 text-center text-sm leading-relaxed text-muted">
-        Fais connaissance avec ton tracker : dis-nous qui tu es, et on s'occupe du reste.
+      <p className="mt-3 text-base leading-relaxed text-muted lg:mt-5 lg:max-w-[46ch] lg:text-lg">
+        Un geste par habitude, et ta semaine se remplit sous tes yeux. Sans compte, sans publicité,
+        et tout reste sur cet appareil.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-4">
-        <Field label="Prénom" required>
+      <form onSubmit={handleSubmit} className="mt-7 lg:max-w-[400px]">
+        <label className="block">
+          <span className="mb-2 block text-sm font-semibold text-ink">Ton prénom</span>
           <input
-            autoFocus
             value={firstName}
             maxLength={NAME_MAX_LENGTH}
             onChange={(e) => setFirstName(e.target.value)}
             placeholder="ex. Alex"
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint focus:border-accent"
+            autoComplete="given-name"
+            className={inputClass}
           />
-          {firstName.trim() !== '' && !firstNameValid && (
-            <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
-          )}
-        </Field>
-
-        <Field label="Nom" required>
-          <input
-            value={lastName}
-            maxLength={NAME_MAX_LENGTH}
-            onChange={(e) => setLastName(e.target.value)}
-            placeholder="ex. Durand"
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none placeholder:text-faint focus:border-accent"
-          />
-          {lastName.trim() !== '' && !lastNameValid && (
-            <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
-          )}
-        </Field>
-
-        <Field label="Date de naissance" hint="Facultative">
-          <input
-            type="date"
-            value={birthDate}
-            min={MIN_BIRTH_DATE}
-            max={todayKey}
-            onChange={(e) => setBirthDate(e.target.value)}
-            className="w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-base text-ink outline-none [color-scheme:dark] focus:border-accent"
-          />
-          {!birthDateValid && (
-            <FieldError>Entre le 01/01/1900 et aujourd’hui, {MAX_AGE_YEARS} ans maximum.</FieldError>
-          )}
-        </Field>
-
-        <button
-          type="submit"
-          disabled={!canSubmit}
-          className="mt-3 rounded-2xl bg-accent py-3.5 text-base font-semibold text-frame transition-opacity disabled:opacity-40"
-        >
+        </label>
+        {firstName.trim() !== '' && !valid && (
+          <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
+        )}
+        <button type="submit" disabled={!valid} className={`${primaryButton} mt-3 w-full`}>
           C'est parti
         </button>
-        <p className="text-center text-xs leading-relaxed text-faint">
-          Tout reste sur cet appareil — aucune donnée n'est envoyée nulle part.
-        </p>
       </form>
+      </div>
     </div>
-  );
-}
-
-function FieldError({ children }: { children: React.ReactNode }) {
-  return <p className="mt-1.5 text-xs text-[#E0709A]">{children}</p>;
-}
-
-function Field({
-  label,
-  required,
-  hint,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 flex items-baseline gap-2 text-sm font-medium text-ink">
-        {label}
-        {required && <span className="text-accent">*</span>}
-        {hint && <span className="text-xs font-normal text-faint">{hint}</span>}
-      </span>
-      {children}
-    </label>
   );
 }

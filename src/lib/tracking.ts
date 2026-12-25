@@ -7,7 +7,7 @@ import type { Habit, HabitLog, TrackingType } from '../db/types.ts';
 
 /** Fréquence non définie sur d'anciennes habitudes (avant l'ajout de ce champ) :
  *  on retombe sur BOOLEAN, le comportement historique. */
-export function trackingOf(habit: Habit): Habit['tracking'] {
+export function trackingOf(habit: Pick<Habit, 'tracking'>): Habit['tracking'] {
   return habit.tracking ?? { type: 'BOOLEAN' };
 }
 
@@ -89,22 +89,6 @@ export function formatValue(habit: Habit, value: number): string {
   return `${formatNumber(value)} ${tracking.unit}`;
 }
 
-/** Décrit un suivi SANS valeur du jour, ex. « Chrono 10 min », « 2 L par jour »,
- *  `null` pour BOOLEAN (« fait / pas fait » n'apporte rien à côté de la
- *  fréquence). Sert à présenter un suivi qui n'a pas encore de log — un modèle
- *  d'habitude dans la galerie, là où `formatProgress` suppose une valeur. */
-export function describeTracking(tracking: TrackingType): string | null {
-  if (tracking.type === 'CHECKLIST') {
-    const n = tracking.items.length;
-    return `${formatNumber(n)} étape${n > 1 ? 's' : ''}`;
-  }
-  if (tracking.type !== 'QUANTITY') return null;
-  const target = formatNumber(tracking.target);
-  return tracking.inputMode === 'timer'
-    ? `Chrono ${target} ${tracking.unit}`
-    : `${target} ${tracking.unit} par jour`;
-}
-
 /** Résumé « valeur / objectif », ex. « 1,5 / 2 L », « 2 / 3 étapes ». */
 export function formatProgress(habit: Habit, value: number): string {
   const tracking = trackingOf(habit);
@@ -114,6 +98,51 @@ export function formatProgress(habit: Habit, value: number): string {
   }
   if (tracking.type !== 'QUANTITY') return '';
   return `${formatNumber(value)} / ${formatNumber(tracking.target)} ${tracking.unit}`;
+}
+
+/**
+ * Check-in d'un jour après CORRECTION de son total (remplacement, là où une
+ * saisie cumule), ou `null` s'il n'a plus lieu d'être : ramené à zéro, il ne
+ * reste que pour porter une note.
+ *
+ * La cible figée du jour est conservée — corriger une valeur ne change pas la
+ * règle. Sauf à zéro : un ancien jour « fait / pas fait » porte la cible 0, et
+ * resterait validé alors qu'on vient de dire qu'il ne l'est pas.
+ */
+export function correctQuantity(
+  entry: Pick<HabitLog, 'value' | 'target' | 'note'> | undefined,
+  value: number,
+  tracking: TrackingType | undefined,
+): { value: number; target?: number; note?: string } | null {
+  if (value <= 0 && !entry?.note) return null;
+  const frozen = value > 0 ? entry?.target : undefined;
+  const target = frozen ?? (tracking && currentTarget(tracking));
+  return {
+    value,
+    ...(target !== undefined ? { target } : {}),
+    ...(entry?.note ? { note: entry.note } : {}),
+  };
+}
+
+/** Unités qui se comptent par fractions ; les autres (pages, verres, pas…) vont
+ *  par unités entières. */
+const FRACTIONAL_UNITS = new Set(['l', 'km', 'kg', 'h', 'm']);
+
+/**
+ * Trois ajouts rapides (environ un huitième, un quart et la moitié de
+ * l'objectif), arrondis à des nombres qu'on dirait à voix haute : 0,25 / 0,5 / 1
+ * pour 2 L, 2 / 5 / 10 pour 20 pages.
+ */
+export function quickAmounts(target: number, unit: string): number[] {
+  const whole = !FRACTIONAL_UNITS.has(unit.trim().toLowerCase());
+  const steps = whole ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
+  const amounts = [target / 8, target / 4, target / 2].map((raw) => {
+    const x = whole ? Math.max(1, raw) : raw;
+    const scale = 10 ** Math.floor(Math.log10(x));
+    const step = steps.reduce((a, b) => (Math.abs(b - x / scale) < Math.abs(a - x / scale) ? b : a));
+    return Number((step * scale).toPrecision(3));
+  });
+  return [...new Set(amounts)].filter((a) => a > 0 && a <= target);
 }
 
 /** Avancement du jour en % (0-100) — QUANTITY et CHECKLIST, 0 pour BOOLEAN.
@@ -167,6 +196,31 @@ export type TimerFields = Pick<Habit, 'activeTimerStartedAt' | 'timerAccumulated
 export function timerState(habit: TimerFields): TimerState {
   if (habit.activeTimerStartedAt) return 'running';
   return habit.timerAccumulatedMs !== undefined ? 'paused' : 'idle';
+}
+
+/**
+ * Ce qu'un chronomètre doit enregistrer à son arrêt : la valeur, et l'instant
+ * auquel la rattacher.
+ *
+ * Un chrono s'arrête de lui-même à l'objectif, mais seulement si l'app est
+ * ouverte. Rouverte des heures plus tard, elle ne constate le dépassement
+ * qu'alors : on enregistre ce qu'aurait donné l'arrêt automatique (l'objectif,
+ * le jour où il a été atteint), pas les heures d'app fermée.
+ */
+export function timerResult(
+  timer: TimerFields,
+  tracking: TrackingType,
+  now: Date,
+): { value: number; at: Date } {
+  const elapsed = timerElapsedMs(timer, now);
+  if (tracking.type !== 'QUANTITY') return { value: elapsedValueFromMs('min', elapsed), at: now };
+  const excess =
+    tracking.inputMode === 'timer' ? Math.max(0, elapsed - timerTargetMs(tracking)) : 0;
+  return {
+    value: elapsedValueFromMs(tracking.unit, elapsed - excess),
+    // En pause, le temps ne court plus : rien ne dit quand elle a commencé.
+    at: timer.activeTimerStartedAt ? new Date(now.getTime() - excess) : now,
+  };
 }
 
 /**

@@ -4,7 +4,7 @@ import { fr } from 'date-fns/locale';
 import type { Habit, PrivateJournalEntry } from '../../db/types.ts';
 import { usePrivateJournal, addJournalEntry, deleteJournalEntry } from '../../hooks/usePrivateJournal.ts';
 import { useVault } from '../../hooks/useVault.tsx';
-import { Icon } from '../ui/Icon.tsx';
+import { EmptyState, IconButton, inputClass, pageWidth, primaryButton } from '../ui/kit.tsx';
 
 interface PrivateJournalViewProps {
   habits: Habit[];
@@ -25,20 +25,22 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
   }
 
   return (
-    <div className="flex flex-col gap-3 px-5 pb-8 pt-5">
-      <div className="rounded-card border border-line bg-surface p-4">
+    <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:gap-4 xl:grid xl:grid-cols-[400px_minmax(0,1fr)] xl:items-start`}>
+      <div className="rounded-card bg-surface p-4">
         <textarea
+          aria-label="Nouvelle note"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Écrire quelque chose…"
           rows={3}
-          className="w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+          className={`${inputClass} resize-none`}
         />
         {habits.length > 0 && (
           <select
+            aria-label="Habitude liée"
             value={linkedHabitId}
             onChange={(e) => setLinkedHabitId(e.target.value)}
-            className="mt-2.5 w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-ink outline-none focus:border-accent"
+            className={`${inputClass} mt-3`}
           >
             <option value="">Aucune habitude liée</option>
             {habits.map((h) => (
@@ -51,21 +53,21 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
         <button
           onClick={() => void handleAdd()}
           disabled={!text.trim()}
-          className="mt-2.5 w-full rounded-xl bg-accent py-2.5 text-sm font-medium text-frame disabled:opacity-40"
+          className={`${primaryButton} mt-3 w-full`}
         >
           Ajouter
         </button>
       </div>
 
+      <div className="flex min-w-0 flex-col gap-3">
       {entries === undefined ? (
-        <p className="py-6 text-center text-sm text-faint">Chargement…</p>
+        <p className="py-6 text-center text-base text-muted">Chargement…</p>
       ) : entries.length === 0 ? (
-        <div className="rounded-card border border-dashed border-line py-12 text-center text-sm text-faint">
-          Aucune note pour l'instant.
-        </div>
+        <EmptyState>Aucune note pour l'instant.</EmptyState>
       ) : (
         entries.map((entry) => <JournalEntryCard key={entry.id} entry={entry} habits={habits} />)
       )}
+      </div>
     </div>
   );
 }
@@ -73,21 +75,20 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
 function JournalEntryCard({ entry, habits }: { entry: PrivateJournalEntry; habits: Habit[] }) {
   const linkedHabit = entry.habitId ? habits.find((h) => h.id === entry.habitId) : undefined;
   return (
-    <div className="rounded-card border border-line bg-surface p-4">
+    <div className="rounded-card bg-surface p-4">
       <div className="flex items-start justify-between gap-2">
-        <div className="text-xs text-faint">
-          {format(new Date(entry.createdAt), 'd MMM yyyy · HH:mm', { locale: fr })}
-          {linkedHabit ? ` · ${linkedHabit.name}` : ''}
+        <div className="pt-2.5 text-sm text-muted">
+          {format(new Date(entry.createdAt), "d MMM yyyy 'à' HH:mm", { locale: fr })}
+          {linkedHabit ? `, ${linkedHabit.name}` : ''}
         </div>
-        <button
+        <IconButton
+          icon="trash"
+          label="Supprimer"
           onClick={() => void deleteJournalEntry(entry.id)}
-          aria-label="Supprimer"
-          className="shrink-0 text-faint hover:text-muted"
-        >
-          <Icon name="trash" size={14} stroke={1.7} />
-        </button>
+          className="-mr-2 text-faint hover:text-danger"
+        />
       </div>
-      <p className="mt-1.5 whitespace-pre-wrap text-sm text-ink">{entry.text}</p>
+      <p className="mt-1 whitespace-pre-wrap text-base text-ink">{entry.text}</p>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { Habit } from '../db/types.ts';
 import type { HeatCell } from './heatmap.ts';
+import { trackingOf } from './tracking.ts';
 
 /** Utilitaires couleur purs. */
 
@@ -13,26 +14,22 @@ export function tint(hex: string, alpha = 0.14): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-/** Opacité par niveau d'intensité de cellule heatmap (cf. `cellIntensity`),
- *  façon paliers GitHub. Index 0 non utilisé par `cellColor` (une cellule de
- *  niveau 0 retombe sur le gris neutre), conservé pour l'indexation directe. */
+/** Opacité par niveau d'intensité de cellule (cf. `cellIntensity`). Le niveau 1
+ *  est déjà un jour RÉUSSI : il doit se voir comme tel sur fond clair, d'où un
+ *  plancher haut. Index 0 conservé pour l'indexation directe. */
 export const INTENSITY_ALPHA: Record<0 | 1 | 2 | 3 | 4, number> = {
   0: 0,
-  1: 0.35,
-  2: 0.55,
-  3: 0.75,
+  1: 0.6,
+  2: 0.74,
+  3: 0.87,
   4: 1,
 };
 
-const CELL_EMPTY = '#262A33';
-const CELL_FUTURE = '#191B21';
-
-/** Couleur d'une cellule de heatmap par-habitude : teinte de `habit.color` à
- *  l'intensité du jour si `filled`, gris neutres existants sinon. Centralise le
- *  mapping état/niveau → couleur pour la mini-grille (Home) et la grande grille
- *  (Détail), qui doivent rester visuellement identiques. */
+/** Couleur d'une case de la grille d'une habitude, partagée par l'accueil et la
+ *  fiche. « Fait / pas fait » n'a pas de degré : l'aplat est plein. */
 export function cellColor(habit: Habit, cell: HeatCell): string {
-  if (cell.state === 'future') return CELL_FUTURE;
-  if (cell.state === 'empty') return CELL_EMPTY;
+  if (cell.state === 'future') return 'transparent';
+  if (cell.state === 'empty') return 'var(--color-surface-2)';
+  if (trackingOf(habit).type === 'BOOLEAN') return habit.color;
   return tint(habit.color, INTENSITY_ALPHA[cell.level]);
 }

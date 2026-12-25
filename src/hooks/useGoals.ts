@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
-import type { Goal, GoalStatus } from '../db/types.ts';
+import type { Goal, GoalStatus, Milestone } from '../db/types.ts';
 import { sortGoalsByPriority } from '../lib/goals.ts';
 
 /**
@@ -39,14 +39,26 @@ export function useCompletedOrAbandonedGoals(): Goal[] | undefined {
   );
 }
 
-export async function createGoal(draft: GoalDraft): Promise<string> {
+/** @param steps intitulés des premières étapes (objectif MILESTONES), dans l'ordre. */
+export async function createGoal(draft: GoalDraft, steps: readonly string[] = []): Promise<string> {
   const goal: Goal = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
     status: 'active',
     ...draft,
   };
-  await db.goals.add(goal);
+  const milestones: Milestone[] = steps.map((title, order) => ({
+    id: crypto.randomUUID(),
+    goalId: goal.id,
+    title,
+    done: false,
+    order,
+  }));
+  // Ensemble ou pas du tout : un objectif sans les étapes saisies serait trompeur.
+  await db.transaction('rw', db.goals, db.milestones, async () => {
+    await db.goals.add(goal);
+    await db.milestones.bulkAdd(milestones);
+  });
   return goal.id;
 }
 

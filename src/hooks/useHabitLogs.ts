@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
-import { currentTarget, trackingOf } from '../lib/tracking.ts';
+import { correctQuantity, currentTarget, trackingOf } from '../lib/tracking.ts';
 import { awardForHabit } from './useBadges.ts';
 
 /**
@@ -15,7 +15,7 @@ import { awardForHabit } from './useBadges.ts';
  * plusieurs habitudes sur tout l'historique : accueil (les gels de série se
  * construisent sur tout le passé), statistiques, fil d'activité, badges, export.
  *
- * Partout ailleurs, préférer `useLogsOfHabit` ou `useLogsOn` : cf. le coût
+ * Partout ailleurs, préférer `useLogsOfHabit` ou `useLogsSince` : cf. le coût
  * mesuré ci-dessous. Et si un écran en monte DEUX (c'était le cas de
  * `GoalsScreen` avec sa section Défis), il paie deux fois la même lecture —
  * mieux vaut lire une fois et passer le résultat.
@@ -57,9 +57,9 @@ export function useLogsOfHabit(habitId: string | undefined): HabitLog[] | undefi
   );
 }
 
-/** Logs d'un seul jour (`yyyy-MM-dd`), via l'index `date`. */
-export function useLogsOn(date: string): HabitLog[] | undefined {
-  return useLiveQuery(() => db.habitLogs.where('date').equals(date).toArray(), [date]);
+/** Logs à partir d'un jour (`yyyy-MM-dd`) inclus, via l'index `date`. */
+export function useLogsSince(date: string): HabitLog[] | undefined {
+  return useLiveQuery(() => db.habitLogs.where('date').aboveOrEqual(date).toArray(), [date]);
 }
 
 /** Regroupe une liste de logs en `habitId` → logs de cette habitude. Trois écrans
@@ -159,6 +159,39 @@ export async function addQuantityValue(
         ...(note !== undefined ? { note } : {}),
       });
     }
+  });
+  await awardForHabit(habitId);
+}
+
+/**
+ * Corrige le total d'un jour : la valeur REMPLACE le cumul (cf. `correctQuantity`),
+ * pour rattraper une faute de frappe sans rejouer les ajouts. À zéro, le check-in
+ * disparaît, sauf s'il porte une note. Les badges ne sont jamais retirés.
+ */
+export async function setQuantityValue(
+  habitId: string,
+  date: Date,
+  value: number,
+  note?: string,
+): Promise<void> {
+  const key = dayKey(date);
+  await db.transaction('rw', [db.habits, db.habitLogs], async () => {
+    const habit = await db.habits.get(habitId);
+    const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
+    const entry =
+      note === undefined ? existing : { ...(existing ?? { id: '', habitId, date: key }), note };
+    const next = correctQuantity(entry, value, habit && trackingOf(habit));
+    if (!next) {
+      if (existing) await db.habitLogs.delete(existing.id);
+      return;
+    }
+    await db.habitLogs.put({
+      ...next,
+      id: existing?.id ?? crypto.randomUUID(),
+      habitId,
+      date: key,
+      createdAt: new Date().toISOString(),
+    });
   });
   await awardForHabit(habitId);
 }

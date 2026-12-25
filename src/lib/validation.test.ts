@@ -94,6 +94,12 @@ describe('parseQuantity', () => {
     expect(parseQuantity(String(MAX_QUANTITY_VALUE + 1))).toBeNull();
   });
 
+  it('accepte 0 seulement pour corriger un total', () => {
+    expect(parseQuantity('0', { allowZero: true })).toBe(0);
+    expect(parseQuantity('', { allowZero: true })).toBeNull();
+    expect(parseQuantity('-1', { allowZero: true })).toBeNull();
+  });
+
   it('accepte exactement le plafond', () => {
     expect(parseQuantity(String(MAX_QUANTITY_VALUE))).toBe(MAX_QUANTITY_VALUE);
   });

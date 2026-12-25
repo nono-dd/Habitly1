@@ -82,7 +82,7 @@ describe('weeklyCompletion', () => {
 
   it('agrège par semaine lun→dim et exclut les jours futurs de la semaine en cours', () => {
     const bars = weeklyCompletion([habitA, habitB], logs, ref, 2);
-    expect(bars.map((b) => b.label)).toEqual(['S-1', 'Cette sem.']);
+    expect(bars.map((b) => b.label)).toEqual(['S-1', 'S']);
     // Semaine pleine (22→28) : A 7 jours attendus (3 faits), B 3 jours attendus (3 faits) → 6/10
     expect(bars[0]!.pct).toBe(60);
     // Semaine en cours : seul aujourd'hui (29, lundi) compte → A 1/1, B 0/1 → 1/2
@@ -169,5 +169,37 @@ describe('weekdayCompletionRates', () => {
     // B = lun/mer/ven uniquement : samedi n'a jamais de jour attendu.
     const rates = weekdayCompletionRates([habitB], new Map(), ref, 7);
     expect(rates.find((r) => r.weekday === 6)).toMatchObject({ pct: 0, sampleSize: 0 });
+  });
+});
+
+describe('« 3 fois par semaine »', () => {
+  const thrice: Habit = { ...habitA, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
+  // Dimanche 28 : la semaine du 22 est finie.
+  const sunday = new Date(2026, 5, 28);
+  const logged = (...days: number[]) =>
+    new Map([['a', logsByDate(days.map((d) => mkLog('a', `2026-06-${d}`)))]]);
+
+  it('trois séances valent 100 %, une quatrième n’y change rien', () => {
+    expect(completionRates([thrice], logged(22, 23, 24), sunday, 7)[0]!.pct).toBe(100);
+    expect(completionRates([thrice], logged(22, 23, 24, 25), sunday, 7)[0]!.pct).toBe(100);
+    expect(completionRates([thrice], logged(23), sunday, 7)[0]!.pct).toBe(33);
+    expect(weeklyCompletion([thrice], [...logged(23, 26).get('a')!.values()], sunday, 1)[0]!.pct).toBe(67);
+  });
+
+  it('la semaine de création sans séance n’a pas de taux, plutôt que 0 %', () => {
+    const born = { ...thrice, createdAt: new Date(2026, 5, 25, 9).toISOString() }; // un jeudi
+    expect(completionRates([born], new Map(), sunday, 7)[0]!.pct).toBeNull();
+  });
+
+  it('un jour sans séance reste neutre tant que la semaine est tenable', () => {
+    const logs = logged(22);
+    expect(dailyCompletionRatio([thrice], logs, new Date(2026, 5, 22))).toBe(100);
+    expect(dailyCompletionRatio([thrice], logs, new Date(2026, 5, 24))).toBeNull();
+    expect(dailyCompletionRatio([thrice], logs, sunday)).toBe(0);
+  });
+
+  it('n’accuse pas le dimanche : exclu des taux par jour de semaine', () => {
+    const rates = weekdayCompletionRates([thrice], logged(22), sunday, 7);
+    expect(rates.every((r) => r.sampleSize === 0)).toBe(true);
   });
 });

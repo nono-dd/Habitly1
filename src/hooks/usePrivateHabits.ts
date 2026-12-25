@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
+import Dexie from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
-import { timerElapsedMs } from '../lib/tracking.ts';
-import type { Habit, StoredPrivateHabit, PrivateHabitPayload } from '../db/types.ts';
+import { timerElapsedMs, trackingOf } from '../lib/tracking.ts';
+import { nextFrequencyHistory, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
+import type {
+  Habit,
+  StoredPrivateHabit,
+  PrivateHabitPayload,
+  PrivateHabitLogPayload,
+} from '../db/types.ts';
 import type { HabitDraft } from './useHabits.ts';
 import { encryptJson, decryptJson } from '../lib/vaultCrypto.ts';
 import { useVault } from './useVault.tsx';
@@ -11,8 +18,39 @@ import { useVault } from './useVault.tsx';
  * Accès aux habitudes privées (section chiffrée, phase 4). Miroir de
  * `useHabits.ts`, mais le contenu (name, icon, color, frequency, tracking) est
  * chiffré — `id`/`createdAt`/`archived`/`activeTimerStartedAt` restent en clair
- * (métadonnées nécessaires pour trier/filtrer sans déchiffrer, cf. plan).
+ * (métadonnées nécessaires pour trier/filtrer sans déchiffrer, cf. plan), ainsi
+ * que l'heure et le rythme d'un rappel (cf. `StoredPrivateHabit.reminder`).
  */
+
+/** Ce qu'un rappel laisse en clair, et rien de plus ; `undefined` sans rappel. */
+function clearReminder(
+  payload: Pick<PrivateHabitPayload, 'reminderTime' | 'frequency'>,
+): StoredPrivateHabit['reminder'] {
+  return payload.reminderTime
+    ? { time: payload.reminderTime, frequency: payload.frequency }
+    : undefined;
+}
+
+/** Remet la copie en clair d'accord avec le contenu chiffré : rappels d'avant son
+ *  existence, ou coffre importé (l'export ne la contient pas). */
+export async function syncClearReminders(
+  rows: StoredPrivateHabit[],
+  habits: Habit[],
+): Promise<void> {
+  for (const [i, row] of rows.entries()) {
+    const reminder = clearReminder(habits[i]!);
+    if (JSON.stringify(reminder) === JSON.stringify(row.reminder)) continue;
+    // Même `iv` : la ligne n'a pas été réécrite depuis qu'on l'a déchiffrée.
+    await db.privateHabits
+      .where('id')
+      .equals(row.id)
+      .and((current) => current.iv === row.iv)
+      .modify((current) => {
+        if (reminder) current.reminder = reminder;
+        else delete current.reminder;
+      });
+  }
+}
 
 async function toHabit(row: StoredPrivateHabit, key: CryptoKey): Promise<Habit> {
   const payload = await decryptJson<PrivateHabitPayload>(key, row);
@@ -46,7 +84,9 @@ function useDecryptedHabits(archived: boolean): Habit[] | undefined {
     let cancelled = false;
     Promise.all(encrypted.map((row) => toHabit(row, key)))
       .then((habits) => {
-        if (!cancelled) setDecrypted(habits);
+        if (cancelled) return;
+        setDecrypted(habits);
+        void syncClearReminders(encrypted, habits);
       })
       .catch(() => {
         if (!cancelled) setDecrypted([]);
@@ -70,27 +110,58 @@ export function usePrivateArchivedHabits(): Habit[] | undefined {
 export async function createPrivateHabit(key: CryptoKey, draft: HabitDraft): Promise<string> {
   const id = crypto.randomUUID();
   const { iv, cipher } = await encryptJson(key, draft satisfies PrivateHabitPayload);
+  const reminder = clearReminder(draft);
   await db.privateHabits.add({
     id,
     createdAt: new Date().toISOString(),
     archived: false,
     activeTimerStartedAt: null,
+    ...(reminder ? { reminder } : {}),
     iv,
     cipher,
   });
   return id;
 }
 
+/** Pendant privé de `updateHabit` : mêmes règles (cf. lib/habitHistory), les
+ *  check-ins étant rechiffrés avec leur cible figée. `Dexie.waitFor` garde la
+ *  transaction ouverte pendant le chiffrement, qui n'est pas une opération Dexie. */
 export async function updatePrivateHabit(
   key: CryptoKey,
   id: string,
   changes: Partial<HabitDraft>,
 ): Promise<void> {
-  const row = await db.privateHabits.get(id);
-  if (!row) return;
-  const current = await decryptJson<PrivateHabitPayload>(key, row);
-  const { iv, cipher } = await encryptJson(key, { ...current, ...changes });
-  await db.privateHabits.update(id, { iv, cipher });
+  await db.transaction('rw', [db.privateHabits, db.privateHabitLogs], async () => {
+    const row = await db.privateHabits.get(id);
+    if (!row) return;
+    const current = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, row));
+
+    const tracking = trackingOf(current);
+    if (trackingChanged(tracking, changes.tracking)) {
+      const rows = await db.privateHabitLogs.where('habitId').equals(id).toArray();
+      const frozen = await Dexie.waitFor(
+        Promise.all(
+          rows.map(async (log) => {
+            const payload = await decryptJson<PrivateHabitLogPayload>(key, log);
+            const target = targetToFreeze(payload, tracking);
+            if (target === undefined) return log;
+            return { ...log, ...(await encryptJson(key, { ...payload, target })) };
+          }),
+        ),
+      );
+      await db.privateHabitLogs.bulkPut(frozen);
+    }
+
+    const frequencyHistory = nextFrequencyHistory(
+      { ...current, createdAt: row.createdAt },
+      changes.frequency,
+      new Date(),
+    );
+    const next = { ...current, ...changes, ...(frequencyHistory ? { frequencyHistory } : {}) };
+    const { iv, cipher } = await Dexie.waitFor(encryptJson(key, next));
+    // `undefined` explicite : Dexie retire la clé quand le rappel est désactivé.
+    await db.privateHabits.update(id, { iv, cipher, reminder: clearReminder(next) });
+  });
 }
 
 export async function archivePrivateHabit(id: string): Promise<void> {

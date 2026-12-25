@@ -24,6 +24,13 @@ export interface PrivateBackupFile {
   privateJournalEntries: StoredPrivateJournalEntry[];
 }
 
+/** L'heure d'un rappel n'est en clair que sur l'appareil : un fichier circule. Elle
+ *  se retrouve au premier déverrouillage (cf. `syncClearReminders`). */
+function withoutClearReminder(habit: StoredPrivateHabit): StoredPrivateHabit {
+  const { reminder: _reminder, ...rest } = habit;
+  return rest;
+}
+
 export function buildPrivateVaultBackup(
   vault: VaultMeta,
   privateHabits: StoredPrivateHabit[],
@@ -35,7 +42,7 @@ export function buildPrivateVaultBackup(
     version: 1,
     exportedAt: new Date().toISOString(),
     vault,
-    privateHabits,
+    privateHabits: privateHabits.map(withoutClearReminder),
     privateHabitLogs,
     privateJournalEntries,
   };
@@ -106,7 +113,7 @@ export function parsePrivateVaultBackup(raw: unknown): ParsePrivateResult {
       version: 1,
       exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : new Date().toISOString(),
       vault: raw.vault,
-      privateHabits,
+      privateHabits: privateHabits.map(withoutClearReminder),
       privateHabitLogs,
       privateJournalEntries,
     },

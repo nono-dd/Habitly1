@@ -36,6 +36,14 @@ describe('buildPrivateVaultBackup / parsePrivateVaultBackup', () => {
     }
   });
 
+  it('l’heure d’un rappel ne sort pas de l’appareil, et n’entre pas par un fichier', () => {
+    const reminded = { ...habit, reminder: { time: '21:00', frequency: { type: 'DAILY' as const } } };
+    const file = buildPrivateVaultBackup(vault, [reminded], [], []);
+    expect(JSON.stringify(file)).not.toContain('21:00');
+    const result = parsePrivateVaultBackup({ ...file, privateHabits: [reminded] });
+    expect(result.ok && result.data.privateHabits).toEqual([habit]);
+  });
+
   it('rejette un fichier avec le marqueur "app" public (empêche l’import croisé public/privé)', () => {
     const result = parsePrivateVaultBackup({
       app: 'habit-tracker',

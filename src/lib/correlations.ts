@@ -1,6 +1,6 @@
 import { startOfDay, subDays } from 'date-fns';
 import type { Habit, HabitLog } from '../db/types.ts';
-import { isExpectedDay, firstCountedDay } from './streaks.ts';
+import { isOpenDay, firstCountedDay } from './streaks.ts';
 import { isDayComplete } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
@@ -10,7 +10,8 @@ import { dayKey } from './frequency.ts';
  * les streaks (cf. CLAUDE.md).
  *
  * Mesure : coefficient phi (corrélation de Pearson sur deux binaires), calculé
- * sur les seuls jours où LES DEUX habitudes étaient dues. Un phi positif =
+ * sur les seuls jours où LES DEUX habitudes pouvaient être faites (tous, pour
+ * « 3 fois par semaine » : ne garder que ses jours réussis fausserait le lien). Un phi positif =
  * les deux réussissent/échouent ensemble ; négatif = l'une chasse l'autre.
  */
 
@@ -71,7 +72,7 @@ export function habitCorrelations(
         const day = subDays(today, d);
         const key = dayKey(day);
         if (key < countedFrom) break; // on recule dans le temps : tout le reste est antérieur
-        if (!isExpectedDay(day, first) || !isExpectedDay(day, second)) continue;
+        if (!isOpenDay(day, first) || !isOpenDay(day, second)) continue;
         const firstDone = isDayComplete(first, logsByHabit.get(first.id)?.get(key));
         const secondDone = isDayComplete(second, logsByHabit.get(second.id)?.get(key));
         if (firstDone && secondDone) n11++;

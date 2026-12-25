@@ -122,3 +122,9 @@ describe('shouldShowWeeklyRecap', () => {
     expect(shouldShowWeeklyRecap(null, null)).toBe(false);
   });
 });
+
+it('« 3 fois par semaine » : la semaine se juge sur 3, pas sur 7', () => {
+  const thrice: Habit = { ...daily, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
+  const logs = ['2026-06-23', '2026-06-27'].map((d) => log('a', d));
+  expect(buildWeeklyRecap([thrice], logs, [], ref)).toMatchObject({ expected: 3, done: 2, pct: 67 });
+});

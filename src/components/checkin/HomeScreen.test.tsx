@@ -95,13 +95,13 @@ const log = (habitId: string, date: string, value?: number): HabitLog => ({
 function afficher(habits: Habit[], logs: HabitLog[]) {
   etat.habits = habits;
   etat.logs = logs;
-  return render(<HomeScreen onOpenHabit={vi.fn()} onOpenSettings={vi.fn()} />);
+  return render(<HomeScreen onOpenHabit={vi.fn()} onOpenSettings={vi.fn()} onCreate={vi.fn()} />);
 }
 
-/** Passe en vue « Détaillé » (rangée des 7 jours + grille). */
+/** Passe en vue « Vue détaillée » (rangée des 7 jours + grille). */
 async function vueDetaillee() {
   await act(async () => {
-    screen.getByRole('button', { name: 'Détaillé' }).click();
+    screen.getByRole('button', { name: 'Vue détaillée' }).click();
   });
 }
 
@@ -124,7 +124,7 @@ describe('HomeScreen — check-in du jour', () => {
     // dans ce test (`etat.logs` ne bouge pas), et pourtant la pastille doit
     // passer à « coché » — sinon le doigt attend la transaction.
     afficher([habit()], []);
-    const valider = screen.getByRole('button', { name: 'Valider' });
+    const valider = screen.getByRole('button', { name: 'Valider : Méditation' });
     expect(valider).toHaveProperty('ariaPressed', 'false');
 
     await act(async () => {
@@ -135,18 +135,18 @@ describe('HomeScreen — check-in du jour', () => {
     const [habitId, date] = ecrire.toggleCheckin.mock.calls[0]!;
     expect(habitId).toBe('h1');
     expect(date).toEqual(AUJOURD_HUI);
-    expect(screen.getByRole('button', { name: 'Modifier la saisie' })).toBeTruthy();
+    expect(valider).toHaveProperty('ariaPressed', 'true');
   });
 
-  it('compte la journée dans l’anneau de progression', async () => {
+  it('compte la journée dans la phrase d’accueil', async () => {
     afficher([habit(), habit({ id: 'h2', name: 'Lecture' })], []);
-    expect(screen.getByText('0/2')).toBeTruthy();
+    expect(screen.getByText(/2 habitudes t’attendent/)).toBeTruthy();
 
     await act(async () => {
-      screen.getAllByRole('button', { name: 'Valider' })[0]!.click();
+      screen.getByRole('button', { name: 'Valider : Lecture' }).click();
     });
 
-    expect(screen.getByText('1/2')).toBeTruthy();
+    expect(screen.getByText(/Plus qu’une habitude/)).toBeTruthy();
   });
 
   it('n’écrit rien pour une habitude QUANTITY : elle ouvre la saisie', async () => {
@@ -155,7 +155,7 @@ describe('HomeScreen — check-in du jour', () => {
     afficher([habit({ tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } })], []);
 
     await act(async () => {
-      screen.getByRole('button', { name: 'Ajouter une valeur' }).click();
+      screen.getByRole('button', { name: 'Ajouter une valeur : Méditation' }).click();
     });
 
     expect(ecrire.toggleCheckin).not.toHaveBeenCalled();
@@ -204,13 +204,54 @@ describe('HomeScreen — check-in rétroactif (rangée des 7 jours)', () => {
     );
 
     const lecture = screen.getByText('Lecture').closest('div[role="button"]')!;
-    expect(within(lecture as HTMLElement).getByText('2 j')).toBeTruthy();
+    expect(within(lecture as HTMLElement).getByText('2 jours d’affilée')).toBeTruthy();
 
     await act(async () => {
-      screen.getAllByRole('button', { name: 'Modifier la saisie' })[0]!.click(); // décoche h1
+      screen.getByRole('button', { name: 'Valider : Méditation' }).click(); // décoche h1
     });
 
-    expect(within(lecture as HTMLElement).getByText('2 j')).toBeTruthy();
+    expect(within(lecture as HTMLElement).getByText('2 jours d’affilée')).toBeTruthy();
+  });
+});
+
+describe('HomeScreen — semaine cliquable', () => {
+  it('affiche le jour choisi, et le tap y coche l’habitude', async () => {
+    // Même piège d'index que la rangée des 7 jours, sur tout l'écran cette fois.
+    afficher([habit()], [log('h1', '2026-08-12')]);
+
+    await act(async () => {
+      screen.getByRole('button', { name: /^Voir le mardi 11 août, 0 sur 1/ }).click();
+    });
+    const valider = screen.getByRole('button', { name: 'Valider : Méditation' });
+    expect(valider).toHaveProperty('ariaPressed', 'false'); // faite le 12, pas le 11
+
+    await act(async () => {
+      valider.click();
+    });
+    expect(ecrire.toggleCheckin.mock.calls[0]![1]).toEqual(new Date(2026, 7, 11));
+
+    await act(async () => {
+      screen.getByText('Revenir à aujourd’hui').click();
+    });
+    expect(screen.queryByText('Revenir à aujourd’hui')).toBeNull();
+  });
+
+  it('ne compte pas une habitude les jours où elle n’est pas prévue', () => {
+    // 11 août 2026 = mardi ; l'habitude n'est prévue que le mercredi.
+    afficher([habit({ frequency: { type: 'SPECIFIC_DAYS', days: [3] } })], []);
+    expect(screen.getByRole('button', { name: /^Voir le mardi 11 août, 0 sur 0/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Voir le mercredi 12 août, 0 sur 1/ })).toBeTruthy();
+  });
+
+  it('sans aucune habitude, propose des modèles à adopter d’un tap', async () => {
+    const onCreate = vi.fn();
+    etat.habits = [];
+    etat.logs = [];
+    render(<HomeScreen onOpenHabit={vi.fn()} onOpenSettings={vi.fn()} onCreate={onCreate} />);
+    await act(async () => {
+      screen.getByText('Boire de l’eau').click();
+    });
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ id: 'eau' }));
   });
 });
 
@@ -226,5 +267,32 @@ describe('HomeScreen — réorganisation au clavier', () => {
     });
 
     expect(ecrire.reorderHabits).toHaveBeenCalledWith(['h2', 'h1']);
+  });
+});
+
+describe('HomeScreen — « 3 fois par semaine »', () => {
+  // Mercredi 12 août : la semaine a commencé le lundi 10.
+  const thrice = habit({ frequency: { type: 'TIMES_PER_WEEK', times: 3 } });
+
+  it('se coche n’importe quel jour, sans rien devoir à la journée', () => {
+    afficher([thrice], [log('h1', '2026-08-10')]);
+    expect(screen.getByText('1 / 3 cette semaine')).toBeTruthy();
+    expect(screen.getByText(/Rien d’obligatoire/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Valider : Méditation' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Voir le mercredi 12 août, 0 sur 0/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Voir le lundi 10 août, 1 sur 1/ })).toBeTruthy();
+  });
+
+  it('ne dit pas « tout est fait » quand une séance libre reste possible', () => {
+    afficher([habit({ id: 'h2', name: 'Lecture' }), thrice], [log('h2', '2026-08-12')]);
+    expect(screen.queryByText(/Tout est fait/)).toBeNull();
+    expect(screen.getByText(/Plus rien d’obligatoire/)).toBeTruthy();
+  });
+
+  it('reste affichée une fois la semaine tenue', () => {
+    afficher([thrice], ['2026-08-10', '2026-08-11', '2026-08-12'].map((d) => log('h1', d)));
+    expect(screen.getByText('3 / 3 cette semaine')).toBeTruthy();
+    expect(screen.getByText('3 fois d’affilée')).toBeTruthy();
+    expect(screen.getByText(/Tout est fait/)).toBeTruthy();
   });
 });

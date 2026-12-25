@@ -114,7 +114,7 @@ describe('GoalsScreen — chargement et vide', () => {
 
   it('sans objectif, affiche le message vide et pas de grille', () => {
     render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
-    expect(screen.getByText('Aucun objectif. Touche « Nouvel objectif » pour commencer.')).toBeTruthy();
+    expect(screen.getByText('Aucun objectif. Choisis « Nouvel objectif » pour commencer.')).toBeTruthy();
   });
 
   it('« Nouvel objectif » appelle onCreate', async () => {

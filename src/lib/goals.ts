@@ -1,6 +1,6 @@
 import { startOfDay, startOfWeek, addDays, parseISO, differenceInCalendarDays } from 'date-fns';
 import type { Goal, GoalPriority, GoalTracking, Milestone, Measurement, Habit, HabitLog } from '../db/types.ts';
-import { isExpectedDay } from './streaks.ts';
+import { expectedDays } from './streaks.ts';
 import { isDayComplete, logsByDate } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
@@ -14,13 +14,6 @@ import { dayKey } from './frequency.ts';
 /** Rang de tri des priorités (haute d'abord). Sert aussi de repère unique pour
  *  toute UI qui doit ordonner par priorité. */
 export const PRIORITY_RANK: Record<GoalPriority, number> = { high: 0, medium: 1, low: 2 };
-
-/** Couleur associée à chaque priorité (palette du design : rose / ambre / vert). */
-export const PRIORITY_COLOR: Record<GoalPriority, string> = {
-  high: '#E0709A',
-  medium: '#E0A458',
-  low: '#5CC8A8',
-};
 
 /** Tri stable : priorité (haute → basse) puis date de création. */
 export function sortGoalsByPriority(goals: Goal[]): Goal[] {
@@ -70,7 +63,7 @@ export function quantitativeProgress(
 
 /**
  * Taux de complétion de l'habitude liée sur [goal.startDate, min(today,
- * goal.targetDate)] (bornes incluses) — réutilise `isExpectedDay`/`isDayComplete`
+ * goal.targetDate)] (bornes incluses) — réutilise `expectedDays`/`isDayComplete`
  * tels quels, pas de duplication de la logique de fréquence/streak.
  * `habit` peut être `undefined` (habitude archivée entre-temps) : renvoie 0 sans
  * jamais lever, à l'appelant de distinguer ce cas pour l'affichage.
@@ -89,10 +82,11 @@ export function qualitativeProgress(
   );
   if (start.getTime() > end.getTime()) return 0;
 
+  const isExpected = expectedDays(habit, byDate);
   let expected = 0;
   let done = 0;
   for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
-    if (!isExpectedDay(d, habit)) continue;
+    if (!isExpected(d)) continue;
     expected++;
     if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
   }
@@ -124,6 +118,7 @@ export function qualitativeWeeklySeries(
   const end = targetEnd < startOfDay(today) ? targetEnd : startOfDay(today);
   if (start.getTime() > end.getTime()) return [];
 
+  const isExpected = expectedDays(habit, byDate);
   const points: WeeklyQualitativePoint[] = [];
   let weekStart = startOfWeek(start, { weekStartsOn: 1 });
   while (weekStart.getTime() <= end.getTime()) {
@@ -132,7 +127,7 @@ export function qualitativeWeeklySeries(
     for (let i = 0; i < 7; i++) {
       const d = addDays(weekStart, i);
       if (d.getTime() < start.getTime() || d.getTime() > end.getTime()) continue;
-      if (!isExpectedDay(d, habit)) continue;
+      if (!isExpected(d)) continue;
       expected++;
       if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
     }

@@ -1,26 +1,47 @@
-import { useState } from 'react';
-import type { Goal, GoalPriority, GoalTracking } from '../../db/types.ts';
+import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { addMonths, addYears, format, parseISO } from 'date-fns';
+import { fr } from 'date-fns/locale';
+import type { ChecklistItem, Goal, GoalPriority, GoalTracking } from '../../db/types.ts';
 import type { GoalDraft } from '../../hooks/useGoals.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { dayKey } from '../../lib/frequency.ts';
-import { tint } from '../../lib/color.ts';
+import { parseGoalPhrase, type GoalFound, type GoalPhrase } from '../../lib/goalPhrase.ts';
+import { formatNumber } from '../../lib/tracking.ts';
 import {
   sanitizeText,
   HABIT_NAME_MAX_LENGTH,
   CATEGORY_MAX_LENGTH,
   MAX_QUANTITY_VALUE,
 } from '../../lib/validation.ts';
-import { UNIT_SUGGESTIONS, CATEGORY_SUGGESTIONS, FIELD_COLOR } from '../../constants/habitOptions.ts';
-import { Icon, type IconName } from '../ui/Icon.tsx';
+import { CATEGORY_SUGGESTIONS } from '../../constants/habitOptions.ts';
+import { focusField } from '../ui/a11y.ts';
+import { Icon } from '../ui/Icon.tsx';
+import {
+  BackHeader,
+  Chip,
+  Field,
+  FieldError,
+  FormActions,
+  HabitTile,
+  Segmented,
+  inputClass,
+  pageWidth,
+  secondaryButton,
+} from '../ui/kit.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { PhraseChips } from '../ui/PhraseChips.tsx';
+import { StepFields } from '../ui/StepFields.tsx';
 
-interface GoalFormProps {
-  /** Objectif à éditer ; absent = création. */
-  goal?: Goal;
-  onSubmit: (draft: GoalDraft) => void | Promise<void>;
-  onAbandon?: () => void | Promise<void>;
-  onCancel: () => void;
-}
+const PHRASE_MAX_LENGTH = 140;
+
+type Mode = GoalTracking['type'];
+
+const MODES: readonly { value: Mode; label: string }[] = [
+  { value: 'MILESTONES', label: 'Des étapes' },
+  { value: 'QUANTITATIVE', label: 'Un chiffre' },
+  { value: 'QUALITATIVE', label: 'Une habitude' },
+];
 
 const PRIORITIES: { value: GoalPriority; label: string }[] = [
   { value: 'low', label: 'Basse' },
@@ -28,344 +49,546 @@ const PRIORITIES: { value: GoalPriority; label: string }[] = [
   { value: 'high', label: 'Haute' },
 ];
 
-const TRACKING_LABEL: Record<GoalTracking['type'], string> = {
-  MILESTONES: 'Étapes',
-  QUANTITATIVE: 'Valeur chiffrée',
-  QUALITATIVE: 'Habitude liée',
-};
+const UNITS = ['kg', '€', 'km', 'livres', 'pages', '%'];
 
-/** Écran plein page de création / édition d'un objectif, calqué sur `HabitForm.tsx`. */
+/** Montrent d'un coup d'œil ce qu'une phrase peut dire. */
+const EXAMPLES = [
+  'Lire 12 livres en un an',
+  'Perdre 5 kg avant l’été',
+  'Économiser 1 000 € en 6 mois',
+  'Courir un semi-marathon en mai',
+];
+
+/** Échéance d'un objectif dont la phrase n'en donne pas : visible, à un geste près. */
+const DEFAULT_MONTHS = 3;
+
+const typed = (n: number) => String(n).replace('.', ',');
+
+/**
+ * Nombre tapé, ou `null`. Contrairement à `parseQuantity`, zéro et le négatif
+ * sont légitimes (un solde, une dette) : on ne borne que la grandeur.
+ */
+function parseValue(raw: string): number | null {
+  const text = raw.replace(/\s/g, '').replace(',', '.');
+  const n = Number(text);
+  return text !== '' && Number.isFinite(n) && Math.abs(n) <= MAX_QUANTITY_VALUE ? n : null;
+}
+
+const newStep = (): ChecklistItem => ({ id: crypto.randomUUID(), label: '' });
+
+/** Réglages faits à la main : ils priment sur la phrase. */
+interface Manual {
+  targetDate?: string;
+  mode?: Mode;
+  start?: string;
+  target?: string;
+  unit?: string;
+}
+
+interface GoalFormProps {
+  /** Objectif à éditer ; absent = création. */
+  goal?: Goal;
+  /** `steps` : intitulés des premières étapes, toujours vide en édition. */
+  onSubmit: (draft: GoalDraft, steps: string[]) => void | Promise<void>;
+  onAbandon?: () => void | Promise<void>;
+  onCancel: () => void;
+}
+
+/**
+ * Création et édition d'un objectif, sur le modèle de `HabitForm` : une PHRASE
+ * (cf. `lib/goalPhrase`) règle l'échéance et le chiffre à atteindre, corrigeables
+ * dessous ; le reste est replié. En édition, ce champ redevient un simple titre.
+ */
 export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps) {
-  const [title, setTitle] = useState(goal?.title ?? '');
-  const [titleTouched, setTitleTouched] = useState(false);
-  const [confirmAbandon, setConfirmAbandon] = useState(false);
+  const [now] = useState(() => new Date());
+  const [text, setText] = useState(goal?.title ?? '');
+  const [ignored, setIgnored] = useState<string[]>([]);
+  const [manual, setManual] = useState<Manual>({});
+  const [steps, setSteps] = useState(() => [newStep(), newStep()]);
+  const [habitId, setHabitId] = useState(goal?.tracking.type === 'QUALITATIVE' ? goal.tracking.habitId : '');
   const [description, setDescription] = useState(goal?.description ?? '');
   const [category, setCategory] = useState(goal?.category ?? '');
-  const [startDate, setStartDate] = useState(goal?.startDate ?? dayKey(new Date()));
-  const [targetDate, setTargetDate] = useState(goal?.targetDate ?? '');
+  const [startDate, setStartDate] = useState(goal?.startDate ?? dayKey(now));
   const [priority, setPriority] = useState<GoalPriority>(goal?.priority ?? 'medium');
-  const [trackingType, setTrackingType] = useState<GoalTracking['type']>(goal?.tracking.type ?? 'MILESTONES');
+  const [tried, setTried] = useState(false);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
+  /** Le début est replié : on ouvre le bloc quand c'est lui qu'il faut corriger. */
+  const [moreOpen, setMoreOpen] = useState(goal !== undefined);
+  const titleRef = useRef<HTMLInputElement>(null);
+  /** Envoi en cours : Entrée tapée deux fois créerait deux objectifs. */
+  const sending = useRef(false);
 
   const habits = useActiveHabits();
-  const [habitId, setHabitId] = useState(goal?.tracking.type === 'QUALITATIVE' ? goal.tracking.habitId : '');
-  const [unit, setUnit] = useState(goal?.tracking.type === 'QUANTITATIVE' ? goal.tracking.unit : '');
-  const [startValue, setStartValue] = useState(
-    goal?.tracking.type === 'QUANTITATIVE' ? String(goal.tracking.startValue) : '',
+
+  const phrase: GoalPhrase = useMemo(
+    () => (goal ? { title: text, found: [] } : parseGoalPhrase(text, now, ignored)),
+    [goal, text, now, ignored],
   );
-  const [targetValue, setTargetValue] = useState(
-    goal?.tracking.type === 'QUANTITATIVE' ? String(goal.tracking.targetValue) : '',
-  );
+  const title = sanitizeText(phrase.title, HABIT_NAME_MAX_LENGTH);
+  const saved = goal?.tracking.type === 'QUANTITATIVE' ? goal.tracking : undefined;
+  const amount = phrase.amount;
 
-  const trimmedTitle = sanitizeText(title, HABIT_NAME_MAX_LENGTH);
-  const datesInvalid = !!startDate && !!targetDate && targetDate < startDate;
+  const targetDate =
+    manual.targetDate ?? phrase.targetDate ?? goal?.targetDate ?? dayKey(addMonths(now, DEFAULT_MONTHS));
+  const mode: Mode = manual.mode ?? goal?.tracking.type ?? (amount ? 'QUANTITATIVE' : 'MILESTONES');
 
-  const isQuantitative = trackingType === 'QUANTITATIVE';
-  const isQualitative = trackingType === 'QUALITATIVE';
-  const startNum = Number(startValue.replace(',', '.'));
-  const targetNum = Number(targetValue.replace(',', '.'));
-  // Contrairement à parseQuantity, 0 et le négatif sont légitimes ici (point de
-  // départ d'un poids, d'une dette…) — on ne borne que la magnitude.
-  const quantitativeInvalid =
-    isQuantitative &&
-    (unit.trim().length === 0 ||
-      !Number.isFinite(startNum) ||
-      !Number.isFinite(targetNum) ||
-      Math.abs(startNum) > MAX_QUANTITY_VALUE ||
-      Math.abs(targetNum) > MAX_QUANTITY_VALUE);
-  const qualitativeInvalid = isQualitative && !habitId;
+  const known = (value: number | undefined) => (value === undefined ? undefined : typed(value));
+  const start = manual.start ?? known(amount?.start ?? saved?.startValue) ?? '';
+  const startValue = parseValue(start);
+  // « Perdre 5 kg » : la cible se calcule dès que le départ est connu.
+  const fromDelta =
+    amount?.delta !== undefined && startValue !== null
+      ? Math.round((startValue + amount.delta) * 100) / 100
+      : undefined;
+  const target = manual.target ?? known(amount?.target ?? fromDelta ?? saved?.targetValue) ?? '';
+  const targetValue = parseValue(target);
+  const unit = manual.unit ?? amount?.unit ?? saved?.unit ?? '';
 
-  const canSubmit =
-    trimmedTitle.length > 0 &&
-    !!startDate &&
-    !!targetDate &&
-    !datesInvalid &&
-    !quantitativeInvalid &&
-    !qualitativeInvalid;
+  const habit = habits?.find((h) => h.id === habitId);
+  const filledSteps = steps
+    .map((s) => sanitizeText(s.label, HABIT_NAME_MAX_LENGTH))
+    .filter((label) => label.length > 0);
 
-  const titleMissing = titleTouched && trimmedTitle.length === 0;
+  /* ── Validation ── */
+  const isNumber = mode === 'QUANTITATIVE';
+  const errors = {
+    title: title.length === 0,
+    date: !targetDate || targetDate < startDate,
+    startDate: !startDate,
+    start: isNumber && startValue === null,
+    // Cible à calculer depuis le départ : c'est lui seul qui manque.
+    target:
+      isNumber &&
+      targetValue === null &&
+      !(startValue === null && amount?.delta !== undefined && manual.target === undefined),
+    // Un objectif déjà enregistré ainsi doit rester modifiable.
+    same: !goal && isNumber && startValue !== null && startValue === targetValue,
+    unit: isNumber && unit.trim().length === 0,
+    habit: mode === 'QUALITATIVE' && !habitId,
+  };
+  const canSubmit = !Object.values(errors).some(Boolean);
 
-  function handleSubmit() {
-    // Cf. HabitForm : bouton actif, validation au clic — un bouton grisé ne dit
-    // pas ce qui manque.
-    if (!canSubmit) {
-      setTitleTouched(true);
-      document.getElementById('objectif-titre')?.focus();
+  const set = (change: Partial<Manual>) => setManual((prev) => ({ ...prev, ...change }));
+
+  function handleText(next: string) {
+    setText(next);
+    if (goal) return;
+    if (next.trim() === '') {
+      setIgnored([]);
       return;
     }
-    const tracking: GoalTracking =
-      trackingType === 'QUANTITATIVE'
-        ? { type: 'QUANTITATIVE', unit: unit.trim(), startValue: startNum, targetValue: targetNum }
-        : trackingType === 'QUALITATIVE'
-          ? { type: 'QUALITATIVE', habitId }
-          : { type: 'MILESTONES' };
-    void onSubmit({
-      title: trimmedTitle,
-      description: description.trim(),
-      category: sanitizeText(category, CATEGORY_MAX_LENGTH),
-      startDate,
-      targetDate,
-      priority,
-      tracking,
+    // Un réglage qu'on vient d'ÉCRIRE l'emporte sur un réglage fait plus tôt à la main.
+    const before = new Set(phrase.found.map((f) => f.words));
+    const fresh = parseGoalPhrase(next, now, ignored).found.filter((f) => !before.has(f.words));
+    if (fresh.length === 0) return;
+    setManual((prev) => {
+      const kept = { ...prev };
+      for (const f of fresh) {
+        if (f.kind === 'date') delete kept.targetDate;
+        else for (const k of ['mode', 'start', 'target', 'unit'] as const) delete kept[k];
+      }
+      return kept;
     });
   }
 
+  function pickExample(example: string) {
+    handleText(example);
+    // L'exemple touché disparaît : sans cela, le focus se perdrait avec lui.
+    titleRef.current?.focus();
+  }
+
+  async function handleSubmit() {
+    if (sending.current) return;
+    // Bouton laissé actif : grisé, il ne dirait pas ce qui manque.
+    if (!canSubmit) {
+      setTried(true);
+      // Ouvert tout de suite : un champ replié ne peut pas recevoir le focus.
+      if (errors.startDate) flushSync(() => setMoreOpen(true));
+      const id = errors.title
+        ? 'objectif-titre'
+        : errors.date
+          ? 'objectif-echeance'
+          : errors.start
+            ? 'objectif-depart'
+            : errors.target || errors.same
+              ? 'objectif-cible'
+              : errors.unit
+                ? 'objectif-unite'
+                : errors.habit
+                  ? 'objectif-habitude-1'
+                  : 'objectif-debut';
+      focusField(id);
+      return;
+    }
+    const tracking: GoalTracking =
+      mode === 'QUANTITATIVE'
+        ? { type: mode, unit: unit.trim(), startValue: startValue!, targetValue: targetValue! }
+        : mode === 'QUALITATIVE'
+          ? { type: mode, habitId }
+          : { type: mode };
+    sending.current = true;
+    try {
+      await onSubmit(
+        {
+          title,
+          description: description.trim(),
+          category: sanitizeText(category, CATEGORY_MAX_LENGTH),
+          startDate,
+          targetDate,
+          priority,
+          tracking,
+        },
+        !goal && mode === 'MILESTONES' ? filledSteps : [],
+      );
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  /** Ce que la phrase règle vraiment : un réglage repris à la main n'en vient plus. */
+  const isUsed = (f: GoalFound) =>
+    f.kind === 'date'
+      ? manual.targetDate === undefined
+      : isNumber && manual.target === undefined && manual.unit === undefined;
+
+  const dates = [
+    { label: '1 mois', value: dayKey(addMonths(now, 1)) },
+    { label: '3 mois', value: dayKey(addMonths(now, 3)) },
+    { label: '6 mois', value: dayKey(addMonths(now, 6)) },
+    { label: '1 an', value: dayKey(addYears(now, 1)) },
+  ];
+
+  const summary = [
+    targetDate && `Pour le ${format(parseISO(targetDate), 'd MMMM yyyy', { locale: fr })}`,
+    isNumber && startValue !== null && targetValue !== null && unit.trim()
+      ? `de ${formatNumber(startValue)} à ${formatNumber(targetValue)} ${unit.trim()}`
+      : null,
+    !goal && mode === 'MILESTONES' && filledSteps.length > 0
+      ? `${filledSteps.length} étape${filledSteps.length > 1 ? 's' : ''}`
+      : null,
+    mode === 'QUALITATIVE' && habit ? `avec « ${habit.name} »` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const invalid = (bad: boolean) => (tried && bad ? '!border-danger' : '');
+
   return (
     <div>
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line-soft bg-frame/85 px-3.5 py-4 backdrop-blur-xl">
-        <button
-          onClick={onCancel}
-          aria-label="Retour"
-          className="flex h-[38px] w-[38px] items-center justify-center rounded-full text-muted hover:text-ink"
-        >
-          <Icon name="chevronLeft" size={22} stroke={1.8} />
-        </button>
-        <div className="text-[15px] font-medium text-ink">{goal ? 'Modifier l’objectif' : 'Nouvel objectif'}</div>
-        <button
-          onClick={handleSubmit}
-          aria-disabled={!canSubmit}
-          className={`px-2.5 py-2 text-[13px] font-semibold text-accent ${canSubmit ? '' : 'opacity-40'}`}
-        >
-          Enregistrer
-        </button>
-      </header>
+      <BackHeader title={goal ? 'Modifier l’objectif' : 'Nouvel objectif'} parent="Objectifs" onBack={onCancel} />
 
-      <div className="flex flex-col gap-[22px] px-5 pb-8 pt-[22px]">
-        <Field label="Titre" htmlFor="objectif-titre" icon="user" color={FIELD_COLOR.identity}>
-          <input
-            id="objectif-titre"
-            value={title}
-            maxLength={HABIT_NAME_MAX_LENGTH}
-            onChange={(e) => setTitle(e.target.value)}
-            onBlur={() => setTitleTouched(true)}
-            placeholder="ex. Courir un semi-marathon"
-            autoFocus
-            aria-invalid={titleMissing}
-            aria-describedby={titleMissing ? 'objectif-titre-erreur' : undefined}
-            className={`w-full rounded-xl border bg-surface px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-faint ${
-              titleMissing ? 'border-[#E0709A]' : 'border-line focus:border-accent'
-            }`}
-          />
-          <div className="mt-1.5 flex items-center justify-between">
-            {titleMissing ? (
-              <p id="objectif-titre-erreur" role="alert" className="text-xs text-[#E0709A]">
-                Donne un titre à ton objectif.
-              </p>
-            ) : (
-              <span />
-            )}
-            <span className="font-mono text-[10.5px] text-faint">
-              {title.length}/{HABIT_NAME_MAX_LENGTH}
-            </span>
-          </div>
-        </Field>
-
-        <Section title="Détails">
-          <Field label="Description" icon="sparkles" color={FIELD_COLOR.appearance}>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Optionnel"
-              rows={2}
-              className="w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-            />
-          </Field>
-
-          <Field label="Catégorie" icon="layers" color={FIELD_COLOR.organize}>
+      {/* Même répartition que HabitForm : ce qu'on écrit, puis ce que ça règle. */}
+      <div
+        className={`${pageWidth} grid grid-cols-1 gap-5 pb-6 pt-2 md:pt-6 xl:grid-cols-2 xl:items-start xl:gap-8`}
+      >
+        <div className="flex min-w-0 flex-col gap-4">
+          <Field label={goal ? 'Titre' : 'Que veux-tu atteindre ?'} htmlFor="objectif-titre">
             <input
-              value={category}
-              maxLength={CATEGORY_MAX_LENGTH}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="ex. Santé, Finance, Sport"
-              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
+              ref={titleRef}
+              id="objectif-titre"
+              value={text}
+              maxLength={goal ? HABIT_NAME_MAX_LENGTH : PHRASE_MAX_LENGTH}
+              onChange={(e) => handleText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleSubmit();
+              }}
+              placeholder="ex. Lire 12 livres en un an"
+              autoComplete="off"
+              autoFocus={!goal}
+              aria-invalid={tried && errors.title}
+              aria-describedby={tried && errors.title ? 'objectif-titre-erreur' : undefined}
+              className={`${inputClass} md:py-3 md:text-lg ${invalid(errors.title)}`}
             />
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {CATEGORY_SUGGESTIONS.map((c) => (
-                <Chip
-                  key={c}
-                  small
-                  label={c}
-                  active={category.trim() === c}
-                  onClick={() => setCategory(category.trim() === c ? '' : c)}
-                />
-              ))}
+            {tried && errors.title && (
+              <FieldError id="objectif-titre-erreur">Donne un titre à ton objectif.</FieldError>
+            )}
+            <div aria-live="polite">
+              <PhraseChips
+                words={phrase.found.filter(isUsed).map((f) => f.words)}
+                onIgnore={(words) => setIgnored((prev) => [...prev, words])}
+              />
+              {/* Dit ici : au téléphone, le champ à remplir est plus bas que l'écran. */}
+              {isNumber && amount && start.trim() === '' && (
+                <p className="mt-2 text-sm text-ink">
+                  Il manque ton point de départ
+                  {amount.delta !== undefined ? ' : ce que tu vises se calculera tout seul.' : '.'}
+                </p>
+              )}
+              {phrase.rhythm && mode !== 'QUALITATIVE' && (
+                <p className="mt-2 text-sm text-ink">
+                  « {phrase.rhythm} » est un rythme : il se suit avec une habitude.{' '}
+                  {habits?.length === 0
+                    ? 'Crée-la d’abord sur l’accueil, tu pourras ensuite la lier à un objectif.'
+                    : 'Choisis « Une habitude » pour la lier à cet objectif.'}
+                </p>
+              )}
             </div>
           </Field>
-        </Section>
 
-        <Section title="Planification">
-          <Field label="Dates" icon="calendar" color={FIELD_COLOR.schedule}>
-            <div className="flex gap-3">
-              <div className="flex-1">
-                <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-start-date">
-                  Début
-                </label>
+          {!goal && text.trim() === '' && (
+            <div role="group" aria-label="Exemples" className="flex flex-wrap gap-1.5">
+              {EXAMPLES.map((example) => (
+                <Chip key={example} label={example} active={false} onClick={() => pickExample(example)} />
+              ))}
+            </div>
+          )}
+
+          {/* Rien à montrer sans titre. */}
+          {title && (
+            <div className="flex min-h-[84px] flex-col justify-center rounded-card bg-surface px-4 py-3 sm:px-5">
+              <div className="line-clamp-2 break-words text-lg font-extrabold leading-tight tracking-tight text-ink">
+                {title}
+              </div>
+              <div className="mt-1 text-sm text-muted" data-testid="objectif-resume">
+                {summary}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-5">
+          <section className="flex min-w-0 flex-col gap-5 rounded-card bg-surface p-4 sm:p-5">
+            <Field label="Pour quand ?" htmlFor="objectif-echeance">
+              <input
+                id="objectif-echeance"
+                type="date"
+                value={targetDate}
+                onChange={(e) => set({ targetDate: e.target.value })}
+                aria-invalid={tried && errors.date}
+                className={`${inputClass} ${invalid(errors.date)}`}
+              />
+              {!goal && (
+                <div role="group" aria-label="Dans combien de temps" className="mt-2 flex flex-wrap gap-1.5">
+                  {dates.map((d) => (
+                    <Chip
+                      key={d.label}
+                      label={d.label}
+                      active={targetDate === d.value}
+                      onClick={() => set({ targetDate: d.value })}
+                    />
+                  ))}
+                </div>
+              )}
+              {/* Dit tout de suite : les deux dates peuvent se croiser sans qu'on le voie. */}
+              {targetDate && targetDate < startDate ? (
+                <FieldError>
+                  Choisis une date après le début ({format(parseISO(startDate), 'd MMMM yyyy', { locale: fr })}).
+                </FieldError>
+              ) : (
+                tried && errors.date && <FieldError>Choisis une date.</FieldError>
+              )}
+            </Field>
+
+            <Field label="Comment mesurer l’avancée ?">
+              {goal ? (
+                <p className="text-base text-ink">
+                  {MODES.find((m) => m.value === mode)!.label}{' '}
+                  <span className="text-muted">(fixé à la création)</span>
+                </p>
+              ) : (
+                <Segmented
+                  className="max-sm:[&>button]:px-1"
+                  options={MODES}
+                  value={mode}
+                  onChange={(m) => set({ mode: m })}
+                />
+              )}
+
+              {mode === 'MILESTONES' && !goal && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <p className="text-sm text-muted">
+                    Facultatif : tu pourras en ajouter à tout moment depuis l’objectif.
+                  </p>
+                  <StepFields
+                    items={steps}
+                    onChange={setSteps}
+                    onAdd={() => setSteps((prev) => [...prev, newStep()])}
+                    idPrefix="objectif-etape"
+                  />
+                </div>
+              )}
+
+              {isNumber && (
+                <div className="mt-3 flex flex-col gap-3">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <div className="min-w-0">
+                      <label className="mb-1.5 block text-sm text-muted" htmlFor="objectif-depart">
+                        Tu pars de
+                      </label>
+                      <input
+                        id="objectif-depart"
+                        inputMode="decimal"
+                        value={start}
+                        onChange={(e) => set({ start: e.target.value })}
+                        aria-invalid={tried && errors.start}
+                        className={`${inputClass} ${invalid(errors.start)}`}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="mb-1.5 block text-sm text-muted" htmlFor="objectif-cible">
+                        Tu vises
+                      </label>
+                      <input
+                        id="objectif-cible"
+                        inputMode="decimal"
+                        value={target}
+                        onChange={(e) => set({ target: e.target.value })}
+                        aria-invalid={tried && (errors.target || errors.same)}
+                        className={`${inputClass} ${invalid(errors.target || errors.same)}`}
+                      />
+                    </div>
+                    <div className="col-span-2 min-w-0 sm:col-span-1">
+                      <label className="mb-1.5 block text-sm text-muted" htmlFor="objectif-unite">
+                        De quoi ?
+                      </label>
+                      <input
+                        id="objectif-unite"
+                        value={unit}
+                        onChange={(e) => set({ unit: e.target.value })}
+                        placeholder="kg, €, livres…"
+                        aria-invalid={tried && errors.unit}
+                        className={`${inputClass} ${invalid(errors.unit)}`}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {UNITS.map((u) => (
+                      <Chip key={u} label={u} active={unit.trim() === u} onClick={() => set({ unit: u })} />
+                    ))}
+                  </div>
+                  {tried && (errors.start || errors.target || errors.same || errors.unit) && (
+                    <FieldError>
+                      {errors.start
+                        ? `Indique d’où tu pars, avec un nombre de ${formatNumber(MAX_QUANTITY_VALUE)} au plus.`
+                        : errors.target
+                          ? `Indique le nombre que tu vises, ${formatNumber(MAX_QUANTITY_VALUE)} au plus.`
+                          : errors.same
+                            ? 'Tu vises déjà ton point de départ : change l’un des deux.'
+                            : 'Indique ce que tu comptes : kg, €, livres…'}
+                    </FieldError>
+                  )}
+                </div>
+              )}
+
+              {mode === 'QUALITATIVE' && (
+                <div className="mt-3 flex flex-col gap-2">
+                  {habits?.length === 0 ? (
+                    <p className="text-sm text-muted">
+                      Tu n’as pas encore d’habitude à lier. Crée-la d’abord sur l’accueil.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-sm text-muted">
+                        L’objectif avance avec ta régularité sur cette habitude.
+                      </p>
+                      {(habits ?? []).map((h, index) => {
+                        const selected = h.id === habitId;
+                        return (
+                          <button
+                            key={h.id}
+                            id={`objectif-habitude-${index + 1}`}
+                            type="button"
+                            onClick={() => setHabitId(h.id)}
+                            aria-pressed={selected}
+                            className={`flex min-h-14 items-center gap-3 rounded-chip px-3 py-2 text-left transition-colors ${
+                              selected ? 'text-on-color' : 'bg-surface-2 text-ink'
+                            }`}
+                            style={selected ? { background: h.color } : undefined}
+                          >
+                            <HabitTile habit={h} size={36} />
+                            <span className="min-w-0 text-base font-semibold">{h.name}</span>
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                  {tried && errors.habit && habits?.length !== 0 && <FieldError>Choisis l’habitude à suivre.</FieldError>}
+                </div>
+              )}
+            </Field>
+          </section>
+
+          {/* Rien d'indispensable ici : replié en création, ouvert en édition. */}
+          <details
+            open={moreOpen}
+            onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+            className="group min-w-0 rounded-card bg-surface"
+          >
+            <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-card px-4 text-base font-semibold text-ink sm:px-5 [&::-webkit-details-marker]:hidden">
+              Description, début, priorité et catégorie
+              <Icon
+                name="chevronDown"
+                size={20}
+                stroke={2}
+                className="shrink-0 text-muted transition-transform group-open:rotate-180"
+              />
+            </summary>
+            <div className="flex flex-col gap-5 px-4 pb-4 pt-1 sm:px-5 sm:pb-5">
+              <Field label="Description" htmlFor="objectif-description">
+                <textarea
+                  id="objectif-description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Pourquoi cet objectif compte pour toi"
+                  rows={2}
+                  className={`${inputClass} resize-none`}
+                />
+              </Field>
+
+              <Field label="Début" htmlFor="objectif-debut">
                 <input
-                  id="goal-start-date"
+                  id="objectif-debut"
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent"
+                  aria-invalid={tried && errors.startDate}
+                  className={`${inputClass} ${invalid(errors.startDate)}`}
                 />
-              </div>
-              <div className="flex-1">
-                <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-target-date">
-                  Date cible
-                </label>
+                {tried && errors.startDate && <FieldError>Choisis une date de début.</FieldError>}
+              </Field>
+
+              <Field label="Priorité">
+                <Segmented options={PRIORITIES} value={priority} onChange={setPriority} />
+              </Field>
+
+              <Field label="Catégorie" htmlFor="objectif-categorie">
                 <input
-                  id="goal-target-date"
-                  type="date"
-                  value={targetDate}
-                  onChange={(e) => setTargetDate(e.target.value)}
-                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none focus:border-accent"
+                  id="objectif-categorie"
+                  value={category}
+                  maxLength={CATEGORY_MAX_LENGTH}
+                  onChange={(e) => setCategory(e.target.value)}
+                  placeholder="ex. Santé, Finance, Sport"
+                  className={inputClass}
                 />
-              </div>
-            </div>
-            {datesInvalid && (
-              <p className="mt-2 text-xs text-[#E0709A]">La date cible doit être après la date de début.</p>
-            )}
-          </Field>
-
-          <Field label="Priorité" icon="target" color={FIELD_COLOR.tracking}>
-            <div className="flex gap-2">
-              {PRIORITIES.map((p) => (
-                <Chip key={p.value} label={p.label} active={priority === p.value} onClick={() => setPriority(p.value)} />
-              ))}
-            </div>
-          </Field>
-        </Section>
-
-        <Section title="Suivi">
-        <Field label="Type de suivi" icon="target" color={FIELD_COLOR.tracking}>
-          {goal ? (
-            <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-muted">
-              {TRACKING_LABEL[trackingType]}{' '}
-              <span className="text-faint">(fixé à la création)</span>
-            </div>
-          ) : (
-            <div className="flex rounded-xl border border-line bg-surface p-[3px]">
-              <SegItem
-                label="Étapes"
-                active={trackingType === 'MILESTONES'}
-                onClick={() => setTrackingType('MILESTONES')}
-              />
-              <SegItem
-                label="Valeur chiffrée"
-                active={trackingType === 'QUANTITATIVE'}
-                onClick={() => setTrackingType('QUANTITATIVE')}
-              />
-              <SegItem
-                label="Habitude liée"
-                active={trackingType === 'QUALITATIVE'}
-                onClick={() => setTrackingType('QUALITATIVE')}
-              />
-            </div>
-          )}
-
-          {trackingType === 'MILESTONES' && (
-            <p className="mt-3 text-xs text-faint">
-              Les jalons se gèrent depuis la fiche objectif, une fois créé.
-            </p>
-          )}
-
-          {isQuantitative && (
-            <div className="mt-3.5 flex flex-col gap-3.5">
-              <div className="flex gap-3">
-                <div className="flex-1">
-                  <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-start-value">
-                    Valeur de départ
-                  </label>
-                  <input
-                    id="goal-start-value"
-                    inputMode="decimal"
-                    value={startValue}
-                    onChange={(e) => setStartValue(e.target.value)}
-                    placeholder="80"
-                    className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-                  />
-                </div>
-                <div className="flex-1">
-                  <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-target-value">
-                    Valeur cible
-                  </label>
-                  <input
-                    id="goal-target-value"
-                    inputMode="decimal"
-                    value={targetValue}
-                    onChange={(e) => setTargetValue(e.target.value)}
-                    placeholder="70"
-                    className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs text-faint" htmlFor="goal-unit">
-                  Unité
-                </label>
-                <input
-                  id="goal-unit"
-                  value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
-                  placeholder="ex. kg, €, km"
-                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
-                />
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {UNIT_SUGGESTIONS.map((u) => (
-                    <Chip key={u} label={u} active={unit.trim() === u} onClick={() => setUnit(u)} small />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {CATEGORY_SUGGESTIONS.map((c) => (
+                    <Chip
+                      key={c}
+                      label={c}
+                      active={category.trim() === c}
+                      onClick={() => setCategory(category.trim() === c ? '' : c)}
+                    />
                   ))}
                 </div>
-              </div>
-              {quantitativeInvalid && (
-                <p className="text-xs text-[#E0709A]">Indique une unité et des valeurs de départ/cible.</p>
-              )}
+              </Field>
             </div>
-          )}
+          </details>
 
-          {isQualitative && (
-            <div className="mt-3.5 flex flex-col gap-2">
-              {(habits ?? []).length === 0 ? (
-                <p className="text-xs text-faint">Aucune habitude active à lier — crée-en une d’abord.</p>
-              ) : (
-                (habits ?? []).map((h) => {
-                  const selected = h.id === habitId;
-                  return (
-                    <button
-                      key={h.id}
-                      type="button"
-                      onClick={() => setHabitId(h.id)}
-                      aria-pressed={selected}
-                      className="flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors"
-                      style={{
-                        borderColor: selected ? 'var(--color-accent)' : 'var(--color-line)',
-                        background: selected ? 'rgba(124,139,255,0.08)' : 'var(--color-surface)',
-                      }}
-                    >
-                      <span
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                        style={{ background: tint(h.color), color: h.color }}
-                      >
-                        <Icon name={h.icon} size={16} />
-                      </span>
-                      <span className="text-sm text-ink">{h.name}</span>
-                    </button>
-                  );
-                })
-              )}
-              {qualitativeInvalid && <p className="mt-1 text-xs text-[#E0709A]">Sélectionne une habitude.</p>}
-            </div>
+          {goal && onAbandon && goal.status === 'active' && (
+            <button onClick={() => setConfirmAbandon(true)} className={secondaryButton}>
+              <Icon name="archive" size={16} />
+              Abandonner l’objectif
+            </button>
           )}
-        </Field>
-        </Section>
-
-        {goal && onAbandon && goal.status === 'active' && (
-          <button
-            onClick={() => setConfirmAbandon(true)}
-            className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-line py-3 text-sm font-medium text-muted hover:text-ink"
-          >
-            <Icon name="archive" size={16} />
-            Abandonner l’objectif
-          </button>
-        )}
+        </div>
       </div>
+
+      <FormActions
+        label={goal ? 'Enregistrer' : 'Créer l’objectif'}
+        onSubmit={() => void handleSubmit()}
+        onCancel={onCancel}
+        disabled={!canSubmit}
+      />
 
       {confirmAbandon && goal && onAbandon && (
         <ConfirmDialog
@@ -380,108 +603,5 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
         />
       )}
     </div>
-  );
-}
-
-/** Cf. `Field` de HabitForm : vrai `<label>` pour un contrôle unique, groupe
- *  nommé pour un ensemble de boutons. `icon`/`color` : pastille de catégorie
- *  (cf. FIELD_COLOR), optionnelle. */
-function Field({
-  label,
-  htmlFor,
-  icon,
-  color,
-  children,
-}: {
-  label: string;
-  htmlFor?: string;
-  icon?: IconName;
-  color?: string;
-  children: React.ReactNode;
-}) {
-  const style = 'mb-2.5 flex items-center gap-2 text-[12.5px] font-semibold text-muted';
-  const labelContent = (
-    <>
-      {icon && color && (
-        <span
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[7px]"
-          style={{ background: tint(color), color }}
-        >
-          <Icon name={icon} size={12} stroke={2.2} />
-        </span>
-      )}
-      {label}
-    </>
-  );
-  if (htmlFor) {
-    return (
-      <div>
-        <label htmlFor={htmlFor} className={style}>
-          {labelContent}
-        </label>
-        {children}
-      </div>
-    );
-  }
-  const id = `groupe-${label.replace(/\W+/g, '-').toLowerCase()}`;
-  return (
-    <div role="group" aria-labelledby={id}>
-      <div id={id} className={style}>
-        {labelContent}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/** Cf. `Section` de HabitForm : encart bordé qui regroupe des champs apparentés. */
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-[18px] border border-line bg-surface p-4">
-      <div className="mb-[18px] font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
-        {title}
-      </div>
-      <div className="flex flex-col gap-[18px]">{children}</div>
-    </div>
-  );
-}
-
-function SegItem({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex-1 rounded-[9px] py-2.5 text-center text-[13px] font-medium transition-colors ${
-        active ? 'bg-accent text-frame' : 'text-muted'
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
-
-function Chip({
-  label,
-  active,
-  onClick,
-  small,
-}: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-  small?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-full border font-medium transition-colors ${small ? 'px-3 py-1 text-xs' : 'flex-1 px-3 py-2 text-sm'} ${
-        active ? 'border-accent bg-accent/15 text-accent' : 'border-line text-muted hover:text-ink'
-      }`}
-    >
-      {label}
-    </button>
   );
 }

@@ -19,19 +19,27 @@
  */
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import type { PrivateHabitLogPayload, PrivateHabitPayload } from '../db/types.ts';
+import type { Habit, PrivateHabitLogPayload, PrivateHabitPayload } from '../db/types.ts';
 import { db } from '../db/db.ts';
 import { deriveKey, generateSalt, decryptJson } from '../lib/vaultCrypto.ts';
-import { timerState } from '../lib/tracking.ts';
+import { isDayComplete, timerState } from '../lib/tracking.ts';
 import type { HabitDraft } from './useHabits.ts';
 import {
   createPrivateHabit,
+  syncClearReminders,
   startPrivateTimer,
   pausePrivateTimer,
   resumePrivateTimer,
   cancelPrivateTimer,
+  updatePrivateHabit,
 } from './usePrivateHabits.ts';
-import { togglePrivateChecklistItem, stopPrivateTimer } from './usePrivateHabitLogs.ts';
+import {
+  togglePrivateChecklistItem,
+  stopPrivateTimer,
+  togglePrivateCheckin,
+  addPrivateQuantityValue,
+  setPrivateQuantityValue,
+} from './usePrivateHabitLogs.ts';
 
 const DEPART = new Date(2026, 7, 12, 9, 0, 0); // mercredi 12 août 2026, 9 h
 const CLE_JOUR = '2026-08-12';
@@ -97,8 +105,47 @@ describe('confidentialité — rien en clair sur la ligne stockée', () => {
     // `habitId` et `date` restent en clair À DESSEIN (index `[habitId+date]`,
     // calcul des séries sans déchiffrer) — mais rien du contenu.
     expect(brut).toContain(CLE_JOUR);
-    expect(brut).not.toContain('i1');
+    // Entre guillemets : deux lettres seules finissent par sortir du chiffré, au hasard.
+    expect(brut).not.toMatch(/"i1\\?"/);
     expect(brut).not.toContain(ETAPE_SECRETE);
+  });
+
+  it('un rappel ne laisse en clair que son heure et son rythme', async () => {
+    const lundi = { type: 'SPECIFIC_DAYS' as const, days: [1 as const] };
+    const id = await createPrivateHabit(key, brouillon({ reminderTime: '21:00', frequency: lundi, category: 'Zorglub' }));
+    const row = (await db.privateHabits.get(id))!;
+    expect(row.reminder).toEqual({ time: '21:00', frequency: lundi });
+    expect(Object.keys(row).sort()).toEqual(
+      ['activeTimerStartedAt', 'archived', 'cipher', 'createdAt', 'id', 'iv', 'reminder'],
+    );
+    expect(JSON.stringify(row)).not.toMatch(/Zorglub/);
+  });
+
+  it('sans rappel, ni l’heure ni le rythme ne sont en clair', async () => {
+    const id = await createPrivateHabit(key, brouillon());
+    expect('reminder' in (await db.privateHabits.get(id))!).toBe(false);
+
+    await updatePrivateHabit(key, id, { reminderTime: '08:00' });
+    expect((await db.privateHabits.get(id))!.reminder?.time).toBe('08:00');
+    await updatePrivateHabit(key, id, { name: 'Autre' }); // sans toucher au rappel
+    expect((await db.privateHabits.get(id))!.reminder?.time).toBe('08:00');
+    await updatePrivateHabit(key, id, { reminderTime: undefined });
+    expect('reminder' in (await db.privateHabits.get(id))!).toBe(false);
+  });
+
+  it('un rappel d’avant, ou importé, se rétablit au déverrouillage', async () => {
+    const id = await createPrivateHabit(key, brouillon({ reminderTime: '21:00' }));
+    await db.privateHabits.update(id, { reminder: undefined });
+    const row = (await db.privateHabits.get(id))!;
+    const habit = { ...row, ...(await decryptJson<PrivateHabitPayload>(key, row)) } as Habit;
+
+    await syncClearReminders([row], [habit]);
+    expect((await db.privateHabits.get(id))!.reminder?.time).toBe('21:00');
+
+    // Modifiée entre-temps : une lecture périmée ne doit pas ressusciter le rappel.
+    await updatePrivateHabit(key, id, { reminderTime: undefined });
+    await syncClearReminders([row], [habit]);
+    expect('reminder' in (await db.privateHabits.get(id))!).toBe(false);
   });
 
   it('l’état du chronomètre reste en clair, comme documenté', async () => {
@@ -161,7 +208,7 @@ describe('chronomètre privé', () => {
     avancer(3600); // temps de pause : ne compte pas
     await resumePrivateTimer(id);
     avancer(60);
-    await stopPrivateTimer(key, id, 'min');
+    await stopPrivateTimer(key, id);
 
     const charge = await chargeUtileLog(id);
     expect(charge?.value, '1 min avant la pause + 1 min après').toBe(2);
@@ -194,9 +241,18 @@ describe('chronomètre privé', () => {
 
   it('arrêter un chrono jamais démarré n’écrit rien', async () => {
     const id = await createPrivateHabit(key, chronoBrouillon());
-    await stopPrivateTimer(key, id, 'min');
+    await stopPrivateTimer(key, id);
 
     expect(await db.privateHabitLogs.count()).toBe(0);
+  });
+
+  it('oublié app fermée, n’enregistre que l’objectif (comme côté public)', async () => {
+    const id = await createPrivateHabit(key, chronoBrouillon()); // objectif : 10 min
+    await startPrivateTimer(id);
+    avancer(8 * 3600);
+    await stopPrivateTimer(key, id);
+
+    expect((await chargeUtileLog(id))?.value).toBe(10);
   });
 });
 
@@ -219,5 +275,104 @@ describe('robustesse cryptographique', () => {
     const altere = { ...row!, cipher: `${row!.cipher.slice(0, -4)}AAAA` };
 
     await expect(decryptJson<PrivateHabitPayload>(key, altere)).rejects.toThrow();
+  });
+});
+
+describe('écritures simultanées — une seule ligne par jour', () => {
+  it('deux taps simultanés ne créent jamais deux check-ins', async () => {
+    const id = await createPrivateHabit(key, brouillon({ tracking: { type: 'BOOLEAN' } }));
+    await Promise.all([
+      togglePrivateCheckin(key, id, DEPART),
+      togglePrivateCheckin(key, id, DEPART),
+    ]);
+    // Comme côté public : le second tap annule le premier.
+    expect(await db.privateHabitLogs.count()).toBe(0);
+
+    await togglePrivateCheckin(key, id, DEPART);
+    expect(await db.privateHabitLogs.count()).toBe(1);
+  });
+
+  it('décocher efface aussi les doublons laissés par l’ancien défaut', async () => {
+    const id = await createPrivateHabit(key, brouillon({ tracking: { type: 'BOOLEAN' } }));
+    await togglePrivateCheckin(key, id, DEPART);
+    await db.privateHabitLogs.add({ ...(await ligneLog(id))!, id: 'doublon' });
+
+    await togglePrivateCheckin(key, id, DEPART);
+    expect(await db.privateHabitLogs.count()).toBe(0);
+  });
+
+  it('deux ajouts simultanés se cumulent sur la même ligne', async () => {
+    const id = await createPrivateHabit(
+      key,
+      brouillon({ tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } }),
+    );
+    await Promise.all([
+      addPrivateQuantityValue(key, id, DEPART, 1),
+      addPrivateQuantityValue(key, id, DEPART, 0.5),
+    ]);
+    expect(await db.privateHabitLogs.count()).toBe(1);
+    expect((await chargeUtileLog(id))?.value).toBe(1.5);
+  });
+});
+
+describe('modifier une habitude privée ne réécrit pas son passé', () => {
+  const eau = (target: number): PrivateHabitPayload['tracking'] => ({
+    type: 'QUANTITY',
+    unit: 'L',
+    target,
+    inputMode: 'manual',
+  });
+
+  it('une quantité fige l’objectif du jour, que les ajouts suivants ne changent pas', async () => {
+    const id = await createPrivateHabit(key, brouillon({ tracking: eau(2) }));
+    await addPrivateQuantityValue(key, id, DEPART, 1);
+    expect((await chargeUtileLog(id))?.target).toBe(2);
+
+    await updatePrivateHabit(key, id, { tracking: eau(3) });
+    await addPrivateQuantityValue(key, id, DEPART, 1);
+    expect(await chargeUtileLog(id)).toMatchObject({ value: 2, target: 2 });
+  });
+
+  it('oui/non → quantité : le jour validé le reste, et tout demeure chiffré', async () => {
+    const id = await createPrivateHabit(key, brouillon({ tracking: { type: 'BOOLEAN' } }));
+    await togglePrivateCheckin(key, id, DEPART);
+    await updatePrivateHabit(key, id, { tracking: eau(2) });
+
+    const charge = await chargeUtileLog(id);
+    const log = { id: 'l', habitId: id, date: CLE_JOUR, ...charge! };
+    const habit = await decryptJson<PrivateHabitPayload>(key, (await db.privateHabits.get(id))!);
+    expect(isDayComplete(habit as Habit, log)).toBe(true);
+    expect(Object.keys((await ligneLog(id))!).sort()).toEqual(['cipher', 'date', 'habitId', 'id', 'iv']);
+  });
+
+  it('un changement de fréquence garde l’ancienne en mémoire, chiffrée', async () => {
+    const id = await createPrivateHabit(key, brouillon());
+    vi.setSystemTime(new Date(2026, 7, 20, 9));
+    await updatePrivateHabit(key, id, { frequency: { type: 'SPECIFIC_DAYS', days: [1] } });
+
+    const row = (await db.privateHabits.get(id))!;
+    expect('frequencyHistory' in row).toBe(false);
+    const charge = await decryptJson<PrivateHabitPayload>(key, row);
+    expect(charge.frequencyHistory).toEqual([{ frequency: { type: 'DAILY' }, until: '2026-08-20' }]);
+  });
+});
+
+describe('corriger le total d’un jour privé', () => {
+  const eau = { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } as const;
+
+  it('remplace le cumul, garde note et cible, et reste chiffré', async () => {
+    const id = await createPrivateHabit(key, brouillon({ tracking: eau }));
+    await addPrivateQuantityValue(key, id, DEPART, 30, NOM_SECRET);
+    await setPrivateQuantityValue(key, id, DEPART, 3);
+
+    expect(await chargeUtileLog(id)).toMatchObject({ value: 3, target: 2, note: NOM_SECRET });
+    expect(JSON.stringify(await ligneLog(id))).not.toContain(NOM_SECRET);
+  });
+
+  it('ramené à zéro, le check-in disparaît', async () => {
+    const id = await createPrivateHabit(key, brouillon({ tracking: eau }));
+    await addPrivateQuantityValue(key, id, DEPART, 1);
+    await setPrivateQuantityValue(key, id, DEPART, 0);
+    expect(await db.privateHabitLogs.count()).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HABIT_TEMPLATES, TEMPLATE_CATEGORIES } from './habitTemplates.ts';
+import { HABIT_TEMPLATES } from './habitTemplates.ts';
 import { HABIT_ICONS, HABIT_COLORS, CATEGORY_SUGGESTIONS } from './habitOptions.ts';
 import { sanitizeText, HABIT_NAME_MAX_LENGTH, MAX_QUANTITY_VALUE } from '../lib/validation.ts';
 
@@ -17,7 +17,7 @@ describe('HABIT_TEMPLATES — intégrité du catalogue', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('n’a pas deux modèles du même nom (le doublon serait invisible dans la galerie)', () => {
+  it('n’a pas deux modèles du même nom (le doublon serait invisible dans les suggestions)', () => {
     const names = HABIT_TEMPLATES.map((t) => t.name.trim().toLowerCase());
     expect(new Set(names).size).toBe(names.length);
   });
@@ -35,7 +35,7 @@ describe('HABIT_TEMPLATES — intégrité du catalogue', () => {
   it('a des noms non vides qui survivent au nettoyage du formulaire', () => {
     for (const t of HABIT_TEMPLATES) {
       // `HabitForm` enregistre `sanitizeText(name, …)` : un nom qui se vide ou
-      // se tronque à la sauvegarde ne serait pas celui montré dans la galerie.
+      // se tronque à la sauvegarde ne serait pas celui montré dans les suggestions.
       expect(sanitizeText(t.name, HABIT_NAME_MAX_LENGTH), t.id).toBe(t.name);
       expect(t.name.length, t.id).toBeGreaterThan(0);
     }
@@ -99,15 +99,8 @@ describe('HABIT_TEMPLATES — intégrité du catalogue', () => {
     }
   });
 
-  it('expose exactement les catégories utilisées, sans doublon', () => {
-    expect(new Set(TEMPLATE_CATEGORIES).size).toBe(TEMPLATE_CATEGORIES.length);
-    expect([...TEMPLATE_CATEGORIES].sort()).toEqual(
-      [...new Set(HABIT_TEMPLATES.map((t) => t.category))].sort(),
-    );
-  });
-
   it('couvre toutes les combinaisons de suivi que l’app sait faire', () => {
-    // La galerie sert aussi de vitrine : si plus aucun modèle n'utilise le
+    // Les suggestions servent aussi de vitrine : si plus aucun modèle n'utilise le
     // chrono, les étapes ou les jours précis, ces fonctions redeviennent
     // invisibles — personne ne va les chercher dans le formulaire.
     const has = (p: (t: (typeof HABIT_TEMPLATES)[number]) => boolean) => HABIT_TEMPLATES.some(p);

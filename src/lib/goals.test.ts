@@ -242,3 +242,12 @@ describe('nextMilestone', () => {
     expect(nextMilestone(milestones)?.id).toBe('b');
   });
 });
+
+it('objectif lié à « 3 fois par semaine » : 100 % quand chaque semaine est tenue', () => {
+  const thrice: Habit = { ...habit, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
+  const bounds = { startDate: '2026-06-15', targetDate: '2026-06-28' };
+  const logs = [15, 17, 20, 22, 26, 28].map((d) => mkLog(`2026-06-${d}`));
+  expect(qualitativeProgress(bounds, thrice, logs, ref)).toBe(100);
+  expect(qualitativeProgress(bounds, thrice, logs.slice(0, 3), ref)).toBe(50);
+  expect(qualitativeWeeklySeries(bounds, thrice, logs.slice(0, 4), ref).map((p) => p.pct)).toEqual([100, 33]);
+});

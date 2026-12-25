@@ -8,8 +8,14 @@ import { useToday } from '../../hooks/useToday.ts';
 import { buildActivityFeed, type ActivityItem } from '../../lib/activity.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { PageHeader, Segmented, pageWidth, secondaryButton } from '../ui/kit.tsx';
 
 type Filter = 'all' | 'completion' | 'badge';
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: 'all', label: 'Tout' },
+  { value: 'completion', label: 'Check-ins' },
+  { value: 'badge', label: 'Badges' },
+];
 
 /** Événements chargés par page (fil d'activité). */
 const PAGE_SIZE = 60;
@@ -68,29 +74,15 @@ export function ActivityScreen() {
 
   return (
     <div>
-      <header className="sticky top-0 z-10 border-b border-line-soft bg-frame/85 px-5 pb-4 pt-6 backdrop-blur-xl">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Activité</h1>
-        <div className="mt-0.5 text-sm text-muted">Ton historique de check-ins et badges</div>
-        <div className="mt-3 inline-flex rounded-full border border-line bg-surface p-1">
-          <FilterChip label="Tout" active={filter === 'all'} onClick={() => changeFilter('all')} />
-          <FilterChip
-            label="Check-ins"
-            active={filter === 'completion'}
-            onClick={() => changeFilter('completion')}
-          />
-          <FilterChip
-            label="Badges"
-            active={filter === 'badge'}
-            onClick={() => changeFilter('badge')}
-          />
-        </div>
-      </header>
+      <PageHeader title="Activité">
+        <Segmented className="w-full max-w-[420px] md:w-[320px]" options={FILTERS} value={filter} onChange={changeFilter} />
+      </PageHeader>
 
-      <div className="px-5 pb-7 pt-5">
+      <div className={`${pageWidth} pb-8 pt-5 md:pt-6`}>
         {!groups ? (
-          <p className="py-10 text-center text-sm text-faint">Chargement…</p>
+          <p className="py-10 text-center text-base text-muted">Chargement…</p>
         ) : groups.length === 0 ? (
-          <p className="py-16 text-center text-sm text-faint">
+          <p className="py-16 text-center text-base text-muted">
             {filter === 'badge'
               ? 'Aucun badge débloqué pour l’instant.'
               : 'Rien encore. Valide une habitude pour démarrer ton fil.'}
@@ -98,15 +90,11 @@ export function ActivityScreen() {
         ) : (
           <>
             {groups.map((group) => (
-              <section key={group.day} className="mb-2">
-                <div className="mb-1 flex items-baseline gap-2 pt-2">
-                  <span className="text-sm font-semibold text-ink">{dayLabel(group.day, today)}</span>
-                  <span className="font-mono text-2xs text-faint">
-                    {group.items.length} événement{group.items.length > 1 ? 's' : ''}
-                  </span>
-                </div>
-                <div className="relative">
-                  <div className="absolute bottom-[9px] left-[19px] top-2 w-px bg-line" />
+              <section key={group.day} className="mb-3 rounded-card bg-surface px-4 py-3 lg:grid lg:grid-cols-[180px_minmax(0,1fr)] lg:gap-6 lg:px-5 lg:py-4 2xl:grid-cols-[240px_minmax(0,1fr)]">
+                <h2 className="text-base font-extrabold tracking-tight text-ink first-letter:uppercase lg:pt-2">
+                  {dayLabel(group.day, today)}
+                </h2>
+                <div>
                   {group.items.map((item) => (
                     <ActivityRow key={item.key} item={item} />
                   ))}
@@ -117,31 +105,17 @@ export function ActivityScreen() {
             {hasMore ? (
               <button
                 onClick={() => setLimit((l) => l + PAGE_SIZE)}
-                className="mt-3 w-full rounded-xl border border-dashed border-line py-3 text-sm font-medium text-muted hover:text-ink"
+                className={`${secondaryButton} w-full md:mx-auto md:flex md:w-auto`}
               >
                 Charger plus
               </button>
             ) : (
-              <p className="mt-4 text-center text-xs text-faint">C’est le début de ton fil.</p>
+              <p className="mt-4 text-center text-sm text-muted">C’est le début de ton fil.</p>
             )}
           </>
         )}
       </div>
     </div>
-  );
-}
-
-function FilterChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-full px-3 py-2 text-xs font-medium transition-colors ${
-        active ? 'bg-ink text-frame' : 'text-muted'
-      }`}
-    >
-      {label}
-    </button>
   );
 }
 
@@ -155,31 +129,32 @@ function dayLabel(day: string, today: Date): string {
   return format(parseISO(day), 'EEEE d MMMM', { locale: fr });
 }
 
+/** Au téléphone, une fiche sur plusieurs lignes ; sur ordinateur, une ligne de tableau. */
 function ActivityRow({ item }: { item: ActivityItem }) {
   return (
-    <div className="relative flex gap-3.5 py-2">
+    <div className="flex gap-3 py-2.5 lg:items-center lg:py-1.5">
       <span
-        className="z-[1] flex h-10 w-10 shrink-0 items-center justify-center rounded-full border"
-        style={{
-          background: item.accent ? 'rgba(124,139,255,.16)' : '#20242C',
-          borderColor: item.accent ? 'rgba(124,139,255,.4)' : 'var(--color-line)',
-          color: item.color,
-        }}
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-chip lg:h-9 lg:w-9 ${
+          item.color ? 'text-on-color' : 'bg-ink text-frame'
+        }`}
+        style={item.color ? { background: item.color } : undefined}
       >
-        <Icon name={item.icon} size={18} stroke={1.7} />
+        <Icon name={item.icon} size={20} stroke={1.9} />
       </span>
-      <div className="min-w-0 flex-1 pt-px">
-        <div className="text-sm font-medium leading-snug text-ink">{item.title}</div>
-        <div className="mt-0.5 text-xs text-muted">{item.meta}</div>
-        {item.note && (
-          <div className="mt-1.5 rounded-lg border-l-2 border-line bg-surface px-2.5 py-1.5 text-xs italic leading-relaxed text-muted">
-            {item.note}
-          </div>
-        )}
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,3fr)_minmax(0,6fr)_48px] lg:items-center lg:gap-x-5">
+        <span className="text-base font-semibold leading-snug text-ink">{item.title}</span>
         {item.hasTime && (
-          <div className="mt-1 font-mono text-xs text-faint">
+          <span className="text-right text-sm text-muted lg:col-start-4 lg:row-start-1">
             {format(parseISO(item.iso), 'HH:mm')}
-          </div>
+          </span>
+        )}
+        <div className="col-span-full text-sm text-muted lg:col-span-1 lg:col-start-2 lg:row-start-1">
+          {item.meta}
+        </div>
+        {item.note && (
+          <p className="col-span-full mt-1.5 rounded-chip bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:mt-0 lg:py-1.5">
+            {item.note}
+          </p>
         )}
       </div>
     </div>
