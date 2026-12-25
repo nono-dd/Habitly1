@@ -42,7 +42,7 @@ const ICONS = {
   /* Quatre icônes d'habitude ajoutées pour les modèles (cf.
      constants/habitTemplates) : sport, nutrition, musique et argent n'avaient
      aucun équivalent, et retomber sur `target` rendait plusieurs modèles
-     visuellement identiques dans la galerie. */
+     visuellement identiques. */
   dumbbell: [
     { t: 'p', d: 'M4 9v6' }, { t: 'p', d: 'M7 6v12' },
     { t: 'p', d: 'M17 6v12' }, { t: 'p', d: 'M20 9v6' },
@@ -66,6 +66,15 @@ const ICONS = {
   // icônes d'interface
   check: [{ t: 'p', d: 'M20 6 9 17l-5-5' }],
   plus: [{ t: 'p', d: 'M12 5v14' }, { t: 'p', d: 'M5 12h14' }],
+  play: [{ t: 'p', d: 'M7 4.5v15l12-7.5z' }],
+  list: [
+    { t: 'p', d: 'm3 7 2 2 4-4' }, { t: 'p', d: 'm3 17 2 2 4-4' },
+    { t: 'p', d: 'M13 7h8' }, { t: 'p', d: 'M13 17h8' },
+  ],
+  grid: [
+    { t: 'r', x: 3, y: 3, w: 7, h: 7, rx: 1.5 }, { t: 'r', x: 14, y: 3, w: 7, h: 7, rx: 1.5 },
+    { t: 'r', x: 3, y: 14, w: 7, h: 7, rx: 1.5 }, { t: 'r', x: 14, y: 14, w: 7, h: 7, rx: 1.5 },
+  ],
   x: [{ t: 'p', d: 'M18 6 6 18' }, { t: 'p', d: 'm6 6 12 12' }],
   snowflake: [
     { t: 'p', d: 'M12 3v18' },

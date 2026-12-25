@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return (
         <div className="px-5 py-16 text-center">
           <span className="text-3xl">😵</span>
-          <h2 className="mt-3 font-display text-lg font-semibold text-ink">
+          <h2 className="mt-3 text-lg font-semibold text-ink">
             Cet écran n’a pas pu s’afficher
           </h2>
           <p className="mx-auto mt-2 max-w-[340px] text-sm leading-relaxed text-muted">
@@ -58,10 +58,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     return (
-      <div className="flex min-h-full w-full items-center justify-center bg-[radial-gradient(120%_80%_at_50%_-10%,#15171F_0%,#0B0D11_60%)] p-5">
-        <div className="flex w-full max-w-[420px] flex-col items-center gap-4 rounded-[34px] border border-line-soft bg-frame px-6 py-12 text-center sm:px-8">
+      <div className="flex min-h-full w-full items-center justify-center bg-frame p-5">
+        <div className="flex w-full max-w-[420px] flex-col items-center gap-4 rounded-sheet bg-surface px-6 py-12 text-center sm:px-8">
           <span className="text-3xl">😵</span>
-          <h1 className="font-display text-xl font-semibold text-ink">
+          <h1 className="text-xl font-semibold text-ink">
             Quelque chose s’est mal passé
           </h1>
           <p className="text-sm leading-relaxed text-muted">
@@ -70,7 +70,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="mt-2 rounded-xl bg-accent px-6 py-2.5 text-sm font-semibold text-frame"
+            className="mt-2 rounded-xl bg-ink px-6 py-2.5 text-sm font-semibold text-frame"
           >
             Recharger l’application
           </button>

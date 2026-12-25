@@ -13,3 +13,13 @@ export function onActivateKey(onActivate: () => void) {
     }
   };
 }
+
+/**
+ * Mène au champ à compléter. Le navigateur juge visible un champ caché derrière la
+ * barre du bas (elle flotte sur le contenu) : on le centre donc nous-mêmes.
+ */
+export function focusField(id: string): void {
+  const field = document.getElementById(id);
+  field?.focus({ preventScroll: true });
+  field?.scrollIntoView?.({ block: 'center' });
+}

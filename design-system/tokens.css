@@ -1,131 +1,71 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   JETONS — thème sombre « Suivi d'habitudes »
+   JETONS — « La journée se colorie »
    ═══════════════════════════════════════════════════════════════════════════
 
-   Extrait d'une app réelle, pas d'une palette théorique : chaque valeur ci-
-   dessous a été mesurée ou corrigée sur écran.
+   Une grille de carnet qu'on remplit à la main. Le principe tient en une règle :
+   LA COULEUR APPARTIENT AUX HABITUDES, l'interface est à l'encre. Un aplat de
+   couleur à l'écran veut donc toujours dire la même chose — « ça, je l'ai fait ».
+   Il n'y a pas de couleur d'accent : l'action principale est en encre pleine.
 
-   ── Installation ──
-   Tailwind v4 (config CSS-first) :
-       @import "tailwindcss";
-       @import "./design-system/tokens.css";
-       @import "./design-system/base.css";
-     Le bloc `@theme` génère les utilitaires (`bg-surface`, `text-muted`,
-     `rounded-card`…) ET expose les variables sur `:root`.
-
-   Sans Tailwind :
-     remplacer `@theme {` par `:root {`. Tout le reste fonctionne tel quel,
-     les variables s'utilisent en `var(--color-accent)`.
+   ── Deux thèmes ──
+   `light-dark()` porte les deux valeurs de chaque jeton au même endroit ; c'est
+   `color-scheme` (cf. base.css) qui choisit, selon le système ou le réglage.
 
    ── Ce qui n'est PAS ici ──
-   Les couleurs de données (couleur choisie par l'utilisateur pour une
-   catégorie, échelle d'intensité d'une heatmap) : ce sont des données, pas des
-   jetons. Les figer ici les rendrait impossibles à personnaliser.
+   Les couleurs d'habitude (cf. constants/habitOptions) : ce sont des données
+   choisies par l'utilisateur, pas des jetons.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 @theme {
   /* ── Surfaces ──
-     Quatre plans, du plus lointain au plus proche. En thème sombre, la
-     profondeur se dit par la CLARTÉ du fond, pas par des ombres : une ombre
-     portée sur du noir ne se voit pas.
-       bg        le fond derrière tout
-       frame     le châssis de l'app (barres, en-têtes)
-       surface   les cartes posées dessus
-       surface-2 ce qui est posé sur une carte (pastilles, encarts internes) */
-  --color-bg: #0b0d11;
-  --color-frame: #14161b;
-  --color-surface: #1c1f26;
-  --color-surface-2: #22252d;
+       frame     le fond de l'app
+       surface   les lignes et cartes posées dessus
+       surface-2 ce qui est creusé dans une carte (rails de progression, cases
+                 vides, contrôles segmentés) */
+  --color-frame: light-dark(#f4f5f7, #15171c);
+  --color-surface: light-dark(#ffffff, #1f2229);
+  --color-surface-2: light-dark(#e6e8ed, #2d313b);
 
-  /* ── Traits ──
-     `line` sépare deux contenus, `line-soft` souligne une structure (bordure
-     d'en-tête, de barre de navigation) sans découper la page. */
-  --color-line: #2a2e38;
-  --color-line-soft: #23262e;
-  /* Contour d'un état « vide » (case à cocher non cochée, anneau à 0 %). */
-  --color-ring-empty: #3a3f4a;
+  /* `line` sépare, `control` délimite un champ ou une case à cocher : lui doit
+     tenir 3:1 sur `surface` (WCAG 1.4.11), pas `line`. */
+  --color-line: light-dark(#d9dce3, #343944);
+  --color-control: light-dark(#858b98, #747b8a);
 
-  /* ── Texte ──
-     Trois niveaux, et pas un de plus. Contrastes vérifiés sur `surface` :
-       ink    15,0:1  — titres, valeurs, ce qu'on lit vraiment
-       muted   6,9:1  — texte secondaire, descriptions
-       faint   4,6:1  — méta, unités, libellés d'axes
+  /* ── Encre ── trois niveaux, tous ≥ 4,5:1 sur `frame` ET `surface`. */
+  --color-ink: light-dark(#17191f, #f3f4f6);
+  --color-muted: light-dark(#4d525e, #b4b8c2);
+  --color-faint: light-dark(#636875, #9499a5);
 
-     `faint` vaut #848691 et non le #6E7079 de la maquette d'origine : celui-ci
-     ne donnait que 3,34:1, sous le seuil WCAG AA (4,5:1), alors qu'il portait
-     tout le texte secondaire en 11-13 px. La teinte est conservée, le niveau
-     remonté — et l'écart avec `muted` reste net, donc la hiérarchie tient.
-     Toute nouvelle nuance de gris doit passer le même test avant d'exister. */
-  --color-ink: #f4f4f6;
-  --color-muted: #a5a7ae;
-  --color-faint: #848691;
+  /* Texte posé sur un aplat de couleur d'habitude. Le même dans les deux
+     thèmes : l'aplat, lui, ne change pas. */
+  --color-on-color: #17191f;
 
-  /* ── Accent et alerte ──
-     Un seul accent : il désigne l'action principale et l'état « fait ». S'il
-     sert à décorer, il ne désigne plus rien.
-     `danger` couvre erreur, action destructive et échec — trois sens proches,
-     un seul rouge rosé, jamais mélangé à l'accent.
-
-     Exception délibérée : les PASTILLES DE CHAMP des formulaires et des
-     réglages (cf. `FIELD_COLOR` dans constants/habitOptions.ts) sortent de
-     cette règle — une teinte par catégorie de champ (identité/apparence/
-     planification/suivi/organisation), pour repérer un champ au coup d'œil
-     dans une liste dense. Choix conscient : ça reste les 6 couleurs de
-     `HABIT_COLORS`, pas une palette séparée, et ça ne s'étend jamais aux
-     surfaces qui affichent un ÉTAT (le check du jour reste dans l'accent). */
-  --color-accent: #7c8bff;
-  --color-danger: #e0709a;
+  /* Erreur et action destructive ; objectif tenu. Rien d'autre. */
+  --color-danger: light-dark(#b3263e, #ff8a9b);
+  --color-success: light-dark(#17724a, #6fd6a0);
 
   /* ── Typographie ──
-     Trois familles, trois rôles stricts :
-       sans     tout le texte
-       display  les titres d'écran uniquement
-       mono     les CHIFFRES (séries, pourcentages, dates)
-
-     Le mono sur les chiffres n'est pas décoratif : ses glyphes ont la même
-     largeur, donc un compteur qui passe de 9 à 10 ne décale pas ce qui suit. */
+     Une seule famille, DM Sans variable : la hiérarchie se fait à la graisse
+     (400 texte, 600 libellés, 800 titres et chiffres). */
   --font-sans: "DM Sans", system-ui, sans-serif;
-  --font-display: "Space Grotesk", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  /* ── Échelle typographique ──
-     12 · 14 · 16 · 18 · 20 · 24 · 30 (l'échelle Tailwind par défaut, donc non
-     redéclarée ici), plus un cran à 10 px.
-
-     Pourquoi une échelle courte : l'app d'origine avait 18 tailles distinctes,
-     dont six entre 11 et 15 px. Un écart d'un demi-pixel ne se voit pas — il
-     ne hiérarchise rien, il ajoute juste une décision à prendre à chaque
-     ligne de code.
-
-     Les valeurs sont en `rem` À DESSEIN : elles suivent le réglage de taille
-     de police du navigateur. Une taille en `px` l'ignore, ce qui exclut les
-     personnes qui l'ont augmenté.
-
-     10 px est le PLANCHER, réservé aux étiquettes de grille (axes, cellules de
-     heatmap). En dessous, ce n'est plus du texte, c'est de la texture. */
-  --text-2xs: 0.625rem;
+  /* 11 px : le plancher, réservé aux axes et aux étiquettes de grille. */
+  --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1.3;
 
-  /* ── Rayons ──
-     Nommés par rôle, pas par taille : le choix se fait sur l'objet qu'on
-     dessine, ce qui évite de rouvrir le débat à chaque composant.
-     Une app qui empile 9 rayons différents n'a pas de langage de formes. */
-  --radius-chip: 12px; /* pastilles, champs, petits boutons */
-  --radius-card: 18px; /* cartes et encarts */
-  --radius-sheet: 24px; /* feuilles remontantes, dialogues */
+  /* ── Rayons ── nommés par rôle. */
+  --radius-cell: 5px; /* une case de la grille */
+  --radius-chip: 12px; /* tuiles d'icône, champs, boutons */
+  --radius-card: 16px; /* lignes d'habitude, encarts */
+  --radius-sheet: 24px; /* feuilles, dialogues */
 
-  /* ── Mouvement ──
-     Court et discret. Une animation d'entrée d'écran à 0,22 s se remarque à
-     peine ; à 0,4 s elle se subit à chaque navigation. */
+  --shadow-lift: 0 18px 50px rgb(0 0 0 / 0.28);
+
   --animate-fadeup: fadeup 0.22s ease both;
+  --animate-sheet: sheet 0.26s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
 
-/* ── Animations ──
-   `pop` : confirmation d'une validation. Le dépassement à 1,1 puis le retour
-   donnent la sensation du geste enregistré, ce qu'un simple fondu ne donne pas.
-   `fadeup` : entrée d'un écran (6 px seulement — au-delà, ça glisse).
-   `glow` : attire l'œil sur un élément qui vient de changer d'état.
-   Toutes sont neutralisées sous `prefers-reduced-motion` (cf. base.css). */
+/* Toutes neutralisées sous `prefers-reduced-motion` (cf. base.css). */
 @keyframes pop {
   0% {
     transform: scale(0.55);
@@ -149,14 +89,23 @@
   }
 }
 
-@keyframes glow {
-  0%,
-  100% {
-    box-shadow: 0 0 0 1px rgba(124, 139, 255, 0.55);
+@keyframes sheet {
+  0% {
+    transform: translateY(24px);
+    opacity: 0;
   }
-  50% {
-    box-shadow:
-      0 0 18px rgba(124, 139, 255, 0.5),
-      0 0 0 1px rgba(124, 139, 255, 0.8);
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* Le coup de crayon : l'aplat traverse la ligne. */
+@keyframes paint {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
   }
 }

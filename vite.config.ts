@@ -32,8 +32,8 @@ export default defineConfig({
         short_name: 'Habitudes',
         description: 'Suivi d’habitudes personnel avec séries et badges.',
         lang: 'fr',
-        theme_color: '#0B0D11',
-        background_color: '#0B0D11',
+        theme_color: '#F4F5F7',
+        background_color: '#F4F5F7',
         display: 'standalone',
         start_url: '/',
         icons: [
@@ -54,6 +54,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // Clic sur un rappel (cf. public/notification-click.js).
+        importScripts: ['notification-click.js'],
         // `woff2` ajouté aux motifs par défaut (js/css/html/ico/png/svg) : sans
         // lui, les polices auto-hébergées ne seraient pas préchargées et l'app
         // s'ouvrirait sans typographie hors ligne — précisément ce qu'on venait

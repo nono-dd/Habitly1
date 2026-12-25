@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { Sheet } from './Sheet.tsx';
+import { dangerButton, primaryButton, secondaryButton } from './kit.tsx';
 
 interface ConfirmDialogProps {
   title: string;
@@ -16,9 +17,7 @@ interface ConfirmDialogProps {
  * Confirmation d'une action irréversible, en remplacement de `window.confirm`
  * (dialogue natif hors charte, et ignoré par certains navigateurs en PWA).
  *
- * Accessibilité : `alertdialog` modal, focus posé sur ANNULER à l'ouverture
- * (l'option sûre — un Entrée réflexe ne doit pas détruire), Échap pour fermer,
- * tabulation piégée dans le dialogue, focus rendu à l'élément d'origine.
+ * Le focus va sur ANNULER à l'ouverture : un Entrée réflexe ne doit pas détruire.
  */
 export function ConfirmDialog({
   title,
@@ -29,76 +28,30 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  const dialog = useRef<HTMLDivElement>(null);
-  const cancelButton = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    cancelButton.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
-
-  function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onCancel();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    // Piège à focus : deux boutons seulement, on boucle de l'un à l'autre.
-    const focusables = dialog.current?.querySelectorAll<HTMLElement>('button');
-    if (!focusables || focusables.length === 0) return;
-    const first = focusables[0]!;
-    const last = focusables[focusables.length - 1]!;
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 sm:items-center sm:p-8"
-      onClick={onCancel}
+    <Sheet
+      role="alertdialog"
+      labelledBy="confirm-titre"
+      describedBy="confirm-message"
+      onClose={onCancel}
     >
-      <div
-        ref={dialog}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-titre"
-        aria-describedby="confirm-message"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
-        className="w-full max-w-[420px] rounded-t-sheet border-t border-line bg-frame p-5 pb-8 sm:max-w-[420px] sm:rounded-sheet sm:border sm:pb-5 sm:shadow-[0_30px_80px_rgba(0,0,0,.6)]"
-      >
-        <h2 id="confirm-titre" className="font-display text-lg font-semibold tracking-tight text-ink">
-          {title}
-        </h2>
-        <p id="confirm-message" className="mt-2 text-sm leading-relaxed text-muted">
-          {message}
-        </p>
-
-        <div className="mt-5 flex gap-2.5">
-          <button
-            ref={cancelButton}
-            onClick={onCancel}
-            className="flex-1 rounded-xl border border-line py-2.5 text-sm font-medium text-ink hover:bg-surface"
-          >
-            {cancelLabel}
-          </button>
-          <button
-            onClick={onConfirm}
-            className={`flex-1 rounded-xl py-2.5 text-sm font-semibold text-frame ${
-              destructive ? 'bg-[#E0709A]' : 'bg-accent'
-            }`}
-          >
-            {confirmLabel}
-          </button>
-        </div>
+      <h2 id="confirm-titre" className="text-xl font-extrabold tracking-tight text-ink">
+        {title}
+      </h2>
+      <p id="confirm-message" className="mt-2 text-base leading-relaxed text-muted">
+        {message}
+      </p>
+      <div className="mt-6 flex gap-2">
+        <button autoFocus onClick={onCancel} className={`${secondaryButton} flex-1`}>
+          {cancelLabel}
+        </button>
+        <button
+          onClick={onConfirm}
+          className={`${destructive ? dangerButton : primaryButton} flex-1`}
+        >
+          {confirmLabel}
+        </button>
       </div>
-    </div>
+    </Sheet>
   );
 }

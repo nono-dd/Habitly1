@@ -8,9 +8,21 @@
    une journée de débogage.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/* Le thème suit le système ; `data-theme` (réglage de l'app, cf. hooks/useTheme)
+   le force. `light-dark()` et les contrôles natifs (dates, listes) suivent. */
+:root {
+  color-scheme: light dark;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
-  background: var(--color-bg);
+  background: var(--color-frame);
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -52,7 +64,7 @@ body {
    IMPORTANT : garder cette règle HORS de tout `@layer`, sinon les `outline-none`
    des frameworks utilitaires l'emportent. */
 :focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-ink);
   outline-offset: 2px;
 }
 
@@ -66,4 +78,16 @@ body {
 .scrollarea::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/* La page elle-même. Au doigt, l'ascenseur ne sert à rien ; à la souris, c'est un
+   repère et une prise : une page web qui défile sans le montrer cache son contenu. */
+.pagescroll {
+  scrollbar-width: none;
+}
+@media (pointer: fine) {
+  .pagescroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-control) transparent;
+  }
 }
