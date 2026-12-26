@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Habit } from '../../db/types.ts';
 import { Icon, type IconName } from './Icon.tsx';
 
@@ -19,9 +19,12 @@ export const inputClass =
   'w-full min-w-0 rounded-chip border border-control bg-surface px-3.5 py-3 text-base text-ink ' +
   'outline-none placeholder:text-faint focus:border-ink md:py-2.5';
 
+/** Le bouton répond dès l'appui, partout de la même façon, avant même que l'action aboutisse. */
+export const press = 'transition duration-150 active:scale-[0.97]';
+
 const button =
   'inline-flex min-h-12 items-center justify-center gap-2 rounded-chip px-5 text-base font-semibold md:min-h-11 ' +
-  'transition duration-150 hover:opacity-85 active:scale-[0.98] disabled:opacity-40';
+  `${press} hover:opacity-85 disabled:opacity-40`;
 
 /** Carte entièrement cliquable : le survol le dit, puisqu'à la souris rien d'autre ne le dit. */
 export const clickableCard =
@@ -56,7 +59,7 @@ export function IconButton({
       aria-label={label}
       aria-pressed={pressed}
       disabled={disabled}
-      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-chip transition-colors disabled:opacity-30 ${
+      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-chip ${press} disabled:opacity-30 ${
         labelled ? 'md:w-auto md:gap-2 md:px-4' : ''
       } ${className}`}
     >
@@ -153,7 +156,11 @@ export function HabitTile({
   );
 }
 
-/** Choix exclusif entre deux à quatre options courtes. */
+/**
+ * Choix exclusif entre deux à quatre options courtes. Le repère glisse de l'ancienne à
+ * la nouvelle : on voit d'où l'on vient. Mesuré, car les libellés n'ont pas tous la même
+ * largeur ; tant qu'il ne l'est pas, le bouton choisi porte lui-même son fond.
+ */
 export function Segmented<T extends string | number>({
   options,
   value,
@@ -165,16 +172,40 @@ export function Segmented<T extends string | number>({
   onChange: (value: T) => void;
   className?: string;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [mark, setMark] = useState({ left: 0, width: 0 });
+
+  useLayoutEffect(() => {
+    const row = box.current;
+    const chosen = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!row || !chosen) return;
+    const read = () => setMark({ left: chosen.offsetLeft, width: chosen.offsetWidth });
+    read();
+    // La police arrive après le premier rendu, et la fenêtre change de taille.
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(read);
+    watch.observe(row);
+    watch.observe(chosen);
+    return () => watch.disconnect();
+  }, [value]);
+
   return (
-    <div className={`flex rounded-chip bg-surface-2 p-1 ${className}`}>
+    <div ref={box} className={`relative flex rounded-chip bg-surface-2 p-1 ${className}`}>
+      {mark.width > 0 && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-1 left-0 rounded-inner bg-ink transition-[transform,width] duration-200"
+          style={{ width: mark.width, transform: `translateX(${mark.left}px)` }}
+        />
+      )}
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           onClick={() => onChange(o.value)}
           aria-pressed={o.value === value}
-          className={`min-h-10 flex-auto rounded-[9px] px-3 text-sm font-semibold transition-colors ${
-            o.value === value ? 'bg-ink text-frame' : 'text-muted hover:text-ink'
+          className={`relative min-h-10 flex-auto rounded-inner px-3 text-sm font-semibold transition-colors ${
+            o.value === value ? `text-frame ${mark.width > 0 ? '' : 'bg-ink'}` : 'text-muted hover:text-ink'
           }`}
         >
           {o.label}
@@ -199,7 +230,7 @@ export function Chip({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`min-h-9 shrink-0 rounded-full px-3.5 text-sm font-medium transition-colors ${
+      className={`min-h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ${press} ${
         active ? 'bg-ink text-frame' : 'bg-surface-2 text-muted hover:text-ink'
       }`}
     >
@@ -213,7 +244,7 @@ export function ProgressBar({ pct, color = 'var(--color-ink)' }: { pct: number; 
   return (
     <div className="h-2.5 overflow-hidden rounded-full bg-surface-2">
       <div
-        className="h-full rounded-full transition-[width] duration-500"
+        className="h-full rounded-full transition-[width] duration-300"
         style={{ width: `${pct}%`, background: color }}
       />
     </div>
@@ -270,7 +301,7 @@ export function FieldError({ id, children }: { id?: string; children: ReactNode 
 
 /**
  * Bas d'un formulaire : au téléphone un bouton pleine largeur, toujours sous le
- * pouce ; sur grand écran une barre d'actions alignée à droite, avec l'annulation.
+ * pouce ; sur grand écran, aligné sur la colonne du formulaire, avec l'annulation.
  */
 export function FormActions({
   onSubmit,
@@ -286,18 +317,20 @@ export function FormActions({
   disabled: boolean;
 }) {
   return (
-    <div className="sticky bottom-0 z-10 bg-frame pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 md:border-t md:border-line md:pb-3">
-      <div className={`${pageWidth} flex justify-end gap-2`}>
-        <button onClick={onCancel} className={`${secondaryButton} max-md:hidden`}>
-          Annuler
-        </button>
-        <button
-          onClick={onSubmit}
-          aria-disabled={disabled}
-          className={`${primaryButton} w-full md:w-auto md:min-w-44`}
-        >
-          {label}
-        </button>
+    <div className="sticky bottom-0 z-10 bg-frame pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 md:pb-3">
+      <div className={pageWidth}>
+        <div className="mx-auto flex max-w-2xl justify-end gap-2">
+          <button onClick={onCancel} className={`${secondaryButton} max-md:hidden`}>
+            Annuler
+          </button>
+          <button
+            onClick={onSubmit}
+            aria-disabled={disabled}
+            className={`${primaryButton} w-full md:w-auto md:min-w-44`}
+          >
+            {label}
+          </button>
+        </div>
       </div>
     </div>
   );

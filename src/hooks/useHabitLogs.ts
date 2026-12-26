@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
-import { correctQuantity, currentTarget, trackingOf } from '../lib/tracking.ts';
+import { correctQuantity, currentTarget, emptyDayWithNote, trackingOf } from '../lib/tracking.ts';
 import { awardForHabit } from './useBadges.ts';
 
 /**
@@ -255,13 +255,28 @@ export async function toggleChecklistItem(
 }
 
 /**
- * Ajoute/édite la note du jour sans toucher à `value`. No-op si aucun log
- * n'existe encore pour ce jour (on n'attache pas de note à un check-in qui n'a
- * pas eu lieu).
+ * Ajoute/édite la note du jour sans toucher à `value`. Sans check-in ce jour-là, une
+ * habitude chiffrée ou à étapes en reçoit un à zéro pour porter la note (comme dans
+ * `correctQuantity`) ; pour « fait / pas fait » ce serait valider le jour : rien n'est
+ * écrit.
  */
 export async function setNote(habitId: string, date: Date, note: string): Promise<void> {
   const key = dayKey(date);
-  const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
-  if (!existing) return;
-  await db.habitLogs.update(existing.id, { note });
+  await db.transaction('rw', [db.habits, db.habitLogs], async () => {
+    const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
+    if (existing) {
+      await db.habitLogs.update(existing.id, { note });
+      return;
+    }
+    const habit = await db.habits.get(habitId);
+    const empty = emptyDayWithNote(habit && trackingOf(habit), note);
+    if (!empty) return;
+    await db.habitLogs.add({
+      ...empty,
+      id: crypto.randomUUID(),
+      habitId,
+      date: key,
+      createdAt: new Date().toISOString(),
+    });
+  });
 }

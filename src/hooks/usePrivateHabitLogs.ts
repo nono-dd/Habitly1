@@ -10,7 +10,14 @@ import type {
   TrackingType,
 } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
-import { correctQuantity, currentTarget, timerResult, timerState, trackingOf } from '../lib/tracking.ts';
+import {
+  correctQuantity,
+  currentTarget,
+  emptyDayWithNote,
+  timerResult,
+  timerState,
+  trackingOf,
+} from '../lib/tracking.ts';
 import { encryptJson, decryptJson } from '../lib/vaultCrypto.ts';
 import { useVault } from './useVault.tsx';
 
@@ -176,9 +183,14 @@ export async function togglePrivateChecklistItem(
   });
 }
 
-/** No-op si aucun log n'existe encore pour ce jour (cf. `setNote` public). */
+/** Mêmes règles que `setNote` côté public, y compris sans check-in ce jour-là. */
 export async function setPrivateNote(key: CryptoKey, habitId: string, date: Date, note: string): Promise<void> {
-  await rewriteLog(key, habitId, date, (current) => current && { ...current, note });
+  const tracking = await trackingOfPrivate(key, habitId);
+  await rewriteLog(key, habitId, date, (current) => {
+    if (current) return { ...current, note };
+    const empty = emptyDayWithNote(tracking, note);
+    return empty ? { ...empty, createdAt: new Date().toISOString() } : undefined;
+  });
 }
 
 /** Arrête le chronomètre et ajoute (cumul) son résultat au total du jour — mêmes

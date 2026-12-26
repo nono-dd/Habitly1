@@ -111,6 +111,16 @@ describe('buildBackup / parseBackup', () => {
     expect(result.ok && result.data.habits[0]).toMatchObject(saved);
   });
 
+  it('conserve les jours passés et les pauses, et rejette une pause illisible', () => {
+    const lire = (pauses: unknown) =>
+      parseBackup({ app: 'habit-tracker', habits: [{ ...habit, pauses }], habitLogs: [], earnedBadges: [] });
+    const pauses = [{ from: '2026-06-01', until: '2026-06-02' }, { from: '2026-06-20' }];
+    const result = lire(pauses);
+    expect(result.ok && result.data.habits[0]!.pauses).toEqual(pauses);
+    for (const casse of ['non', [{ until: '2026-06-02' }], [{ from: 'x' }], [{ from: '2026-06-01', until: 'x' }]])
+      expect(lire(casse).ok, JSON.stringify(casse)).toBe(false);
+  });
+
   it('accepte une habitude d’avant les types de suivi (champ `tracking` absent)', () => {
     const { tracking: _tracking, ...ancienne } = habit;
     const result = parseBackup({ app: 'habit-tracker', habits: [ancienne], habitLogs: [], earnedBadges: [] });

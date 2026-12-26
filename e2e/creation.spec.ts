@@ -18,6 +18,8 @@ for (const { nom, width, height } of [
     const champ = page.getByLabel('Que veux-tu faire ?');
     await expect(champ).toBeFocused();
     await champ.fill('Courir 5 km mardi et jeudi');
+    await expect(page.getByRole('button', { name: 'Objectif 5 km' })).toBeVisible();
+    await page.getByRole('button', { name: 'Rythme Mar · Jeu' }).click();
     await expect(page.getByRole('button', { name: 'Mardi', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Lundi', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
@@ -50,14 +52,23 @@ for (const { nom, width, height } of [
   });
 }
 
+test('l’eau se compte en litres sans le dire, et s’ajuste d’un geste', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await ouvrir(page);
+  await page.getByRole('button', { name: 'Nouvelle habitude' }).locator('visible=true').first().click();
+  await page.getByLabel('Que veux-tu faire ?').fill('Boire plus d’eau');
+  await page.getByRole('button', { name: 'Objectif 2 L' }).click();
+  await page.getByRole('button', { name: 'Diminuer' }).click();
+  await expect(page.getByRole('button', { name: 'Objectif 1,5 L' })).toBeVisible();
+  await page.getByRole('button', { name: 'Créer l’habitude' }).click();
+  await expect(page.getByText('0 / 1,5 L').locator('visible=true').first()).toBeVisible();
+});
+
 test('« 3 fois par semaine » : créée, cochée, et comptée sur la semaine', async ({ page }) => {
   await ouvrir(page);
   await page.getByRole('button', { name: 'Nouvelle habitude' }).locator('visible=true').first().click();
   await page.getByLabel('Que veux-tu faire ?').fill('Nager 3 fois par semaine');
-  await expect(page.getByRole('button', { name: '3 fois par semaine', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await expect(page.getByRole('button', { name: 'Rythme 3 fois par semaine' })).toBeVisible();
   await page.getByRole('button', { name: 'Créer l’habitude' }).click();
 
   await expect(page.getByText('0 / 3 cette semaine')).toBeVisible();
@@ -91,7 +102,8 @@ for (const { nom, width, height } of [
     );
     await page.getByLabel('Tu pars de').fill('80');
     await expect(page.getByLabel('Tu vises')).toHaveValue('75');
-    await expect(page.getByTestId('objectif-resume')).toHaveText('Pour le 12 février 2027, de 80 à 75 kg');
+    await expect(page.getByRole('button', { name: 'Échéance 12 février 2027' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Mesure De 80 à 75 kg' })).toBeVisible();
 
     expect(await page.evaluate(() => {
       const main = document.querySelector('main')!;
@@ -111,12 +123,13 @@ test('les étapes saisies à la création attendent dans l’objectif', async ({
   await page.getByRole('button', { name: 'Objectifs' }).locator('visible=true').first().click();
   await page.getByRole('button', { name: 'Nouvel objectif' }).locator('visible=true').first().click();
   await page.getByLabel('Que veux-tu atteindre ?').fill('Courir un semi-marathon en mai');
+  await page.getByRole('button', { name: 'Mesure Des étapes' }).click();
   await page.getByLabel('Étape 1', { exact: true }).fill('Courir 10 km');
   await page.getByLabel('Étape 2', { exact: true }).fill('Courir 15 km');
   await page.getByRole('button', { name: 'Créer l’objectif' }).click();
 
   await page.getByRole('heading', { name: 'Courir un semi-marathon' }).click();
   await page.getByRole('button', { name: 'Marquer fait : Courir 10 km' }).click();
-  await expect(page.getByText('50%', { exact: true })).toBeVisible();
+  await expect(page.getByText('50 %', { exact: true })).toBeVisible();
   await expect(page.getByText('Prochaine étape : Courir 15 km')).toBeVisible();
 });

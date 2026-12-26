@@ -15,7 +15,7 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Habit } from '../db/types.ts';
 import { db } from '../db/db.ts';
-import { addQuantityValue, toggleChecklistItem } from './useHabitLogs.ts';
+import { addQuantityValue, setNote, toggleChecklistItem } from './useHabitLogs.ts';
 
 const JOUR = new Date(2026, 7, 12); // mercredi 12 août 2026
 const CLE = '2026-08-12';
@@ -149,5 +149,22 @@ describe('addQuantityValue — cible figée', () => {
     const log = await logDuJour();
     expect(log?.value, 'les saisies se cumulent').toBe(1.5);
     expect(log?.target, 'la règle du jour ne se réécrit pas').toBe(2);
+  });
+});
+
+describe('setNote sans check-in ce jour-là', () => {
+  it('habitude à étapes : la note est gardée, le jour reste à zéro', async () => {
+    await db.habits.add(habitude());
+    await setNote('h1', JOUR, 'Trop fatigué');
+    expect(await logDuJour()).toMatchObject({ value: 0, target: 3, note: 'Trop fatigué' });
+
+    await toggleChecklistItem('h1', JOUR, 'i1');
+    expect(await logDuJour()).toMatchObject({ value: 1, target: 3, note: 'Trop fatigué' });
+  });
+
+  it('« fait / pas fait » : rien n’est écrit, une note ne valide pas le jour', async () => {
+    await db.habits.add(habitude({ tracking: { type: 'BOOLEAN' } }));
+    await setNote('h1', JOUR, 'Trop fatigué');
+    expect(await logDuJour()).toBeUndefined();
   });
 });

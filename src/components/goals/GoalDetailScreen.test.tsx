@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { act } from 'react';
-import type { Goal, Habit, HabitLog } from '../../db/types.ts';
+import type { Goal, Habit, HabitLog, Measurement } from '../../db/types.ts';
 import { MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 
 /**
@@ -22,27 +22,39 @@ const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
 const etat = vi.hoisted(() => ({
   habits: [] as unknown[],
   logs: [] as unknown[],
+  measurements: [] as unknown[],
 }));
 
 vi.mock('../../hooks/useHabits.ts', () => ({ useActiveHabits: () => etat.habits }));
 vi.mock('../../hooks/useHabitLogs.ts', () => ({ useLogsOfHabit: () => etat.logs }));
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
-vi.mock('../../hooks/useGoals.ts', () => ({ useGoal: () => undefined, setGoalStatus: vi.fn() }));
+const ecrire = vi.hoisted(() => ({
+  addMeasurement: vi.fn(async () => {}),
+  updateMeasurement: vi.fn(async () => {}),
+  deleteMeasurement: vi.fn(async (id: string) => ({ id })),
+  restoreMeasurement: vi.fn(async () => {}),
+  setGoalStatus: vi.fn(async () => {}),
+}));
+vi.mock('../../hooks/useGoals.ts', () => ({ useGoal: () => undefined, setGoalStatus: ecrire.setGoalStatus }));
 vi.mock('../../hooks/useMilestones.ts', () => ({
   useMilestonesForGoal: () => [],
   addMilestone: vi.fn(),
   toggleMilestone: vi.fn(),
   reorderMilestone: vi.fn(),
   deleteMilestone: vi.fn(),
+  restoreMilestone: vi.fn(),
 }));
-const ecrire = vi.hoisted(() => ({ addMeasurement: vi.fn(async () => {}) }));
 vi.mock('../../hooks/useMeasurements.ts', () => ({
-  useMeasurementsForGoal: () => [],
+  useMeasurementsForGoal: () => etat.measurements,
   addMeasurement: ecrire.addMeasurement,
+  updateMeasurement: ecrire.updateMeasurement,
+  deleteMeasurement: ecrire.deleteMeasurement,
+  restoreMeasurement: ecrire.restoreMeasurement,
 }));
 vi.mock('../../hooks/useGoalReviews.ts', () => ({ useReviewsForGoal: () => [] }));
 
 import { GoalDetailScreen } from './GoalDetailScreen.tsx';
+import { NoticeBar } from '../ui/NoticeBar.tsx';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
   id: 'h1',
@@ -104,7 +116,8 @@ beforeEach(() => {
   // Testing Library.
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(HORLOGE_SYSTEME);
-  ecrire.addMeasurement.mockClear();
+  for (const f of Object.values(ecrire)) f.mockClear();
+  etat.measurements = [];
 });
 afterEach(() => {
   cleanup();
@@ -115,15 +128,16 @@ describe('GoalDetailScreen — habitude liée', () => {
   it('affiche la série mesurée à la date affichée, pas à l’horloge système', () => {
     afficher([log('2026-08-10'), log('2026-08-11'), log('2026-08-12')]);
 
-    expect(screen.getByText('Série actuelle : 3 j')).toBeTruthy();
+    expect(screen.getByText('Série actuelle : 3 jours')).toBeTruthy();
   });
 
-  it('affiche 0 j quand la série est réellement cassée à cette date', () => {
+  it('dit ce qui a été tenu quand la série est réellement cassée à cette date', () => {
     // Contre-épreuve : le test précédent doit valoir parce que la série existe,
     // pas parce que l'écran afficherait n'importe quoi.
     afficher([log('2026-08-01')]);
 
-    expect(screen.getByText('Série actuelle : 0 j')).toBeTruthy();
+    expect(screen.getByText('1 jour sur les 14 derniers prévus')).toBeTruthy();
+    expect(screen.queryByText(/Série actuelle/)).toBeNull();
   });
 });
 
@@ -140,7 +154,7 @@ describe('GoalDetailScreen — relevé QUANTITATIVE (objectif « Perdre du poids
 
     setInput(champ, String(MAX_QUANTITY_VALUE + 1));
     expect(screen.getByText('Ajouter')).toHaveProperty('disabled', true);
-    expect(screen.getByText(/Valeur entre/)).toBeTruthy();
+    expect(screen.getByText(/Un nombre entre/)).toBeTruthy();
 
     setInput(champ, '-5'); // légitime : ex. variation négative d'un poids
     expect(screen.getByText('Ajouter')).toHaveProperty('disabled', false);
@@ -159,5 +173,83 @@ describe('GoalDetailScreen — relevé QUANTITATIVE (objectif « Perdre du poids
       screen.getByText('Ajouter').click();
     });
     expect(ecrire.addMeasurement).toHaveBeenCalledWith('g2', expect.any(Date), 78.5, undefined);
+  });
+});
+
+const cliquer = (nom: string | RegExp) =>
+  act(async () => screen.getByRole('button', { name: nom }).click());
+
+describe('GoalDetailScreen — relevés à corriger', () => {
+  const releve = (id: string, date: string, value: number, note?: string): Measurement => ({
+    id, goalId: 'g2', date, createdAt: `${date}T08:00:00.000Z`, value, ...(note ? { note } : {}),
+  });
+  function afficherReleves(...measurements: Measurement[]) {
+    etat.measurements = measurements;
+    return render(<><GoalDetailScreen goal={goalQuantitative} onBack={vi.fn()} onEdit={vi.fn()} /><NoticeBar /></>);
+  }
+
+  it('un champ vide n’enregistre pas zéro ; un zéro écrit, si', async () => {
+    afficherReleves();
+    const ajouter = screen.getByText('Ajouter');
+    expect(ajouter).toHaveProperty('disabled', true);
+    setInput(screen.getByPlaceholderText('Valeur (kg)'), '   ');
+    expect(ajouter).toHaveProperty('disabled', true);
+    setInput(screen.getByPlaceholderText('Valeur (kg)'), '0');
+    expect(ajouter).toHaveProperty('disabled', false);
+  });
+
+  it('se corrigent : valeur, jour et note', async () => {
+    afficherReleves(releve('m1', '2026-08-01', 80), releve('m2', '2026-08-10', 0, 'oups'));
+    await cliquer('Corriger : 0 kg, 10 août 2026');
+    setInput(screen.getByLabelText('Valeur (kg)'), '');
+    expect(screen.getByText('Enregistrer')).toHaveProperty('disabled', true);
+    setInput(screen.getByLabelText('Valeur (kg)'), '78,5');
+    setInput(screen.getByLabelText('Jour'), '2026-08-13'); // demain
+    expect(screen.getByText('Enregistrer')).toHaveProperty('disabled', true);
+    setInput(screen.getByLabelText('Jour'), '2026-08-11');
+    await cliquer('Enregistrer');
+    expect(ecrire.updateMeasurement).toHaveBeenCalledWith('m2', { date: '2026-08-11', value: 78.5, note: 'oups' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('se suppriment, et « Annuler » les remet', async () => {
+    afficherReleves(releve('m1', '2026-08-01', 80));
+    await cliquer('Supprimer : 80 kg, 1 août 2026');
+    expect(ecrire.deleteMeasurement).toHaveBeenCalledWith('m1');
+    await cliquer('Annuler');
+    expect(ecrire.restoreMeasurement).toHaveBeenCalledWith({ id: 'm1' });
+  });
+
+  it('les plus récents d’abord, cinq d’emblée, le reste à un geste', async () => {
+    afficherReleves(...[1, 2, 3, 4, 5, 6, 7].map((j) => releve(`m${j}`, `2026-08-0${j}`, 80 - j)));
+    const jours = () => screen.getAllByRole('button', { name: /^Corriger/ }).map((b) => b.getAttribute('aria-label'));
+    expect(jours()).toHaveLength(5);
+    expect(jours()[0]).toBe('Corriger : 73 kg, 7 août 2026');
+    await cliquer('Voir les 7 relevés');
+    expect(jours()).toHaveLength(7);
+  });
+});
+
+describe('GoalDetailScreen — terminer, abandonner, rouvrir', () => {
+  const afficherObjectif = (over: Partial<Goal> = {}) =>
+    render(<><GoalDetailScreen goal={{ ...goalQuantitative, ...over }} onBack={vi.fn()} onEdit={vi.fn()} /><NoticeBar /></>);
+
+  it.each([['Marquer terminé', 'completed', 'Objectif terminé : Perdre du poids'], ['Abandonner', 'abandoned', 'Objectif abandonné : Perdre du poids']])(
+    '« %s » s’annule depuis le message', async (bouton, statut, message) => {
+      afficherObjectif();
+      await cliquer(bouton);
+      expect(ecrire.setGoalStatus).toHaveBeenLastCalledWith('g2', statut);
+      expect(screen.getByText(message)).toBeTruthy();
+      await cliquer('Annuler');
+      expect(ecrire.setGoalStatus).toHaveBeenLastCalledWith('g2', 'active');
+    });
+
+  it('un objectif terminé se rouvre, et ne compte plus de jours', async () => {
+    // Échéance passée : « 20 jours restants » s'affichait alors.
+    afficherObjectif({ status: 'completed', targetDate: '2026-07-23' });
+    expect(screen.queryByText(/restant|retard/)).toBeNull();
+    expect(screen.getByText('23 juillet 2026')).toBeTruthy();
+    await cliquer('Rouvrir l’objectif');
+    expect(ecrire.setGoalStatus).toHaveBeenLastCalledWith('g2', 'active');
   });
 });

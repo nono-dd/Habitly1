@@ -82,11 +82,26 @@ export function formatNumber(value: number): string {
     .replace(/\u202F/g, NBSP);
 }
 
+/** « 78 % », toujours avec son espace insécable : un seul format dans toute l'app. */
+export const formatPct = (n: number): string => `${formatNumber(n)}${NBSP}%`;
+
+/** « 1 jour », « 2 jours » : le français ne met le pluriel qu'à partir de deux. */
+export const plural = (n: number, word: string): string =>
+  `${formatNumber(n)} ${word}${Math.abs(n) >= 2 ? 's' : ''}`;
+
+/** Unités dont le « s » est bien un pluriel ; « pas », « fois » ou une unité écrite à
+ *  la main restent telles quelles. */
+const PLURAL_UNITS = /^(?:verres|pages|livres|pompes|squats|abdos|portions|longueurs|mots)$/i;
+
+/** L'unité accordée au nombre qui la précède : « 1 page », « 2 pages ». */
+export const unitFor = (value: number, unit: string): string =>
+  Math.abs(value) < 2 && PLURAL_UNITS.test(unit) ? unit.slice(0, -1) : unit;
+
 /** Formate une valeur quantitative pour l'affichage, ex. « 1,5 L », « 30 pages ». */
 export function formatValue(habit: Habit, value: number): string {
   const tracking = trackingOf(habit);
   if (tracking.type !== 'QUANTITY') return String(value);
-  return `${formatNumber(value)} ${tracking.unit}`;
+  return `${formatNumber(value)} ${unitFor(value, tracking.unit)}`;
 }
 
 /** Résumé « valeur / objectif », ex. « 1,5 / 2 L », « 2 / 3 étapes ». */
@@ -94,10 +109,10 @@ export function formatProgress(habit: Habit, value: number): string {
   const tracking = trackingOf(habit);
   if (tracking.type === 'CHECKLIST') {
     const n = tracking.items.length;
-    return `${formatNumber(value)} / ${formatNumber(n)} étape${n > 1 ? 's' : ''}`;
+    return `${formatNumber(value)} / ${plural(n, 'étape')}`;
   }
   if (tracking.type !== 'QUANTITY') return '';
-  return `${formatNumber(value)} / ${formatNumber(tracking.target)} ${tracking.unit}`;
+  return `${formatNumber(value)} / ${formatNumber(tracking.target)} ${unitFor(tracking.target, tracking.unit)}`;
 }
 
 /**
@@ -122,6 +137,16 @@ export function correctQuantity(
     ...(target !== undefined ? { target } : {}),
     ...(entry?.note ? { note: entry.note } : {}),
   };
+}
+
+/** Un jour sans avancement, qui n'existe que pour porter une note. `null` si la note est
+ *  vide, ou si la seule présence d'un check-in validerait le jour. */
+export function emptyDayWithNote(
+  tracking: TrackingType | undefined,
+  note: string,
+): { value: number; target: number; note: string } | null {
+  if (!note || !tracking || tracking.type === 'BOOLEAN') return null;
+  return { value: 0, target: currentTarget(tracking), note };
 }
 
 /** Unités qui se comptent par fractions ; les autres (pages, verres, pas…) vont

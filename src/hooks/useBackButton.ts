@@ -1,47 +1,95 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * Fait du bouton retour (Android / navigateur) un « retour d'un niveau » dans
- * l'app au lieu de fermer la PWA — la navigation étant un simple état React,
- * sans ça le premier appui sur retour quitte l'application.
+ * Fait du bouton retour (Android / navigateur) un « retour d'un niveau » dans l'app
+ * au lieu de la fermer : la navigation est un simple état React, que l'historique
+ * ignore.
  *
- * Mécanisme : une entrée d'historique sentinelle est maintenue tant qu'on n'est
- * pas à l'écran racine. La dépiler (popstate) appelle `onBack()`, qui ramène
- * l'écran à son parent ; si on n'est toujours pas à la racine, la sentinelle
- * est re-poussée. Le retour programmatique à la racine retire la sentinelle
- * sans déclencher `onBack` (le popstate qui suit est le nôtre, pas l'utilisateur).
+ * L'app garde donc dans l'historique une entrée par NIVEAU ouvert : la profondeur de
+ * l'écran, plus une par feuille affichée (`useBackLayer`). Un retour du navigateur
+ * ferme la feuille du dessus, sinon remonte d'un écran. À l'inverse, fermer depuis
+ * l'interface retire les entrées devenues inutiles.
+ *
+ * Chaque entrée porte son numéro (`appNav`) : on sait ainsi où l'on a atterri, même
+ * après un « suivant » ou un rechargement.
  */
-export function useBackButton(screenKey: string, isRoot: boolean, onBack: () => void): void {
-  const pushed = useRef(false);
-  const ignoreNextPop = useRef(false);
-  const onBackRef = useRef(onBack);
-  onBackRef.current = onBack;
+interface Handler {
+  current: () => void;
+}
+
+const layers: Handler[] = [];
+/** L'app elle-même ; sans elle (tests d'un composant), l'historique reste intact. */
+let app: { depth: number; onBack: Handler } | null = null;
+let position = 0;
+/** `history.go` est asynchrone : on attend son `popstate` avant tout autre geste. */
+let moving = false;
+let planned = false;
+
+/** Différé et groupé : une feuille se ferme souvent en même temps que l'écran change,
+ *  et seul le résultat final compte. */
+function planSync() {
+  if (planned) return;
+  planned = true;
+  window.setTimeout(() => {
+    planned = false;
+    if (!app || moving) return;
+    const wanted = app.depth + layers.length;
+    if (position > wanted) {
+      moving = true;
+      history.go(wanted - position);
+    }
+    while (position < wanted) history.pushState({ appNav: ++position }, '');
+  }, 0);
+}
+
+function readPosition(state: unknown): number {
+  const saved = (state as { appNav?: unknown } | null)?.appNav;
+  return typeof saved === 'number' ? saved : 0;
+}
+
+function handlePop(event: PopStateEvent) {
+  const landed = readPosition(event.state);
+  const byUser = !moving && landed < position;
+  moving = false;
+  position = landed;
+  if (byUser) (layers.at(-1) ?? app?.onBack)?.current();
+  // L'écran a pu refuser de partir (saisie non enregistrée) : son entrée revient.
+  planSync();
+}
+
+/** @param depth nombre d'écrans à remonter pour revenir à l'accueil (0 = accueil). */
+export function useBackButton(depth: number, onBack: () => void): void {
+  const handler = useRef(onBack);
+  handler.current = onBack;
 
   useEffect(() => {
-    if (isRoot) {
-      if (pushed.current) {
-        ignoreNextPop.current = true;
-        pushed.current = false;
-        history.back();
-      }
-      return;
-    }
-    if (!pushed.current) {
-      history.pushState({ appNav: true }, '');
-      pushed.current = true;
-    }
-  }, [screenKey, isRoot]);
+    app = { depth, onBack: handler };
+    planSync();
+  }, [depth]);
 
   useEffect(() => {
-    function onPop() {
-      if (ignoreNextPop.current) {
-        ignoreNextPop.current = false;
-        return;
-      }
-      pushed.current = false;
-      onBackRef.current();
-    }
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    position = readPosition(history.state);
+    window.addEventListener('popstate', handlePop);
+    return () => {
+      window.removeEventListener('popstate', handlePop);
+      app = null;
+      moving = false;
+    };
   }, []);
+}
+
+/** Un niveau de plus au-dessus de l'écran tant que `active` : feuille, dialogue. */
+export function useBackLayer(onBack: () => void, active = true): void {
+  const handler = useRef(onBack);
+  handler.current = onBack;
+
+  useEffect(() => {
+    if (!active) return;
+    layers.push(handler);
+    planSync();
+    return () => {
+      layers.splice(layers.lastIndexOf(handler), 1);
+      planSync();
+    };
+  }, [active]);
 }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Habit } from '../db/types.ts';
 import type { HeatCell } from './heatmap.ts';
-import { tint, cellColor, INTENSITY_ALPHA } from './color.ts';
+import { tint, cellStyle, INTENSITY_ALPHA } from './color.ts';
 
 describe('tint', () => {
   it('convertit un hex en rgba avec l’alpha par défaut', () => {
@@ -37,14 +37,23 @@ describe('INTENSITY_ALPHA', () => {
   });
 });
 
-describe('cellColor', () => {
+describe('cellStyle', () => {
+  it('donne à chaque état sa propre apparence, sans aplat de couleur hors « fait »', () => {
+    const states = ['done', 'missed', 'frozen', 'paused', 'rest', 'todo', 'future'] as const;
+    for (const big of [false, true]) {
+      const styles = states.map((s) => cellStyle(habit, cell(s, s === 'done' ? 1 : 0), big));
+      expect(new Set(styles.map((s) => JSON.stringify(s))).size).toBe(states.length);
+      expect(styles.filter((s) => s.background.includes(habit.color))).toHaveLength(1);
+    }
+  });
+
   it('laisse vides les jours manqués et à venir, quelle que soit habit.color', () => {
-    expect(cellColor(habit, cell('empty'))).toBe('var(--color-surface-2)');
-    expect(cellColor(habit, cell('future'))).toBe('transparent');
+    expect(cellStyle(habit, cell('missed'))).toEqual({ background: 'var(--color-surface-2)' });
+    expect(cellStyle(habit, cell('future'))).toEqual({ background: 'transparent' });
   });
 
   it('peint un jour « fait / pas fait » en aplat plein', () => {
-    expect(cellColor(habit, cell('filled', 1))).toBe(habit.color);
+    expect(cellStyle(habit, cell('done', 1)).background).toBe(habit.color);
   });
 
   it('nuance un jour chiffré selon son intensité', () => {
@@ -52,7 +61,7 @@ describe('cellColor', () => {
       ...habit,
       tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' },
     };
-    expect(cellColor(chiffree, cell('filled', 1))).toBe(tint(habit.color, INTENSITY_ALPHA[1]));
-    expect(cellColor(chiffree, cell('filled', 4))).toBe(tint(habit.color, INTENSITY_ALPHA[4]));
+    expect(cellStyle(chiffree, cell('done', 1)).background).toBe(tint(habit.color, INTENSITY_ALPHA[1]));
+    expect(cellStyle(chiffree, cell('done', 4)).background).toBe(tint(habit.color, INTENSITY_ALPHA[4]));
   });
 });

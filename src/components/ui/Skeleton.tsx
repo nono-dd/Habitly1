@@ -6,5 +6,5 @@
  * de mise en page, exactement ce qu'on cherchait à éviter.
  */
 export function Skeleton({ className = '' }: { className?: string }) {
-  return <span className={`block animate-pulse rounded-md bg-line ${className}`} />;
+  return <span className={`block animate-pulse rounded-cell bg-line ${className}`} />;
 }

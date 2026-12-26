@@ -42,10 +42,6 @@ export const HABIT_PALETTE = [
 
 export const HABIT_COLORS: readonly string[] = HABIT_PALETTE.map((c) => c.hex);
 
-/** Suggestions rapides pour l'unité d'une habitude QUANTITY (saisie manuelle) —
- *  l'unité reste un champ libre, ceci ne fait que pré-remplir les cas courants. */
-export const UNIT_SUGGESTIONS: readonly string[] = ['L', 'verres', 'km', 'pas', 'pages', 'kcal', 'fois'];
-
 /** Catégories prédéfinies (champ libre, comme `Goal.category`) — proposées en
  *  chips dans les formulaires d'habitude et d'objectif, complétées à l'affichage
  *  par les catégories déjà utilisées par l'utilisateur. Le filtre de l'accueil

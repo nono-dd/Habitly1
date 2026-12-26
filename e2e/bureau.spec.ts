@@ -47,6 +47,8 @@ test('une case du tableau corrige ce jour-là, sans toucher à aujourd’hui', a
   // Habitude 3 : faite tous les jours depuis onze jours, sauf aujourd'hui.
   const hier = page.getByRole('button', { name: 'Modifier Habitude 3, mardi 11 août' });
   await hier.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Pas fait' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).click();
   await expect(page.getByRole('button', { name: 'Compléter Habitude 3, mardi 11 août' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Compléter Habitude 3, mercredi 12 août' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Modifier Habitude 3, lundi 10 août' })).toBeVisible();

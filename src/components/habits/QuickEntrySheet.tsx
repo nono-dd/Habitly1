@@ -9,12 +9,14 @@ import {
   targetOf,
   timerTargetMs,
   trackingOf,
+  unitFor,
 } from '../../lib/tracking.ts';
 import { parseQuantity, MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 import { armTimerSound, playTimerDone } from '../../lib/sound.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { tryBeginTimerStop, endTimerStop } from '../../hooks/useTimerAutoStop.ts';
 import { useToday } from '../../hooks/useToday.ts';
+import { DayChoicePicker, type DayStatus } from './DayChoice.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import {
@@ -57,12 +59,15 @@ interface QuickEntrySheetProps {
    *  fermées sur la date par l'appelant — cette prop ne sert qu'à l'affichage
    *  et à désactiver le chronomètre (on ne chronomètre pas le passé). */
   forDate?: Date;
+  /** Ce que ce jour a été, et de quoi en décider autrement. Absent là où passer un
+   *  jour n'existe pas (section privée). */
+  day?: DayStatus | undefined;
   actions: QuickEntrySheetActions;
   onClose: () => void;
 }
 
 /** Saisie d'un jour : quantité (ajout ou correction), chronomètre, étapes, note. */
-export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: QuickEntrySheetProps) {
+export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClose }: QuickEntrySheetProps) {
   const tracking = trackingOf(habit);
   // Comparé au jour de `useToday`, jamais à l'horloge système directement (cf.
   // `useToday`) : sinon l'app ouverte à cheval sur minuit peut désaccorder ce
@@ -122,7 +127,8 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
         .then(() => playTimerDone())
         .finally(() => endTimerStop(habit.id));
     }
-    window.setTimeout(onClose, 1600); // onClose est idempotent si déjà fermé à la main
+    // Le `close` du moment : la note a pu changer entre-temps.
+    window.setTimeout(() => closeRef.current(), 1600);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- déclenché une seule fois, à l'atteinte
   }, [reached]);
   // Bornée par lib/validation. Corriger accepte 0 : « finalement, rien fait ».
@@ -136,16 +142,34 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
 
   const noteChanged = note.trim() !== (todayLog?.note ?? '');
 
+  /** Une note s'attache à un check-in : sans lui, « fait / pas fait » n'a rien à
+   *  annoter (les autres suivis en créent un, à zéro s'il le faut). */
+  const canWriteNote = tracking.type !== 'BOOLEAN' || todayLog !== undefined;
+  /** Jointe à une saisie seulement si elle a changé : vidée, elle doit aussi partir. */
+  const noteToSave = noteChanged ? note.trim() : undefined;
+
+  /** La fermeture différée de fin de chrono peut suivre une fermeture à la main. */
+  const closed = useRef(false);
+  /** Fermer enregistre la note : rien, ici, ne prévient qu'elle attendrait un bouton. */
+  function close() {
+    if (closed.current) return;
+    closed.current = true;
+    if (canWriteNote && noteToSave !== undefined) void actions.setNote(noteToSave);
+    onClose();
+  }
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
   async function handleAddManual() {
     if (amountNum === null) return;
-    await actions.addQuantityValue(amountNum, note.trim() || undefined);
+    await actions.addQuantityValue(amountNum, noteToSave);
     onClose();
   }
 
   /** Ajout rapide : la feuille reste ouverte, on voit le total monter — et on
    *  peut taper deux fois. */
   async function handleQuickAdd(value: number) {
-    await actions.addQuantityValue(value, note.trim() || undefined);
+    await actions.addQuantityValue(value, noteToSave);
   }
 
   function startCorrection() {
@@ -161,7 +185,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
   /** La feuille reste ouverte : le nouveau total confirme la correction. */
   async function handleCorrect() {
     if (amountNum === null) return;
-    await actions.setQuantityValue(amountNum, noteChanged ? note.trim() : undefined);
+    await actions.setQuantityValue(amountNum, noteToSave);
     cancelCorrection();
   }
 
@@ -189,6 +213,8 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
 
   async function handleStop() {
     await actions.stopTimer(note.trim() || undefined);
+    // Trop court pour compter une minute, le chrono n'écrit rien : la note, si.
+    if (noteToSave !== undefined) await actions.setNote(noteToSave);
     onClose();
   }
 
@@ -206,10 +232,10 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
   /* Le chrono ne vaut que pour aujourd'hui : un jour passé se saisit en minutes. */
   const showTimer = isTimer && isToday;
   const target = targetOf(tracking, todayLog);
-  const canSaveNote = tracking.type !== 'QUANTITY' || (noteChanged && todayLog !== undefined);
+  const canSaveNote = tracking.type !== 'QUANTITY' || noteChanged;
 
   return (
-    <Sheet labelledBy="saisie-titre" onClose={onClose}>
+    <Sheet labelledBy="saisie-titre" onClose={close}>
       <div className="mb-5 flex items-center gap-3">
         <HabitTile habit={habit} />
         <div className="min-w-0 flex-1">
@@ -218,7 +244,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
           </h2>
           <div className="mt-0.5 text-sm text-muted first-letter:uppercase">{dayLabel}</div>
         </div>
-        <IconButton icon="x" label="Fermer" onClick={onClose} />
+        <IconButton icon="x" label="Fermer" onClick={close} />
       </div>
 
       {tracking.type === 'CHECKLIST' && (
@@ -238,7 +264,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
                 >
                   <span
                     aria-hidden="true"
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border-2 ${
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-inner border-2 ${
                       checked ? 'border-on-color bg-on-color' : 'border-control'
                     }`}
                     style={checked ? { color: habit.color } : undefined}
@@ -269,7 +295,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
                 {formatNumber(currentValue)}
               </span>
               <span className="text-lg text-muted">
-                sur {formatNumber(target)} {tracking.unit}
+                sur {formatNumber(target)} {unitFor(target, tracking.unit)}
               </span>
             </p>
           )}
@@ -322,7 +348,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
                 <button
                   key={n}
                   onClick={() => void handleQuickAdd(n)}
-                  aria-label={`Ajouter ${formatNumber(n)} ${tracking.unit}`}
+                  aria-label={`Ajouter ${formatNumber(n)} ${unitFor(n, tracking.unit)}`}
                   className={`${secondaryButton} min-w-0 flex-1 px-2`}
                 >
                   +{formatNumber(n)}
@@ -376,17 +402,21 @@ export function QuickEntrySheet({ habit, todayLog, forDate, actions, onClose }: 
         </div>
       )}
 
-      <textarea
-        value={note}
-        onChange={(e) => setNoteText(e.target.value)}
-        placeholder="Ajouter une note (optionnel)"
-        aria-label="Note du jour"
-        rows={2}
-        className={`${inputClass} resize-none`}
-      />
+      {day && <DayChoicePicker habit={habit} day={day} />}
+
+      {canWriteNote && (
+        <textarea
+          value={note}
+          onChange={(e) => setNoteText(e.target.value)}
+          placeholder="Ajouter une note (optionnel)"
+          aria-label="Note du jour"
+          rows={2}
+          className={`${inputClass} resize-none`}
+        />
+      )}
       {/* Une quantité emporte la note avec elle ; ce bouton ne sert alors qu'à
           une note modifiée après coup. */}
-      {canSaveNote && (
+      {canWriteNote && canSaveNote && (
         <button onClick={() => void handleSaveNoteOnly()} className={`${primaryButton} mt-3 w-full`}>
           Enregistrer la note
         </button>

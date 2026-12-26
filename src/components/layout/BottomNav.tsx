@@ -1,4 +1,5 @@
 import { Icon, type IconName } from '../ui/Icon.tsx';
+import { press } from '../ui/kit.tsx';
 import { TABS_BARRE_BASSE, type TabbedScreen } from './tabs.ts';
 
 export type { TabbedScreen };
@@ -30,7 +31,7 @@ export function BottomNav({ current, onNavigate, onCreate }: BottomNavProps) {
       <button
         onClick={onCreate}
         aria-label={current === 'goals' ? 'Nouvel objectif' : 'Nouvelle habitude'}
-        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-chip bg-ink text-frame transition-transform duration-150 active:scale-90"
+        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-chip bg-ink text-frame ${press}`}
       >
         <Icon name="plus" size={26} stroke={2.6} />
       </button>
@@ -57,7 +58,7 @@ function NavItem({
     <button
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      className={`flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 ${
+      className={`flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 ${press} ${
         active ? 'text-ink' : 'text-faint'
       }`}
     >

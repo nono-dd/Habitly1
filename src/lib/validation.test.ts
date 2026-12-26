@@ -8,6 +8,7 @@ import {
   NAME_MAX_LENGTH,
   MAX_QUANTITY_VALUE,
   MAX_AGE_YEARS,
+  parseSignedNumber,
 } from './validation.ts';
 
 const ref = new Date(2026, 6, 3); // 3 juillet 2026
@@ -102,5 +103,12 @@ describe('parseQuantity', () => {
 
   it('accepte exactement le plafond', () => {
     expect(parseQuantity(String(MAX_QUANTITY_VALUE))).toBe(MAX_QUANTITY_VALUE);
+  });
+});
+
+describe('parseSignedNumber', () => {
+  it('distingue un champ vide d’un zéro écrit', () => {
+    expect(['', '   ', '0', '-5', '78,5', '1 200', 'abc'].map(parseSignedNumber)).toEqual([null, null, 0, -5, 78.5, 1200, null]);
+    expect(parseSignedNumber(String(-MAX_QUANTITY_VALUE - 1))).toBeNull();
   });
 });

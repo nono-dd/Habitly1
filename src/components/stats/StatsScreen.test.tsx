@@ -85,7 +85,10 @@ describe('StatsScreen — taux et record de série', () => {
     render(<StatsScreen onOpenActivity={vi.fn()} />);
 
     const row = screen.getByText('Sport').closest('div')!;
-    expect(within(row).getByText('17%')).toBeTruthy();
+    expect(within(row).getByText('17 %')).toBeTruthy();
+    // Le taux ne va jamais sans ce qu'il résume.
+    expect(screen.getByText('5 sur 30')).toBeTruthy();
+    expect(screen.getByText(/Fait 5 fois sur 30 prévues/)).toBeTruthy();
     expect(summaryCard('Record série')).toBe('5');
   });
 
@@ -100,7 +103,7 @@ describe('StatsScreen — taux et record de série', () => {
     });
 
     const row = screen.getByText('Sport').closest('div')!;
-    expect(within(row).getByText('71%')).toBeTruthy();
+    expect(within(row).getByText('71 %')).toBeTruthy();
   });
 
   it('sans aucune habitude, affiche les états vides plutôt que de planter', () => {
@@ -126,5 +129,31 @@ describe('StatsScreen — corrélations', () => {
     expect(
       screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Quand tu fais « Sport », tu fais aussi « Protéines » 100 % du temps (contre 0 % sinon).'),
     ).toBeTruthy();
+  });
+});
+
+describe('StatsScreen — ne rien dire de faux', () => {
+  it('sans rien de coché, aucun jour n’est « le meilleur »', () => {
+    etat.habits = [habit()];
+    etat.logs = [];
+    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    expect(screen.queryByText(/meilleur jour/)).toBeNull();
+  });
+
+  it('avec un vrai écart, le meilleur jour est nommé', () => {
+    etat.habits = [habit()];
+    etat.logs = [log('h1', '2026-08-10')]; // un lundi
+    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    expect(screen.getByText(/meilleur jour/).textContent).toContain('lundi');
+  });
+
+  it('sur sept jours, un seul lundi ne fait pas un « meilleur jour »', async () => {
+    etat.habits = [habit()];
+    etat.logs = [log('h1', '2026-08-10')];
+    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    await act(async () => {
+      screen.getByText('7 j').click();
+    });
+    expect(screen.queryByText(/meilleur jour/)).toBeNull();
   });
 });

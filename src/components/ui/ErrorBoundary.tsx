@@ -49,7 +49,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="mt-4 rounded-xl border border-line px-5 py-2.5 text-sm font-medium text-ink hover:bg-surface"
+            className="mt-4 rounded-chip border border-line px-5 py-2.5 text-sm font-medium text-ink hover:bg-surface"
           >
             Recharger
           </button>
@@ -70,7 +70,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="mt-2 rounded-xl bg-ink px-6 py-2.5 text-sm font-semibold text-frame"
+            className="mt-2 rounded-chip bg-ink px-6 py-2.5 text-sm font-semibold text-frame"
           >
             Recharger l’application
           </button>

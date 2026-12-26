@@ -9,6 +9,9 @@ import {
   daysRemaining,
   nextMilestone,
   sortGoalsByPriority,
+  goalFacts,
+  goalForecast,
+  describeForecast,
 } from './goals.ts';
 
 const ref = new Date(2026, 5, 29); // lundi
@@ -250,4 +253,55 @@ it('objectif lié à « 3 fois par semaine » : 100 % quand chaque semaine est t
   expect(qualitativeProgress(bounds, thrice, logs, ref)).toBe(100);
   expect(qualitativeProgress(bounds, thrice, logs.slice(0, 3), ref)).toBe(50);
   expect(qualitativeWeeklySeries(bounds, thrice, logs.slice(0, 4), ref).map((p) => p.pct)).toEqual([100, 33]);
+});
+
+describe('goalFacts : ce que le pourcentage résume', () => {
+  const ctx = { milestones: [], measurements: [], habit: undefined, habitLogs: [], today: ref };
+  const weight: Goal = { ...baseGoal, tracking: { type: 'QUANTITATIVE', unit: 'kg', startValue: 80, targetValue: 75 } };
+
+  it('étapes, relevés ou jours tenus', () => {
+    const milestones = [mkMilestone({ done: true }), mkMilestone({ id: 'n' })];
+    expect(goalFacts(baseGoal, { ...ctx, milestones })).toBe('1 étape sur 2');
+    expect(goalFacts(weight, { ...ctx, measurements: [mkMeasurement('2026-06-10', 77.2)] })).toBe('77,2 kg, cible 75 kg');
+    const linked: Goal = { ...baseGoal, tracking: { type: 'QUALITATIVE', habitId: 'h' } };
+    expect(goalFacts(linked, { ...ctx, habit, habitLogs: [mkLog('2026-06-01'), mkLog('2026-06-02')] })).toBe('2 jours sur 29 prévus');
+  });
+
+  it('avant le premier relevé, dit d’où l’on part ; sans étape, rien', () => {
+    expect(goalFacts(weight, ctx)).toBe('Départ 80 kg, cible 75 kg');
+    expect(goalFacts(baseGoal, ctx)).toBeNull();
+  });
+});
+
+describe('goalForecast', () => {
+  const loss = { type: 'QUANTITATIVE' as const, unit: 'kg', startValue: 80, targetValue: 70 };
+  const steady = [mkMeasurement('2026-06-01', 80), mkMeasurement('2026-06-11', 79), mkMeasurement('2026-06-21', 78)];
+
+  it('prolonge le rythme des relevés, à la hausse comme à la baisse', () => {
+    // 0,1 kg par jour, 8 kg à perdre après le 21 juin : 80 jours plus tard.
+    expect(goalForecast(loss, steady, ref)).toEqual(new Date(2026, 8, 9));
+    const saving = { type: 'QUANTITATIVE' as const, unit: '€', startValue: 0, targetValue: 400 };
+    const saved = [mkMeasurement('2026-06-01', 0), mkMeasurement('2026-06-11', 100), mkMeasurement('2026-06-21', 200)];
+    expect(goalForecast(saving, saved, ref)).toEqual(new Date(2026, 6, 11));
+  });
+
+  it.each([
+    ['deux relevés seulement', steady.slice(0, 2)],
+    ['relevés trop rapprochés', [mkMeasurement('2026-06-01', 80), mkMeasurement('2026-06-02', 79), mkMeasurement('2026-06-03', 78)]],
+    ['tous le même jour', [80, 79, 78].map((v) => mkMeasurement('2026-06-01', v))],
+    ['cible déjà atteinte', [...steady, mkMeasurement('2026-06-28', 69)]],
+    ['relevés qui s’éloignent', [mkMeasurement('2026-06-01', 80), mkMeasurement('2026-06-11', 81), mkMeasurement('2026-06-21', 82)]],
+    ['relevés immobiles', [mkMeasurement('2026-06-01', 80), mkMeasurement('2026-06-11', 80), mkMeasurement('2026-06-21', 80)]],
+    ['date prévue déjà passée', [mkMeasurement('2026-01-01', 80), mkMeasurement('2026-01-11', 75), mkMeasurement('2026-01-21', 71)]],
+  ])('se tait : %s', (_, measurements) => {
+    expect(goalForecast(loss, measurements, ref)).toBeNull();
+  });
+
+  it('s’annonce au tiers de mois près', () => {
+    expect([9, 15, 28].map((d) => describeForecast(new Date(2026, 8, d)))).toEqual([
+      'début septembre 2026',
+      'mi-septembre 2026',
+      'fin septembre 2026',
+    ]);
+  });
 });

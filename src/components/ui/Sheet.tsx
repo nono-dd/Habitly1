@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { useBackLayer } from '../../hooks/useBackButton.ts';
 
 interface SheetProps {
   /** `id` de l'élément qui nomme la feuille. */
@@ -16,7 +17,10 @@ const FOCUSABLE = 'button:not(:disabled), input, select, textarea';
 /**
  * Feuille remontante (téléphone) ou dialogue centré (≥ sm).
  *
- * Accessibilité : modale nommée, Échap ferme, tabulation bouclée à l'intérieur,
+ * Échap, un toucher à côté et le retour du téléphone la ferment, elle, avant de quitter
+ * l'écran.
+ *
+ * Accessibilité : modale nommée, tabulation bouclée à l'intérieur,
  * focus rendu à l'élément d'origine. Le focus initial va à l'élément qui l'a
  * demandé (`autoFocus`), sinon à la feuille elle-même.
  */
@@ -24,6 +28,8 @@ export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, child
   const panel = useRef<HTMLDivElement>(null);
   // Lu pendant le PREMIER rendu : `autoFocus` déplace le focus avant tout effet.
   const opener = useRef(document.activeElement as HTMLElement | null);
+
+  useBackLayer(onClose);
 
   useEffect(() => {
     const previous = opener.current;

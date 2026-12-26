@@ -28,7 +28,8 @@ export interface BackupFile {
    * v5 : + étapes des habitudes CHECKLIST, et cible figée sur chaque check-in
    *      (`HabitLog.target`). Puis, sans changer de numéro (champ facultatif) :
    *      anciennes fréquences d'une habitude (`Habit.frequencyHistory`),
-   *      et le rythme « N fois par semaine » (`TIMES_PER_WEEK`).
+   *      le rythme « N fois par semaine » (`TIMES_PER_WEEK`),
+   *      et les jours passés ou en pause (`Habit.pauses`).
    *
    * Le numéro est purement documentaire : `parseBackup` ne le lit pas et
    * accepte tous les millésimes, les champs manquants retombant sur des
@@ -114,6 +115,20 @@ function isValidFrequencyHistory(h: unknown): boolean {
       h.every((p) => isRecord(p) && typeof p.until === 'string' && isValidFrequency(p.frequency)))
   );
 }
+/** Les écrans mettent ces dates en forme : une date illisible les ferait planter. */
+const isDateString = (d: unknown) => typeof d === 'string' && !Number.isNaN(Date.parse(d));
+function isValidPauses(p: unknown): boolean {
+  return (
+    p === undefined ||
+    (Array.isArray(p) &&
+      p.every(
+        (x) =>
+          isRecord(x) &&
+          isDateString(x.from) &&
+          (x.until === undefined || isDateString(x.until)),
+      ))
+  );
+}
 /** Exige tout ce que l'accueil lit sans repli possible : un seul de ces champs
  *  manquant fait planter l'écran entier, pas seulement la ligne fautive. */
 function isValidHabit(h: unknown): boolean {
@@ -126,6 +141,7 @@ function isValidHabit(h: unknown): boolean {
     !Number.isNaN(Date.parse(h.createdAt)) &&
     isValidFrequency(h.frequency) &&
     isValidFrequencyHistory(h.frequencyHistory) &&
+    isValidPauses(h.pauses) &&
     isValidTracking(h.tracking)
   );
 }

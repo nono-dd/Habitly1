@@ -18,14 +18,22 @@ import {
   resumeTimer,
   stopTimer,
   cancelTimer,
+  pauseHabit,
+  resumeHabit,
+  setDay,
+  useHabit,
 } from '../../hooks/useHabits.ts';
-import { describeWeek, getHabitStats } from '../../lib/streaks.ts';
+import { describeWeek, getHabitStats, recentRecord } from '../../lib/streaks.ts';
 import { formatProgress, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
 import { describeFrequency, dayKey } from '../../lib/frequency.ts';
 import { buildYearHeatmap } from '../../lib/heatmap.ts';
-import { tint, cellColor, INTENSITY_ALPHA } from '../../lib/color.ts';
+import { tint, cellStyle, INTENSITY_ALPHA } from '../../lib/color.ts';
+import { DAY_STATE_LABELS, dayStates } from '../../lib/dayState.ts';
+import { pauseOn } from '../../lib/pauses.ts';
 import { Icon } from '../ui/Icon.tsx';
-import { IconButton, clickableCard, pageWidth } from '../ui/kit.tsx';
+import { IconButton, clickableCard, pageWidth, secondaryButton } from '../ui/kit.tsx';
+import { DayLegend } from '../habits/DayLegend.tsx';
+import { PauseSheet } from '../habits/PauseSheet.tsx';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 
 interface HabitDetailProps {
@@ -35,7 +43,9 @@ interface HabitDetailProps {
 }
 
 /** Écran Détail (Phase 2) : séries, complétions, heatmap 12 mois, valeur/note du jour. */
-export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
+export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps) {
+  // `opened` date de l'ouverture : une pause posée ici ne s'y verrait pas.
+  const habit = useHabit(opened.id) ?? opened;
   /* Une seule habitude est affichée : la lire par l'index `habitId` plutôt que de
      relire toute la table pour en jeter le reste. `useLiveQuery` rejoue sa
      requête à chaque écriture, donc chaque tap sur la grille payait l'historique
@@ -45,6 +55,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
   /** Jour ciblé par la saisie rapide (yyyy-MM-dd), `null` = fermée. Aujourd'hui
    *  via le bouton « + », n'importe quel jour passé via un tap sur la heatmap. */
   const [sheetFor, setSheetFor] = useState<string | null>(null);
+  const [choosingPause, setChoosingPause] = useState(false);
   const tracking = trackingOf(habit);
   const today = useToday();
   const todayKey = dayKey(today);
@@ -57,22 +68,30 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
     [dbLogs, checkins.pending, today],
   );
 
-  const { logs, stats, weekLabel, heatmap, todayLog } = useMemo(() => {
+  const { logs, stats, record, weekLabel, heatmap, todayLog } = useMemo(() => {
     // Plus de filtre par habitude : la requête ne rapporte que celle-ci.
     const logs = allLogs ?? [];
+    const stats = getHabitStats(habit, logs, today);
     return {
       logs,
-      stats: getHabitStats(habit, logs, today),
+      stats,
+      record: stats.current === 0 ? recentRecord(habit, logs, today) : null,
       weekLabel: describeWeek(habit, logsByDate(logs), today, today),
-      heatmap: buildYearHeatmap(habit, logs, today),
+      heatmap: buildYearHeatmap(habit, logs, today, 53, stats.frozenDays),
       todayLog: logs.find((l) => l.date === todayKey),
     };
   }, [allLogs, habit, today, todayKey]);
 
-  /** Tap sur un jour de la heatmap : BOOLEAN bascule immédiatement (réversible
-   *  d'un second tap), QUANTITY ouvre la saisie pour ce jour-là. */
+  const pause = pauseOn(habit, todayKey);
+  const states = useMemo(
+    () => new Set(heatmap.weeks.flatMap((w) => w.days.map((c) => c.state))),
+    [heatmap],
+  );
+
+  /** Tap sur un jour de la grille : aujourd'hui se coche d'un geste, tout autre jour
+   *  ouvre la feuille (saisie, ou choix entre fait, passé et manqué). */
   function handleCellTap(date: string) {
-    if (tracking.type === 'BOOLEAN') {
+    if (tracking.type === 'BOOLEAN' && date === todayKey) {
       // BOOLEAN : la seule présence d'un log fait la complétion. `logs` porte déjà
       // les taps en attente, deux taps rapides s'enchaînent donc correctement.
       checkins.toggle(habit.id, parseISO(date), !logs.some((l) => l.date === date));
@@ -118,8 +137,18 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
               </div>
             </div>
           </div>
-          <div className="mt-7 flex items-end gap-6 md:mt-0 md:shrink-0 md:gap-9">
-            <Stat value={stats.current} label="Série actuelle" main />
+          <div className="mt-7 flex items-end gap-4 sm:gap-6 md:mt-0 md:shrink-0 md:gap-9">
+            {/* Au lendemain d'un oubli, ce qui a été tenu plutôt qu'un zéro géant. */}
+            {record ? (
+              <Stat
+                value={record.done}
+                of={record.expected}
+                label={weekLabel ? 'Dernières fois prévues' : 'Derniers jours prévus'}
+                main
+              />
+            ) : (
+              <Stat value={stats.current} label="Série actuelle" main />
+            )}
             <Stat value={stats.best} label="Meilleure série" />
             <Stat value={stats.total} label="Complétions" />
           </div>
@@ -169,6 +198,27 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
           </div>
         )}
 
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card bg-surface px-4 py-3.5">
+          <p className="min-w-[180px] flex-1 text-sm leading-snug text-muted">
+            {pause ? (
+              <>
+                <span className="font-semibold text-ink">En pause.</span>{' '}
+                {pause.until
+                  ? `Reprise le ${format(parseISO(pause.until), 'EEEE d MMMM', { locale: fr })}, la série n’aura pas bougé.`
+                  : 'La série t’attend, reprends quand tu veux.'}
+              </>
+            ) : (
+              'Malade, en vacances ? Une pause garde ta série intacte.'
+            )}
+          </p>
+          <button
+            onClick={() => (pause ? void resumeHabit(habit.id) : setChoosingPause(true))}
+            className={secondaryButton}
+          >
+            {pause ? 'Reprendre' : 'Mettre en pause'}
+          </button>
+        </div>
+
         {todayLog?.note && (
           <div className="rounded-card bg-surface p-4">
             <h2 className="text-sm font-semibold text-muted">Note du jour</h2>
@@ -187,7 +237,7 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
                 {([1, 2, 3, 4] as const).map((level) => (
                   <span
                     key={level}
-                    className="h-3.5 w-3.5 rounded-[3px]"
+                    className="h-3.5 w-3.5 rounded-mark"
                     style={{ background: tint(habit.color, INTENSITY_ALPHA[level]) }}
                   />
                 ))}
@@ -218,21 +268,20 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
                       cell.state === 'future' ? (
                         <span
                           key={cell.key}
-                          className="aspect-square w-full rounded-[4px]"
-                          style={{ background: cellColor(habit, cell) }}
+                          className="aspect-square w-full rounded-mark"
                         />
                       ) : (
                         <button
                           key={cell.key}
                           onClick={() => handleCellTap(cell.date)}
-                          aria-label={`${cell.state === 'filled' ? 'Modifier' : 'Compléter'} le ${format(
+                          aria-label={`${cell.state === 'done' ? 'Modifier' : 'Compléter'} le ${format(
                             parseISO(cell.date),
                             'd MMMM yyyy',
                             { locale: fr },
-                          )}`}
-                          title={format(parseISO(cell.date), 'EEE d MMM yyyy', { locale: fr })}
-                          className="aspect-square w-full rounded-[4px] hover:ring-2 hover:ring-ink"
-                          style={{ background: cellColor(habit, cell) }}
+                          )} : ${DAY_STATE_LABELS[cell.state]}`}
+                          title={`${format(parseISO(cell.date), 'EEE d MMM yyyy', { locale: fr })} : ${DAY_STATE_LABELS[cell.state]}`}
+                          className="aspect-square w-full rounded-mark hover:outline-2 hover:outline-ink"
+                          style={cellStyle(habit, cell)}
                         />
                       ),
                     )}
@@ -241,9 +290,12 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
               </div>
             </div>
           </div>
-          <p className="mt-3 text-sm text-muted">
-            Choisis un jour pour corriger un oubli : la série se recalcule aussitôt.
-          </p>
+          <div className="mt-4 flex flex-col gap-3">
+            <DayLegend habit={habit} states={states} />
+            <p className="text-sm text-muted">
+              Choisis un jour pour corriger un oubli ou le passer : la série se recalcule aussitôt.
+            </p>
+          </div>
         </div>
       </div>
 
@@ -252,6 +304,11 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
           habit={habit}
           todayLog={logs.find((l) => l.date === sheetFor)}
           forDate={parseISO(sheetFor)}
+          day={{
+            state: dayStates(habit, logsByDate(logs), today, stats.frozenDays)(parseISO(sheetFor)),
+            streak: stats.current,
+            onChoose: (choice) => setDay(habit.id, parseISO(sheetFor), choice),
+          }}
           actions={{
             addQuantityValue: (amount, note) =>
               addQuantityValue(habit.id, parseISO(sheetFor), amount, note),
@@ -269,17 +326,30 @@ export function HabitDetail({ habit, onBack, onEdit }: HabitDetailProps) {
           onClose={() => setSheetFor(null)}
         />
       )}
+
+      {choosingPause && (
+        <PauseSheet
+          habit={habit}
+          today={today}
+          onPick={(days) => {
+            setChoosingPause(false);
+            void pauseHabit(habit.id, days);
+          }}
+          onClose={() => setChoosingPause(false)}
+        />
+      )}
     </div>
   );
 }
 
-function Stat({ value, label, main }: { value: number; label: string; main?: boolean }) {
+function Stat({ value, of, label, main }: { value: number; of?: number; label: string; main?: boolean }) {
   return (
     <div className={main ? 'mr-auto' : ''}>
       <div
-        className={`font-extrabold leading-none tracking-tighter ${main ? 'text-7xl' : 'text-3xl'}`}
+        className={`font-extrabold leading-none tracking-tighter whitespace-nowrap ${main ? (of === undefined ? 'text-7xl' : 'text-6xl') : 'text-3xl'}`}
       >
         {value}
+        {of !== undefined && <span className="ml-2 text-xl font-bold tracking-tight">sur {of}</span>}
       </div>
       <div className="mt-1 text-sm font-medium">{label}</div>
     </div>

@@ -3,13 +3,16 @@ import type { Challenge, Habit, HabitLog } from '../../db/types.ts';
 import { useAllChallenges, createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
 import { useActiveHabits, useAllHabits } from '../../hooks/useHabits.ts';
 import { useToday } from '../../hooks/useToday.ts';
+import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import {
   challengeProgress,
+  challengeRoom,
   sortChallenges,
   monthLabel,
   currentMonth,
   type ChallengeStatus,
 } from '../../lib/challenges.ts';
+import { plural } from '../../lib/tracking.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import {
@@ -94,7 +97,7 @@ export function ChallengeSection({ logsByHabit }: ChallengeSectionProps) {
         <span>Nouveau défi</span>
       </button>
 
-      {formOpen && <ChallengeForm onClose={() => setFormOpen(false)} />}
+      {formOpen && <ChallengeForm logsByHabit={logsByHabit} onClose={() => setFormOpen(false)} />}
     </section>
   );
 }
@@ -118,7 +121,7 @@ function ChallengeCard({
         {habit && <HabitTile habit={habit} />}
         <div className="min-w-0 flex-1">
           <h3 className="text-base font-bold leading-snug text-ink">
-            {challenge.targetDays} jours de {habitName}
+            {plural(challenge.targetDays, 'jour')} de {habitName}
           </h3>
           <div className="mt-0.5 text-sm text-muted first-letter:uppercase">
             {monthLabel(challenge.month)}
@@ -138,10 +141,10 @@ function ChallengeCard({
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 text-sm text-muted">
         <span className="font-semibold text-ink">
-          {progress.done} / {progress.target} jours
+          {progress.done} / {plural(progress.target, 'jour')}
         </span>
         <span className="flex gap-x-3">
-          {progress.status === 'ongoing' && <span>{progress.daysLeft} j restants</span>}
+          {progress.status === 'ongoing' && <span>{progress.daysLeft} j {progress.daysLeft < 2 ? 'restant' : 'restants'}</span>}
           <span className={`font-semibold ${STATUS_CLASS[progress.status]}`}>
             {STATUS_LABEL[progress.status]}
           </span>
@@ -151,7 +154,7 @@ function ChallengeCard({
       {confirmDelete && (
         <ConfirmDialog
           title="Supprimer ce défi ?"
-          message={`« ${challenge.targetDays} jours de ${habitName} » (${monthLabel(challenge.month)}) sera définitivement supprimé. Tes check-ins, eux, ne sont pas touchés.`}
+          message={`« ${plural(challenge.targetDays, 'jour')} de ${habitName} » (${monthLabel(challenge.month)}) sera définitivement supprimé. Tes check-ins, eux, ne sont pas touchés.`}
           confirmLabel="Supprimer"
           destructive
           onConfirm={() => {
@@ -165,15 +168,31 @@ function ChallengeCard({
   );
 }
 
-function ChallengeForm({ onClose }: { onClose: () => void }) {
+function ChallengeForm({
+  logsByHabit,
+  onClose,
+}: {
+  logsByHabit: Map<string, HabitLog[]>;
+  onClose: () => void;
+}) {
   const habits = useActiveHabits();
   const today = useToday();
   const [habitId, setHabitId] = useState('');
   const [month, setMonth] = useState(() => currentMonth(today));
   const [targetDays, setTargetDays] = useState('20');
+  const [firstMonth] = useState(month);
+
+  useUnsavedGuard(habitId !== '' || month !== firstMonth || targetDays.trim() !== '20');
+  const close = () => leave(onClose);
 
   const target = Number(targetDays);
   const valid = habitId !== '' && /^\d{4}-\d{2}$/.test(month) && Number.isInteger(target) && target >= 1 && target <= 31;
+
+  const habit = habits?.find((h) => h.id === habitId);
+  const room =
+    habit && /^\d{4}-\d{2}$/.test(month)
+      ? challengeRoom(habit, logsByHabit.get(habitId) ?? [], month, today)
+      : null;
 
   async function handleCreate() {
     if (!valid) return;
@@ -182,7 +201,7 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Sheet labelledBy="defi-titre" onClose={onClose}>
+    <Sheet labelledBy="defi-titre" onClose={close}>
       <h2 id="defi-titre" className="mb-5 text-xl font-extrabold tracking-tight text-ink">
         Nouveau défi mensuel
       </h2>
@@ -220,15 +239,28 @@ function ChallengeForm({ onClose }: { onClose: () => void }) {
               inputMode="numeric"
               value={targetDays}
               onChange={(e) => setTargetDays(e.target.value)}
-              placeholder="20"
               className={inputClass}
             />
           </Field>
         </div>
+
+        {/* Un défi lancé en cours de mois peut être perdu d'avance : on le dit avant. */}
+        {room && (
+          <p role="status" className="-mt-2 text-sm text-muted">
+            {room.done > 0 && `Déjà ${plural(room.done, 'jour')} ce mois-là. `}
+            {target > room.done + room.left ? (
+              <span className="font-semibold text-danger">
+                {plural(room.done + room.left, 'jour')} au maximum : cette cible n’est plus possible.
+              </span>
+            ) : (
+              `Encore ${plural(room.left, 'jour')} pour le tenir.`
+            )}
+          </p>
+        )}
       </div>
 
       <div className="mt-6 flex gap-2">
-        <button onClick={onClose} className={`${secondaryButton} flex-1`}>
+        <button onClick={close} className={`${secondaryButton} flex-1`}>
           Annuler
         </button>
         <button

@@ -2,7 +2,14 @@ import { useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, PrivateJournalEntry } from '../../db/types.ts';
-import { usePrivateJournal, addJournalEntry, deleteJournalEntry } from '../../hooks/usePrivateJournal.ts';
+import {
+  usePrivateJournal,
+  addJournalEntry,
+  deleteJournalEntry,
+  restoreJournalEntry,
+} from '../../hooks/usePrivateJournal.ts';
+import { useUndoDelete } from '../../hooks/useNotice.ts';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { useVault } from '../../hooks/useVault.tsx';
 import { EmptyState, IconButton, inputClass, pageWidth, primaryButton } from '../ui/kit.tsx';
 
@@ -16,6 +23,12 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
   const entries = usePrivateJournal();
   const [text, setText] = useState('');
   const [linkedHabitId, setLinkedHabitId] = useState('');
+
+  useUnsavedGuard(text.trim() !== '');
+  // Ici et non dans la carte : elle disparaît avec sa note, et le message avec elle.
+  const remove = useUndoDelete(deleteJournalEntry, restoreJournalEntry, (n) =>
+    n > 1 ? `${n} notes supprimées.` : 'Note supprimée.',
+  );
 
   async function handleAdd() {
     if (!key || !text.trim()) return;
@@ -65,14 +78,24 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
       ) : entries.length === 0 ? (
         <EmptyState>Aucune note pour l'instant.</EmptyState>
       ) : (
-        entries.map((entry) => <JournalEntryCard key={entry.id} entry={entry} habits={habits} />)
+        entries.map((entry) => (
+          <JournalEntryCard key={entry.id} entry={entry} habits={habits} onDelete={() => void remove(entry.id)} />
+        ))
       )}
       </div>
     </div>
   );
 }
 
-function JournalEntryCard({ entry, habits }: { entry: PrivateJournalEntry; habits: Habit[] }) {
+function JournalEntryCard({
+  entry,
+  habits,
+  onDelete,
+}: {
+  entry: PrivateJournalEntry;
+  habits: Habit[];
+  onDelete: () => void;
+}) {
   const linkedHabit = entry.habitId ? habits.find((h) => h.id === entry.habitId) : undefined;
   return (
     <div className="rounded-card bg-surface p-4">
@@ -84,7 +107,7 @@ function JournalEntryCard({ entry, habits }: { entry: PrivateJournalEntry; habit
         <IconButton
           icon="trash"
           label="Supprimer"
-          onClick={() => void deleteJournalEntry(entry.id)}
+          onClick={onDelete}
           className="-mr-2 text-faint hover:text-danger"
         />
       </div>

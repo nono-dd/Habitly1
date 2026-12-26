@@ -53,6 +53,15 @@ export function isValidBirthDate(value: string, ref: Date): boolean {
   return differenceInYears(startOfDay(ref), startOfDay(parsed)) <= MAX_AGE_YEARS;
 }
 
+/** Nombre signé (point de départ d'un objectif, relevé) : zéro et le négatif sont
+ *  légitimes (un solde, une dette), on ne borne que la grandeur. `null` si rien n'est
+ *  écrit : `Number('')` vaut 0, et un champ vide passerait pour un zéro. */
+export function parseSignedNumber(raw: string): number | null {
+  const text = raw.replace(/\s/g, '').replace(',', '.');
+  const n = Number(text);
+  return text !== '' && Number.isFinite(n) && Math.abs(n) <= MAX_QUANTITY_VALUE ? n : null;
+}
+
 /** Parse une saisie quantitative (virgule ou point) et la borne : `null` si ce
  *  n'est pas un nombre fini strictement positif ≤ MAX_QUANTITY_VALUE.
  *  `allowZero` : pour CORRIGER un total, 0 est légitime (« je n'ai rien fait »). */

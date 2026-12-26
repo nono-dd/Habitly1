@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { LineChart, Line, XAxis, YAxis, ReferenceLine, ResponsiveContainer, CartesianGrid } from 'recharts';
-import type { Goal, GoalPriority, GoalStatus, Milestone, Habit, HabitLog } from '../../db/types.ts';
+import type { Goal, GoalPriority, GoalStatus, Milestone, Habit, HabitLog, Measurement } from '../../db/types.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useLogsOfHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
@@ -12,13 +12,24 @@ import {
   toggleMilestone,
   reorderMilestone,
   deleteMilestone,
+  restoreMilestone,
 } from '../../hooks/useMilestones.ts';
-import { useMeasurementsForGoal, addMeasurement } from '../../hooks/useMeasurements.ts';
+import { useMeasurementsForGoal } from '../../hooks/useMeasurements.ts';
+import { showNotice, useUndoDelete } from '../../hooks/useNotice.ts';
 import { useReviewsForGoal } from '../../hooks/useGoalReviews.ts';
 import { useGoal, setGoalStatus } from '../../hooks/useGoals.ts';
-import { goalProgress, daysRemaining, nextMilestone, qualitativeWeeklySeries } from '../../lib/goals.ts';
-import { getCurrentStreak } from '../../lib/streaks.ts';
-import { MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
+import {
+  describeForecast,
+  goalFacts,
+  goalForecast,
+  goalProgress,
+  daysRemaining,
+  nextMilestone,
+  qualitativeWeeklySeries,
+  sortMeasurements,
+} from '../../lib/goals.ts';
+import { describeRecord, getCurrentStreak, recentRecord, streakUnit } from '../../lib/streaks.ts';
+import { formatNumber, formatPct, plural, unitFor } from '../../lib/tracking.ts';
 import { Icon } from '../ui/Icon.tsx';
 import {
   BackHeader,
@@ -31,6 +42,7 @@ import {
   secondaryButton,
 } from '../ui/kit.tsx';
 import { GoalReviewSheet } from './GoalReviewSheet.tsx';
+import { MeasurementSection } from './MeasurementSection.tsx';
 
 interface GoalDetailScreenProps {
   goal: Goal;
@@ -40,6 +52,14 @@ interface GoalDetailScreenProps {
 
 const PRIORITY_LABEL: Record<GoalPriority, string> = { low: 'basse', medium: 'moyenne', high: 'haute' };
 const STATUS_LABEL: Record<GoalStatus, string> = { active: 'Actif', completed: 'Terminé', abandoned: 'Abandonné' };
+
+const STATUS_NOTICE: Record<GoalStatus, string> = {
+  active: 'Objectif rouvert',
+  completed: 'Objectif terminé',
+  abandoned: 'Objectif abandonné',
+};
+
+const longDate = (day: string) => format(parseISO(day), 'do MMMM yyyy', { locale: fr });
 
 /** Fiche + tableau de bord fusionnés (périmètre v1). */
 export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailScreenProps) {
@@ -60,15 +80,37 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
      relire tout l'historique de toutes les habitudes pour n'en garder qu'une. */
   const habitLogs = useLogsOfHabit(tracking.type === 'QUALITATIVE' ? tracking.habitId : undefined) ?? [];
 
-  const pct = goalProgress(goal, {
+  const context = {
     milestones: milestones ?? [],
     measurements: measurements ?? [],
     habit: linkedHabit,
     habitLogs,
     today,
-  });
+  };
+  const pct = goalProgress(goal, context);
+  const facts = goalFacts(goal, context);
+  const forecast =
+    goal.status === 'active' && tracking.type === 'QUANTITATIVE'
+      ? goalForecast(tracking, measurements ?? [], today)
+      : null;
   const remaining = daysRemaining(goal, today);
   const overdue = remaining < 0 && goal.status === 'active';
+  const days = Math.abs(remaining) < 2 ? 'Jour' : 'Jours';
+
+  /** Sans confirmation : le message permet de revenir en arrière, le bouton du bas aussi. */
+  async function changeStatus(status: GoalStatus) {
+    const before = goal.status;
+    await setGoalStatus(goal.id, status);
+    // Le message suit l'utilisateur sur les autres écrans : il dit de quel objectif il parle.
+    showNotice({
+      message: `${STATUS_NOTICE[status]} : ${goal.title}`,
+      action: { label: 'Annuler', run: () => setGoalStatus(goal.id, before) },
+      seconds: 10,
+    });
+  }
+
+  const streak = linkedHabit ? getCurrentStreak(linkedHabit, habitLogs, today) : 0;
+  const record = linkedHabit && streak === 0 ? recentRecord(linkedHabit, habitLogs, today) : null;
   const upcoming = goal.tracking.type === 'MILESTONES' ? nextMilestone(milestones ?? []) : undefined;
 
   return (
@@ -86,34 +128,53 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
           <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-ink">{goal.title}</h1>
           <div className="mt-1 flex flex-wrap gap-x-3 text-base text-muted">
             <span>{STATUS_LABEL[goal.status]}</span>
-            <span>Priorité {PRIORITY_LABEL[goal.priority]}</span>
+            {goal.priority !== 'medium' && <span>Priorité {PRIORITY_LABEL[goal.priority]}</span>}
           </div>
           {goal.description && <p className="mt-3 text-base text-ink">{goal.description}</p>}
 
           <div className="mt-6 flex items-end justify-between gap-4">
             <div>
-              <div className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">{pct}%</div>
-              <div className="mt-2 text-sm text-muted">Progression</div>
-            </div>
-            <div className="text-right">
-              <div
-                className={`text-3xl font-extrabold leading-none tracking-tighter ${
-                  overdue ? 'text-danger' : 'text-ink'
-                }`}
-              >
-                {Math.abs(remaining)}
+              <div className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">{formatPct(pct)}</div>
+              {/* Lié à une habitude, c'est ce qui a été tenu jusqu'ici, pas un chemin parcouru. */}
+              <div className="mt-2 text-sm text-muted">
+                {tracking.type === 'QUALITATIVE' ? 'Tenu jusqu’ici' : 'Progression'}
               </div>
-              <div className="mt-1 text-sm text-muted">{overdue ? 'Jours de retard' : 'Jours restants'}</div>
             </div>
+            {goal.status === 'active' ? (
+              <div className="text-right">
+                <div
+                  className={`text-3xl font-extrabold leading-none tracking-tighter ${
+                    overdue ? 'text-danger' : 'text-ink'
+                  }`}
+                >
+                  {Math.abs(remaining)}
+                </div>
+                <div className="mt-1 text-sm text-muted">
+                  {overdue ? `${days} de retard` : days === 'Jour' ? 'Jour restant' : 'Jours restants'}
+                </div>
+              </div>
+            ) : (
+              // Terminé ou abandonné : plus rien ne court, seule la date reste vraie.
+              <div className="text-right text-sm text-muted">
+                Échéance
+                <div className="text-base font-semibold text-ink">{longDate(goal.targetDate)}</div>
+              </div>
+            )}
           </div>
           <div className="mt-4">
             <ProgressBar pct={pct} {...(linkedHabit ? { color: linkedHabit.color } : {})} />
           </div>
-          {upcoming && (
-            <p className="mt-3 text-base text-muted">
-              Prochaine étape : <span className="font-semibold text-ink">{upcoming.title}</span>
-            </p>
-          )}
+          <div className="mt-3 flex flex-col gap-1 text-base text-muted">
+            {facts && <p className="font-semibold text-ink">{facts}</p>}
+            {upcoming && (
+              <p>
+                Prochaine étape : <span className="font-semibold text-ink">{upcoming.title}</span>
+              </p>
+            )}
+            {goal.status === 'active' && <p>Échéance : {longDate(goal.targetDate)}</p>}
+            {/* La date promise et celle que les relevés laissent prévoir sont deux choses. */}
+            {forecast && <p>Au rythme de tes relevés : {describeForecast(forecast)}</p>}
+          </div>
         </section>
 
         <div className="flex min-w-0 flex-col gap-3 md:gap-4 xl:col-start-2 xl:row-span-2 xl:row-start-1">
@@ -125,7 +186,11 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
         {goal.tracking.type === 'MILESTONES' && <MilestonesSection goalId={goal.id} milestones={milestones ?? []} />}
 
         {goal.tracking.type === 'QUANTITATIVE' && (
-          <MeasurementSection goalId={goal.id} unit={goal.tracking.unit} />
+          <MeasurementSection
+            goalId={goal.id}
+            unit={goal.tracking.unit}
+            measurements={measurements ?? []}
+          />
         )}
 
         {goal.tracking.type === 'QUALITATIVE' && (
@@ -137,7 +202,11 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
                 <div className="min-w-0">
                   <div className="text-base font-semibold text-ink">{linkedHabit.name}</div>
                   <div className="mt-0.5 text-sm text-muted">
-                    Série actuelle : {getCurrentStreak(linkedHabit, habitLogs, today)} j
+                    {streak > 0
+                      ? `Série actuelle : ${streak} ${streakUnit(linkedHabit, streak)}`
+                      : record
+                        ? describeRecord(linkedHabit, record)
+                        : 'Pas encore de série'}
                   </div>
                 </div>
               </div>
@@ -165,7 +234,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
                   </div>
                   <p className="mt-0.5 text-base text-ink">{r.note}</p>
                   {r.newTargetDate && (
-                    <div className="mt-1 text-sm font-semibold text-ink">Nouvelle date cible : {r.newTargetDate}</div>
+                    <div className="mt-1 text-sm font-semibold text-ink">Nouvelle date cible : {longDate(r.newTargetDate)}</div>
                   )}
                 </div>
               ))}
@@ -174,26 +243,41 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
         </div>
         </div>
 
-        {goal.status === 'active' && (
+        {goal.status === 'active' ? (
           <div className="flex gap-2">
             <button
-              onClick={() => void setGoalStatus(goal.id, 'completed')}
-              className={`${primaryButton} flex-1`}
+              onClick={() => void changeStatus('completed')}
+              className={`${primaryButton} flex-1 whitespace-nowrap !px-3`}
             >
               Marquer terminé
             </button>
             <button
-              onClick={() => void setGoalStatus(goal.id, 'abandoned')}
-              className={`${secondaryButton} flex-1`}
+              onClick={() => void changeStatus('abandoned')}
+              className={`${secondaryButton} flex-1 whitespace-nowrap !px-3`}
             >
               Abandonner
             </button>
           </div>
+        ) : (
+          <button onClick={() => void changeStatus('active')} className={secondaryButton}>
+            Rouvrir l’objectif
+          </button>
         )}
       </div>
 
       {reviewOpen && (
-        <GoalReviewSheet goalId={goal.id} currentTargetDate={goal.targetDate} onClose={() => setReviewOpen(false)} />
+        <GoalReviewSheet
+          goalId={goal.id}
+          currentTargetDate={goal.targetDate}
+          state={`${formatPct(pct)}${facts ? ` : ${facts}` : ''}`}
+          remaining={
+            overdue
+              ? `en retard de ${plural(-remaining, 'jour')}`
+              : `${plural(remaining, 'jour')} ${remaining < 2 ? 'restant' : 'restants'}`
+          }
+          lastReview={reviews?.[0]}
+          onClose={() => setReviewOpen(false)}
+        />
       )}
     </div>
   );
@@ -202,15 +286,17 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
 const cardTitle = 'text-lg font-extrabold tracking-tight text-ink';
 /** Graduations : lisibles dans les deux thèmes, aux couleurs du système. */
 const tick = { fill: 'var(--color-muted)', fontSize: 12 };
+const chartMargin = { top: 8, right: 8, bottom: 0, left: 0 };
 
 function QuantitativeChart({
   tracking,
   measurements,
 }: {
   tracking: Extract<Goal['tracking'], { type: 'QUANTITATIVE' }>;
-  measurements: { date: string; value: number }[];
+  measurements: Measurement[];
 }) {
-  const data = [...measurements].sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Placés dans le temps, pas à intervalles égaux : deux mois sans relevé doivent se voir.
+  const data = sortMeasurements(measurements).map((m) => ({ time: parseISO(m.date).getTime(), value: m.value }));
   return (
     <div className="rounded-card bg-surface px-4 py-5">
       <h2 className={`${cardTitle} mb-3`}>Évolution</h2>
@@ -223,17 +309,41 @@ function QuantitativeChart({
           <p className="text-sm text-muted">Aucun relevé pour l’instant.</p>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+            <LineChart data={data} margin={chartMargin}>
               <CartesianGrid stroke="var(--color-line)" vertical={false} />
               <XAxis
-                dataKey="date"
-                tickFormatter={(d: string) => format(new Date(d), 'd MMM', { locale: fr })}
+                dataKey="time"
+                type="number"
+                scale="time"
+                domain={['dataMin', 'dataMax']}
+                ticks={[...new Set(data.map((d) => d.time))]}
+                minTickGap={16}
+                tickMargin={8}
+                tickFormatter={(time: number) => format(time, 'd MMM', { locale: fr })}
                 tick={tick}
                 axisLine={false}
                 tickLine={false}
               />
-              <YAxis tick={tick} axisLine={false} tickLine={false} width={36} />
-              <ReferenceLine y={tracking.targetValue} stroke="var(--color-control)" strokeDasharray="4 4" />
+              {/* Échelle resserrée sur les relevés et la cible : partant de zéro, 80 → 75 kg serait plat. */}
+              <YAxis
+                domain={['auto', 'auto']}
+                tickFormatter={formatNumber}
+                tick={tick}
+                axisLine={false}
+                tickLine={false}
+                width="auto"
+              />
+              <ReferenceLine
+                y={tracking.targetValue}
+                ifOverflow="extendDomain"
+                stroke="var(--color-control)"
+                strokeDasharray="4 4"
+                label={{
+                  value: `Cible ${formatNumber(tracking.targetValue)} ${unitFor(tracking.targetValue, tracking.unit)}`,
+                  position: 'insideBottomLeft',
+                  ...tick,
+                }}
+              />
               <Line type="monotone" dataKey="value" stroke="var(--color-ink)" strokeWidth={3} dot={{ r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
@@ -263,17 +373,17 @@ function QualitativeChart({
           <p className="text-sm text-muted">Pas encore de données sur cette période.</p>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+            <LineChart data={points} margin={chartMargin}>
               <CartesianGrid stroke="var(--color-line)" vertical={false} />
               <XAxis
                 dataKey="weekStart"
-                tickFormatter={(d: string) => format(new Date(d), 'd MMM', { locale: fr })}
+                tickFormatter={(d: string) => format(parseISO(d), 'd MMM', { locale: fr })}
                 tick={tick}
                 axisLine={false}
                 tickLine={false}
               />
-              <YAxis domain={[0, 100]} tick={tick} axisLine={false} tickLine={false} width={36} />
-              <Line type="monotone" dataKey="pct" stroke={habit.color} strokeWidth={3} dot={{ r: 3, fill: habit.color }} />
+              <YAxis domain={[0, 100]} tickFormatter={formatPct} tick={tick} axisLine={false} tickLine={false} width="auto" />
+              <Line type="monotone" dataKey="pct" connectNulls stroke={habit.color} strokeWidth={3} dot={{ r: 3, fill: habit.color }} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -284,6 +394,9 @@ function QualitativeChart({
 
 function MilestonesSection({ goalId, milestones }: { goalId: string; milestones: Milestone[] }) {
   const [title, setTitle] = useState('');
+  const remove = useUndoDelete(deleteMilestone, restoreMilestone, (n) =>
+    n > 1 ? `${n} étapes supprimées.` : 'Étape supprimée.',
+  );
 
   async function handleAdd() {
     if (!title.trim()) return;
@@ -307,11 +420,11 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
                 className="flex h-11 w-11 shrink-0 items-center justify-center"
               >
                 {m.done ? (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-ink text-frame">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-inner bg-ink text-frame">
                     <Icon name="check" size={16} stroke={3} />
                   </span>
                 ) : (
-                  <span className="block h-7 w-7 rounded-[8px] border-2 border-control bg-surface" />
+                  <span className="block h-7 w-7 rounded-inner border-2 border-control bg-surface" />
                 )}
               </button>
               <span className={`min-w-0 flex-1 text-base ${m.done ? 'text-muted line-through' : 'text-ink'}`}>
@@ -335,7 +448,7 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
                   <Icon name="chevronDown" size={18} />
                 </button>
                 <button
-                  onClick={() => void deleteMilestone(m.id)}
+                  onClick={() => void remove(m.id)}
                   aria-label="Supprimer"
                   className="flex h-10 w-8 items-center justify-center text-muted hover:text-ink"
                 >
@@ -364,56 +477,6 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
           Ajouter
         </button>
       </div>
-    </div>
-  );
-}
-
-function MeasurementSection({ goalId, unit }: { goalId: string; unit: string }) {
-  const [value, setValue] = useState('');
-  const [note, setNote] = useState('');
-  const valueNum = Number(value.replace(',', '.'));
-  // Contrairement à `parseQuantity` : 0 et le négatif sont légitimes ici (poids,
-  // solde d'une dette…), cf. GoalForm — on ne borne que la magnitude, pas le signe.
-  const valid = Number.isFinite(valueNum) && Math.abs(valueNum) <= MAX_QUANTITY_VALUE;
-
-  async function handleAdd() {
-    if (!valid) return;
-    await addMeasurement(goalId, new Date(), valueNum, note.trim() || undefined);
-    setValue('');
-    setNote('');
-  }
-
-  return (
-    <div className="rounded-card bg-surface p-4">
-      <h2 className={`${cardTitle} mb-3`}>Ajouter un relevé</h2>
-      <div className="flex gap-2">
-        <input
-          inputMode="decimal"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder={`Valeur (${unit})`}
-          className={`${inputClass} flex-1`}
-        />
-        <button
-          onClick={() => void handleAdd()}
-          disabled={!valid}
-          className={`${primaryButton} shrink-0`}
-        >
-          Ajouter
-        </button>
-      </div>
-      {value.trim() !== '' && !valid && (
-        <p className="mt-2 text-sm text-danger">
-          Valeur entre -{MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} et{' '}
-          {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')}.
-        </p>
-      )}
-      <input
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Note (optionnel)"
-        className={`${inputClass} mt-2.5`}
-      />
     </div>
   );
 }

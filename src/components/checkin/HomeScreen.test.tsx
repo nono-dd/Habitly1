@@ -25,12 +25,15 @@ const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
 const etat = vi.hoisted(() => ({
   habits: [] as unknown[],
   logs: [] as unknown[],
+  lastBackup: '',
 }));
 // Signatures respectées : c'est ce qui donne son type à `mock.calls`, donc ce
 // qui fait échouer la compilation si un argument change de nature.
 const ecrire = vi.hoisted(() => ({
   toggleCheckin: vi.fn(async (_habitId: string, _date: Date) => {}),
   reorderHabits: vi.fn(async (_ids: string[]) => {}),
+  resumeHabit: vi.fn(async (_id: string) => {}),
+  setDay: vi.fn(async (_id: string, _date: Date, _choice: string) => {}),
 }));
 
 vi.mock('../../hooks/useHabits.ts', () => ({
@@ -39,6 +42,8 @@ vi.mock('../../hooks/useHabits.ts', () => ({
   unarchiveHabit: vi.fn(),
   deleteHabit: vi.fn(),
   reorderHabits: ecrire.reorderHabits,
+  resumeHabit: ecrire.resumeHabit,
+  setDay: ecrire.setDay,
   startTimer: vi.fn(),
   stopTimer: vi.fn(),
   cancelTimer: vi.fn(),
@@ -61,7 +66,7 @@ vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 vi.mock('../../hooks/useProfile.ts', () => ({ useProfile: () => [{ firstName: 'Test' }, vi.fn()] }));
 vi.mock('../../hooks/useBadges.ts', () => ({ useEarnedBadges: () => [] }));
 vi.mock('../../hooks/useBackup.ts', () => ({
-  getLastBackupAt: () => AUJOURD_HUI.toISOString(),
+  getLastBackupAt: () => etat.lastBackup || AUJOURD_HUI.toISOString(),
   getFirstSeenAt: () => AUJOURD_HUI.toISOString(),
 }));
 vi.mock('../../hooks/useWeeklyRecap.ts', () => ({
@@ -110,8 +115,7 @@ beforeEach(() => {
   // Testing Library.
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(HORLOGE_SYSTEME);
-  ecrire.toggleCheckin.mockClear();
-  ecrire.reorderHabits.mockClear();
+  for (const f of Object.values(ecrire)) f.mockClear();
 });
 afterEach(() => {
   cleanup();
@@ -171,12 +175,14 @@ describe('HomeScreen — check-in rétroactif (rangée des 7 jours)', () => {
     await vueDetaillee();
 
     await act(async () => {
-      screen.getByRole('button', { name: 'Compléter le 2026-08-09' }).click();
+      screen.getByRole('button', { name: 'Compléter le 2026-08-09 : Manqué' }).click();
+    });
+    await act(async () => {
+      screen.getByRole('button', { name: 'Passer ce jour' }).click();
     });
 
-    const [habitId, date] = ecrire.toggleCheckin.mock.calls[0]!;
-    expect(habitId).toBe('h1');
-    expect(date).toEqual(new Date(2026, 7, 9));
+    expect(ecrire.setDay).toHaveBeenCalledWith('h1', new Date(2026, 7, 9), 'skipped');
+    expect(ecrire.toggleCheckin).not.toHaveBeenCalled();
   });
 
   it('recalcule la série affichée — le cache ne doit pas resservir l’ancienne', async () => {
@@ -184,12 +190,17 @@ describe('HomeScreen — check-in rétroactif (rangée des 7 jours)', () => {
     // ANCIEN ne change ni le nombre de logs récents ni le plus récent d'entre
     // eux. Une signature qui ne lirait pas tout le contenu afficherait ici une
     // série périmée.
-    afficher([habit()], [log('h1', '2026-08-10'), log('h1', '2026-08-11'), log('h1', '2026-08-12')]);
+    const logs = [log('h1', '2026-08-10'), log('h1', '2026-08-11'), log('h1', '2026-08-12')];
+    afficher([habit()], logs);
     await vueDetaillee();
     expect(screen.getByText('3')).toBeTruthy(); // 3 jours de suite
 
+    // Comme si l'on revenait au 9 pour le cocher.
     await act(async () => {
-      screen.getByRole('button', { name: 'Compléter le 2026-08-09' }).click();
+      screen.getByRole('button', { name: /^Voir le dimanche 9 août/ }).click();
+    });
+    await act(async () => {
+      screen.getByRole('button', { name: 'Valider : Méditation' }).click();
     });
 
     expect(screen.getByText('4')).toBeTruthy();
@@ -294,5 +305,46 @@ describe('HomeScreen — « 3 fois par semaine »', () => {
     expect(screen.getByText('3 / 3 cette semaine')).toBeTruthy();
     expect(screen.getByText('3 fois d’affilée')).toBeTruthy();
     expect(screen.getByText(/Tout est fait/)).toBeTruthy();
+  });
+});
+
+describe('HomeScreen — habitude en pause', () => {
+  const enPause = habit({ pauses: [{ from: '2026-08-11', until: '2026-08-21' }] });
+
+  it('sort du décompte du jour, mais reste là pour être reprise', async () => {
+    afficher([enPause, habit({ id: 'h2', name: 'Lecture' })], []);
+    expect(screen.getByRole('button', { name: /^Voir le mercredi 12 août, 0 sur 1/ })).toBeTruthy();
+    expect(screen.getByText('En pause, reprise le 21 août')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Valider : Méditation' })).toBeNull();
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'Reprendre : Méditation' }).click();
+    });
+    expect(ecrire.resumeHabit).toHaveBeenCalledWith('h1');
+  });
+});
+
+describe('HomeScreen — textes et rappel de sauvegarde', () => {
+  afterEach(() => {
+    etat.lastBackup = '';
+  });
+
+  it('le rappel de sauvegarde passe avant la liste des habitudes', () => {
+    etat.lastBackup = '2026-01-01T00:00:00.000Z';
+    afficher([habit()], []);
+    const rappel = screen.getByRole('button', { name: /pense à exporter une sauvegarde/ });
+    const valider = screen.getByRole('button', { name: 'Valider : Méditation' });
+    expect(rappel.compareDocumentPosition(valider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('au téléphone, l’aide ne parle pas du clavier', () => {
+    afficher([habit(), habit({ id: 'h2', name: 'Lecture' })], []);
+    expect(screen.getByText(/Pour réorganiser/).textContent).toBe('Pour réorganiser : appui long et glisse.');
+  });
+
+  it('sans aucune habitude, ne propose pas d’en créer « une autre »', () => {
+    afficher([], []);
+    expect(screen.queryByText(/une autre/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Créer la mienne' })).toBeTruthy();
   });
 });

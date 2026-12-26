@@ -53,6 +53,15 @@ export interface PastFrequency {
   until: string;
 }
 
+/** Période où rien n'est attendu (cf. lib/pauses). Un jour passé en est une d'une
+ *  seule journée. */
+export interface Pause {
+  /** Premier jour en pause (yyyy-MM-dd). */
+  from: string;
+  /** Jour de reprise, donc NON compris dans la pause. Absent = sans date de fin. */
+  until?: string;
+}
+
 export interface Habit {
   id: string;
   name: string;
@@ -69,6 +78,8 @@ export interface Habit {
    * `HabitLog.target`, côté calendrier. Absent si la fréquence n'a jamais changé.
    */
   frequencyHistory?: PastFrequency[];
+  /** Jours passés et pauses, triés et sans chevauchement. */
+  pauses?: Pause[];
   tracking: TrackingType;
   /** ISO 8601 (`new Date().toISOString()`). */
   createdAt: string;

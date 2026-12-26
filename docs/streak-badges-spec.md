@@ -16,12 +16,14 @@ attendus.
 function expectedDays(habit: Habit, byDate: Map<string, HabitLog>) {
   return (date: Date) => {
     const frequency = frequencyInForceOn(date, habit); // cf. ci-dessous
-    if (frequency.type === "DAILY") return true;
-    if (frequency.type === "SPECIFIC_DAYS") return frequency.days.includes(getDay(date));
+    const done = isDayComplete(habit, byDate.get(date));
+    if (frequency.type !== "TIMES_PER_WEEK")
+      return isDueOn(frequency, date) && (done || !isPaused(date, habit));
     // TIMES_PER_WEEK : séances encore dues au matin de ce jour
     const missing = frequency.times - completeDaysSinceMonday(date);
     if (missing <= 0) return false;                  // semaine tenue : bonus
-    if (isDayComplete(habit, byDate.get(date))) return true;
+    if (done) return true;
+    if (weekHasPause(date, habit)) return false;     // cf. « Jours passés et pauses »
     if (weekStartedMidway(date)) return false;       // création, changement de rythme
     return missing > daysLeftAfter(date);            // dernière chance passée
   };
@@ -42,6 +44,37 @@ Sur l'accueil, l'habitude se montre tous les jours (`isOpenDay`) mais n'entre da
 le décompte de la journée que si le jour est fait ou attendu. Les taux par jour de
 la semaine l'excluent : ses manques tombant en fin de semaine, le dimanche
 passerait à tort pour un mauvais jour.
+
+### Jours passés et pauses
+
+`Habit.pauses` est une liste de périodes `{ from, until? }` (`until` = jour de
+reprise, non compris ; absent = sans date de fin). « Passer un jour » est une pause
+d'une seule journée : il n'y a donc qu'une règle.
+
+- Un jour en pause **n'est pas attendu** : il n'ajoute rien à la série, ne la casse
+  pas et n'use aucun gel. Il sort des taux et du décompte de la journée.
+- **Fait quand même, il compte** comme n'importe quel jour fait.
+- `TIMES_PER_WEEK` : une semaine touchée par une pause ne réclame rien. Les manques y
+  tombent en fin de semaine ; les répartir sur les jours restants ferait surgir après
+  coup un oubli *avant* la pause.
+- Pas de limite au nombre de jours passés.
+- Les rappels se taisent jusqu'à la reprise.
+- L'espace privé n'a ni jour passé ni pause.
+
+### Ce qu'un jour a été
+
+`dayStates` (`lib/dayState.ts`) est la seule source de ce que montrent les vues ;
+`cellStyle` (`lib/color.ts`) en donne l'apparence. L'aplat de couleur veut dire
+« fait », et lui seul : les autres états se distinguent par leur forme.
+
+| État | Quand | Apparence |
+| --- | --- | --- |
+| fait | jour complet, prévu ou non | aplat de couleur |
+| manqué | attendu, pas fait | case vide |
+| gelé | attendu, pas fait, sauvé par un gel | case cerclée, flocon |
+| passé | prévu, mais en pause | trait |
+| rien de prévu | non attendu, ou avant la création | point |
+| à faire | attendu aujourd'hui | contour gris |
 
 **Modifier une habitude ne réécrit pas son passé.** Un jour se juge avec la règle
 en vigueur ce jour-là :
@@ -153,6 +186,20 @@ const getBestStreak = (habit: Habit, logs: HabitLog[], asOf = new Date()) =>
 compteur — `total` compte les jours **complets** (`countCompleteDays`, basé sur
 `isDayComplete`), pas simplement `logs.length` : un log `QUANTITY` sous l'objectif
 existe sans compter.
+
+### Quand aucune série n'est en cours : le relevé
+
+Une série cassée ne s'affiche jamais « 0 » : un compteur remis à zéro efface des semaines
+tenues pour un seul oubli. À sa place, `recentRecord` compte ce qui a été **fait sur les
+14 derniers jours attendus** (`RECORD_WINDOW`) : « 13 jours sur les 14 derniers prévus ».
+
+- Jours attendus au sens de `expectedDays` : pauses, repos et jours passés n'y entrent pas.
+- Un jour gelé reste un jour non fait. Le gel sauve la série, il ne remplit pas la case.
+- Aujourd'hui ne compte que s'il est fait : la journée n'est pas finie.
+- `null` si rien n'a été fait dans la fenêtre, ou s'il y a moins de 3 jours attendus.
+
+C'est de l'affichage : ni la série, ni les gels, ni les badges n'en dépendent. La valeur
+réelle reste 0 dans `scanStreaks`.
 
 ## Jours manqués avant reprise (pour le badge comeback)
 

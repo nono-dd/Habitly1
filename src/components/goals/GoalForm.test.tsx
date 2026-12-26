@@ -15,6 +15,8 @@ const etat = vi.hoisted(() => ({ habits: [] as unknown[] }));
 vi.mock('../../hooks/useHabits.ts', () => ({ useActiveHabits: () => etat.habits }));
 
 import { GoalForm } from './GoalForm.tsx';
+import { leave } from '../../hooks/useUnsavedGuard.ts';
+import { LeaveDialog } from '../ui/LeaveDialog.tsx';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
   id: 'h1',
@@ -50,13 +52,18 @@ function creer() {
 }
 const cliquer = (el: HTMLElement) => act(async () => el.click());
 const envoyer = () => cliquer(screen.getByRole('button', { name: 'Créer l’objectif' }));
+/** Ouvre (ou referme) la ligne d'un réglage. */
+const ouvrir = (label: string) => cliquer(bouton(label));
+const bouton = (label: string) => screen.getByRole('button', { name: new RegExp(`^${label}`) });
+/** Ce qu'affiche la ligne, sans l'ouvrir. */
+const ligne = (label: string) => bouton(label).textContent!.slice(label.length).trim();
 const valeur = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
 
 describe('GoalForm — création en une phrase', () => {
   it('un titre suffit : trois mois, des étapes à venir', async () => {
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), '  apprendre le piano  ');
-    expect(screen.getByTestId('objectif-resume').textContent).toBe('Pour le 12 novembre 2026');
+    expect([ligne('Échéance'), ligne('Mesure'), ligne('Priorité')]).toEqual(['12 novembre 2026', 'Des étapes', 'Moyenne']);
     await envoyer();
 
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
@@ -76,10 +83,8 @@ describe('GoalForm — création en une phrase', () => {
   it('la phrase règle l’échéance et le chiffre', async () => {
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), 'Lire 12 livres en 6 mois');
-    expect(valeur('Pour quand ?')).toBe('2027-02-12');
-    expect(screen.getByTestId('objectif-resume').textContent).toBe(
-      'Pour le 12 février 2027, de 0 à 12 livres',
-    );
+    expect(ligne('Échéance')).toBe('12 février 2027');
+    expect(ligne('Mesure')).toBe('De 0 à 12 livres');
     await envoyer();
     expect(onSubmit.mock.calls[0]![0]).toMatchObject({
       title: 'Lire 12 livres',
@@ -91,6 +96,8 @@ describe('GoalForm — création en une phrase', () => {
   it('« Perdre 5 kg » demande le départ, puis calcule la cible', async () => {
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), 'Perdre 5 kg');
+    expect(ligne('Mesure')).toBe('À compléter');
+    expect(screen.getByText(/^Il manque ton point de départ/)).toBeTruthy(); // dit sans rien ouvrir
     await envoyer();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toMatch(/^Indique d’où tu pars/);
@@ -112,19 +119,36 @@ describe('GoalForm — création en une phrase', () => {
   it('un mot rendu au titre n’est plus interprété', async () => {
     creer();
     setInput(screen.getByLabelText(PHRASE), 'Lire 12 livres en mai');
-    await cliquer(screen.getByRole('button', { name: 'Ne pas interpréter « en mai »' }));
-    expect(screen.getByText('Lire 12 livres en mai')).toBeTruthy();
-    expect(valeur('Pour quand ?')).toBe('2026-11-12');
+    await ouvrir('Échéance');
+    await cliquer(screen.getByText('Garder « en mai » dans le titre'));
+    expect(screen.getByTestId('objectif-apercu').textContent).toBe('Lire 12 livres en mai');
+    expect(ligne('Échéance')).toBe('12 novembre 2026');
   });
 
   it('un réglage à la main prime, jusqu’à ce qu’on en écrive un autre', async () => {
     creer();
     setInput(screen.getByLabelText(PHRASE), 'Lire 12 livres en mai');
+    await ouvrir('Échéance');
     await cliquer(screen.getByRole('button', { name: '1 an' }));
-    expect(valeur('Pour quand ?')).toBe('2027-08-12');
-    expect(screen.queryByRole('button', { name: 'Ne pas interpréter « en mai »' })).toBeNull();
+    expect(ligne('Échéance')).toBe('12 août 2027');
+    expect(screen.queryByText(/^Garder « en mai »/)).toBeNull();
     setInput(screen.getByLabelText(PHRASE), 'Lire 12 livres en juin');
-    expect(valeur('Pour quand ?')).toBe('2027-06-30');
+    expect(ligne('Échéance')).toBe('30 juin 2027');
+  });
+
+  it('priorité, description et début restent réglables', async () => {
+    const onSubmit = creer();
+    setInput(screen.getByLabelText(PHRASE), 'Apprendre le piano');
+    await ouvrir('Priorité');
+    await cliquer(screen.getByRole('button', { name: 'Haute' }));
+    await ouvrir('Description');
+    setInput(screen.getByLabelText('Début'), '');
+    await ouvrir('Description');
+    await envoyer(); // début vide : la ligne se rouvre sur lui
+    expect(document.activeElement).toBe(screen.getByLabelText('Début'));
+    setInput(screen.getByLabelText('Début'), '2026-08-01');
+    await envoyer();
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({ priority: 'high', startDate: '2026-08-01' });
   });
 
   it('un exemple remplit la phrase', async () => {
@@ -147,7 +171,9 @@ describe('GoalForm — ce qui manque', () => {
   it('une échéance avant le début est refusée', async () => {
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), 'Apprendre le piano');
-    setInput(screen.getByLabelText('Pour quand ?'), '2026-01-01');
+    await ouvrir('Échéance');
+    setInput(screen.getByLabelText('Date d’échéance'), '2026-01-01');
+    await ouvrir('Échéance'); // refermée : l'envoi doit la rouvrir
     await envoyer();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toBe('Choisis une date après le début (12 août 2026).');
@@ -156,9 +182,9 @@ describe('GoalForm — ce qui manque', () => {
   it('un départ vide n’est pas zéro, et viser son départ n’a pas de sens', async () => {
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), 'Rembourser mon prêt');
-    await cliquer(screen.getByRole('button', { name: 'Un chiffre' }));
+    await ouvrir('Mesure');
+    await cliquer(screen.getByRole('button', { name: 'En €' })); // proposé d'après le titre
     setInput(screen.getByLabelText('Tu vises'), '0');
-    setInput(screen.getByLabelText('De quoi ?'), '€');
     await envoyer();
     expect(onSubmit).not.toHaveBeenCalled();
     setInput(screen.getByLabelText('Tu pars de'), '0');
@@ -170,12 +196,41 @@ describe('GoalForm — ce qui manque', () => {
     });
   });
 
+  it('le titre propose l’unité, et le départ quand il est évident', async () => {
+    const onSubmit = creer();
+    setInput(screen.getByLabelText(PHRASE), 'Lire davantage de livres');
+    expect(ligne('Mesure')).toBe('Des étapes'); // proposé, pas imposé
+    await ouvrir('Mesure');
+    await cliquer(screen.getByRole('button', { name: 'En livres' }));
+    expect(valeur('Tu pars de')).toBe('0');
+    setInput(screen.getByLabelText('Tu vises'), '12');
+    await envoyer();
+    expect(onSubmit.mock.calls[0]![0].tracking).toEqual({
+      type: 'QUANTITATIVE', unit: 'livres', startValue: 0, targetValue: 12,
+    });
+  });
+
+  it('« Autre » demande l’unité, et changer d’avis rend les chiffres de la phrase', async () => {
+    const onSubmit = creer();
+    setInput(screen.getByLabelText(PHRASE), 'Lire 12 livres');
+    await ouvrir('Mesure');
+    await cliquer(screen.getByRole('button', { name: 'Autre' }));
+    await envoyer();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByLabelText('Tu comptes quoi ?'));
+    await cliquer(screen.getByRole('button', { name: 'km' }));
+    expect(valeur('Tu vises')).toBe('');
+    await cliquer(screen.getByRole('button', { name: 'En livres' }));
+    expect(ligne('Mesure')).toBe('De 0 à 12 livres');
+  });
+
   it('une habitude à lier doit être choisie', async () => {
     etat.habits = [habit()];
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), 'Méditer tous les jours pendant 3 mois');
     expect(screen.getByText(/est un rythme/)).toBeTruthy();
-    await cliquer(screen.getByRole('button', { name: 'Une habitude' }));
+    await ouvrir('Mesure');
+    await cliquer(screen.getByRole('button', { name: 'Avec une habitude' }));
     await envoyer();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toBe('Choisis l’habitude à suivre.');
@@ -190,7 +245,9 @@ describe('GoalForm — premières étapes', () => {
   it('partent avec l’objectif, sans les lignes vides', async () => {
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), 'Courir un semi-marathon');
+    await ouvrir('Mesure');
     setInput(screen.getByLabelText('Étape 2'), ' Courir 10 km ');
+    expect(ligne('Mesure')).toBe('1 étape');
     await envoyer();
     expect(onSubmit.mock.calls[0]![1]).toEqual(['Courir 10 km']);
   });
@@ -198,6 +255,7 @@ describe('GoalForm — premières étapes', () => {
   it('ne partent pas si l’objectif se mesure autrement', async () => {
     const onSubmit = creer();
     setInput(screen.getByLabelText(PHRASE), 'Courir');
+    await ouvrir('Mesure');
     setInput(screen.getByLabelText('Étape 1'), 'Courir 10 km');
     setInput(screen.getByLabelText(PHRASE), 'Courir 100 km');
     await envoyer();
@@ -223,7 +281,10 @@ describe('GoalForm — édition', () => {
     const onSubmit = vi.fn<(draft: GoalDraft, steps: string[]) => void>();
     const tracking = { type: 'QUANTITATIVE' as const, unit: 'kg', startValue: 80, targetValue: 72.5 };
     render(<GoalForm goal={{ ...goal, tracking }} onSubmit={onSubmit} onCancel={vi.fn()} />);
-    expect([valeur('Tu pars de'), valeur('Tu vises'), valeur('De quoi ?')]).toEqual(['80', '72,5', 'kg']);
+    expect(ligne('Mesure')).toBe('De 80 à 72,5 kg');
+    await ouvrir('Mesure');
+    expect([valeur('Tu pars de'), valeur('Tu vises')]).toEqual(['80', '72,5']);
+    expect(screen.getByRole('button', { name: 'En kg' }).getAttribute('aria-pressed')).toBe('true');
     setInput(screen.getByLabelText('Titre'), 'Lire 12 livres en mai');
     await cliquer(screen.getByRole('button', { name: 'Enregistrer' }));
     const { id: _id, status: _status, createdAt: _createdAt, ...champs } = goal;
@@ -249,6 +310,24 @@ describe('GoalForm — édition', () => {
       screen.getByText('Abandonner').click();
     });
     expect(onAbandon).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GoalForm — quitter sans enregistrer', () => {
+  async function demande() {
+    act(() => leave(() => {}));
+    const demandee = screen.queryByRole('alertdialog') !== null;
+    if (demandee) await cliquer(screen.getByRole('button', { name: 'Rester' }));
+    return demandee;
+  }
+
+  it('demande seulement si quelque chose a changé', async () => {
+    render(<><GoalForm onSubmit={vi.fn()} onCancel={vi.fn()} /><LeaveDialog /></>);
+    expect(await demande()).toBe(false);
+    setInput(screen.getByLabelText(PHRASE), 'Lire 12 livres');
+    expect(await demande()).toBe(true);
+    setInput(screen.getByLabelText(PHRASE), '');
+    expect(await demande()).toBe(false);
   });
 });
 

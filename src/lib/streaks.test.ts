@@ -7,8 +7,11 @@ import {
   missedExpectedDaysBeforeLastLog,
   countCompleteDays,
   expectedDays,
+  describeWeek,
   weekCount,
   FREEZE_BANK_CAP,
+  recentRecord,
+  describeRecord,
 } from './streaks.ts';
 import { logsByDate } from './tracking.ts';
 
@@ -279,6 +282,16 @@ describe('« 3 fois par semaine »', () => {
     expect(scanStreaks(changed, logs, at(20))).toMatchObject({ current: 9, freezes: 0 }); // le 19 est gelé
   });
 
+  it('une pause ne fait surgir aucun manque, ni après ni avant elle dans la semaine', () => {
+    const paused: Habit = { ...thrice, pauses: [{ from: '2026-06-10', until: '2026-06-18' }] };
+    const logs = june(1, 2, 3, 22, 23, 24); // rien les 8 et 9 : la semaine restait tenable
+    expect(expectedIn(paused, logs, 8)).toEqual([]);
+    expect(expectedIn(paused, logs, 15)).toEqual([]);
+    expect(streakAt(paused, logs, 24)).toBe(6);
+    expect(streakAt(thrice, logs, 24)).toBe(3);
+    expect(describeWeek(paused, logsByDate(logs), at(10), at(24))).toBeNull();
+  });
+
   it('compte la semaine, quantités incomplètes exclues', () => {
     const drink: Habit = { ...water, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
     const logs = [log('2026-06-08', 2), log('2026-06-09', 1), log('2026-06-14', 3), log('2026-06-15', 2)];
@@ -295,5 +308,70 @@ describe('« 3 fois par semaine »', () => {
     // Heure d'hiver dans la nuit du 24 au 25 octobre 2026, un dimanche.
     const logs = ['2026-10-23', '2026-10-24', '2026-10-25'].map((d) => log(d));
     expect(scanStreaks(thrice, logs, new Date(2026, 9, 26)).current).toBe(3);
+  });
+});
+
+describe('jours passés et pauses', () => {
+  const june = (...days: number[]) => days.map((d) => log(`2026-06-${String(d).padStart(2, '0')}`));
+  const scan = (habit: Habit, logs: HabitLog[], day = 29) => scanStreaks(habit, logs, new Date(2026, 5, day));
+
+  it('un jour passé ne compte pas et ne casse pas la série', () => {
+    const logs = june(25, 26, 28, 29);
+    expect(scan(daily, logs).current).toBe(2);
+    const skipped: Habit = { ...daily, pauses: [{ from: '2026-06-27', until: '2026-06-28' }] };
+    expect(scan(skipped, logs).current).toBe(4);
+  });
+
+  it('un jour passé n’use pas de gel', () => {
+    const logs = june(15, 16, 17, 18, 19, 20, 21, 23);
+    expect(scan(daily, logs, 23)).toMatchObject({ freezes: 0, frozenDays: ['2026-06-22'] });
+    const skipped: Habit = { ...daily, pauses: [{ from: '2026-06-22', until: '2026-06-23' }] };
+    expect(scan(skipped, logs, 23)).toMatchObject({ current: 8, freezes: 1, frozenDays: [] });
+  });
+
+  it('une séance faite pendant la pause compte quand même', () => {
+    const paused: Habit = { ...daily, pauses: [{ from: '2026-06-20' }] };
+    expect(scan(paused, june(18, 19, 25)).current).toBe(3);
+  });
+
+  it('au jour de la reprise, les manques recomptent', () => {
+    const paused: Habit = { ...daily, pauses: [{ from: '2026-06-20', until: '2026-06-27' }] };
+    expect(scan(paused, june(18, 19), 27).current).toBe(2); // grâce du jour même
+    expect(scan(paused, june(18, 19), 28).current).toBe(0);
+  });
+
+  it('une pause n’est pas un abandon pour le badge « Reprise »', () => {
+    const logs = june(10, 20);
+    expect(missedExpectedDaysBeforeLastLog(daily, logs)).toBe(9);
+    const paused: Habit = { ...daily, pauses: [{ from: '2026-06-11', until: '2026-06-20' }] };
+    expect(missedExpectedDaysBeforeLastLog(paused, logs)).toBe(0);
+  });
+});
+
+describe('recentRecord : ce qui a été tenu quand la série casse', () => {
+  const days = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => log(`2026-06-${String(from + i).padStart(2, '0')}`));
+
+  it('un oubli hier ne pèse qu’un jour, et aujourd’hui n’est pas encore manqué', () => {
+    const record = recentRecord(daily, days(10, 27))!; // le 28 est manqué, le 29 est aujourd'hui
+    expect(record).toEqual({ done: 13, expected: 14 });
+    expect(describeRecord(daily, record)).toBe('13 jours sur les 14 derniers prévus');
+  });
+
+  it('ne compte que les jours prévus, et ceux en pause n’en sont pas', () => {
+    expect(recentRecord(mwf, [log('2026-06-15'), log('2026-06-17'), log('2026-06-22')])).toMatchObject({ done: 3 });
+    const paused: Habit = { ...daily, createdAt: '2026-06-20T08:00:00.000Z', pauses: [{ from: '2026-06-23', until: '2026-06-28' }] };
+    expect(recentRecord(paused, [log('2026-06-20'), log('2026-06-21')])).toEqual({ done: 2, expected: 4 });
+  });
+
+  it('se tait quand il n’y a rien à dire', () => {
+    expect(recentRecord(daily, [])).toBeNull();
+    const fresh: Habit = { ...daily, createdAt: '2026-06-27T08:00:00.000Z' };
+    expect(recentRecord(fresh, [log('2026-06-27')])).toBeNull(); // deux jours : trop peu
+  });
+
+  it('« N fois par semaine » se compte en fois', () => {
+    const times: Habit = { ...daily, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
+    expect(describeRecord(times, { done: 5, expected: 6 })).toBe('5 fois sur les 6 dernières prévues');
   });
 });

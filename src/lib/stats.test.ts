@@ -57,14 +57,14 @@ describe('globalTrend', () => {
     const logsByHabit = new Map<string, Map<string, HabitLog>>([
       ['a', logsByDate(['2026-06-23', '2026-06-24', '2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29'].map((d) => mkLog('a', d)))],
     ]);
-    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 100, deltaPct: 100 });
+    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 100, done: 7, expected: 7, deltaPct: 100 });
   });
 
   it('en baisse : delta négatif', () => {
     // courante (23 → 29) : 1/7 = 14 ; d'avant (16 → 22) : 7/7 = 100 → delta -86
     const days = ['2026-06-16', '2026-06-17', '2026-06-18', '2026-06-19', '2026-06-20', '2026-06-21', '2026-06-22', '2026-06-29'];
     const logsByHabit = new Map([['a', logsByDate(days.map((d) => mkLog('a', d)))]]);
-    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 14, deltaPct: -86 });
+    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 14, done: 1, expected: 7, deltaPct: -86 });
   });
 
   it('SPECIFIC_DAYS : seuls les jours attendus comptent dans les deux fenêtres', () => {
@@ -89,9 +89,9 @@ describe('weeklyCompletion', () => {
     expect(bars[1]!.pct).toBe(50);
   });
 
-  it('renvoie 0% sur une fenêtre sans aucune habitude', () => {
+  it('n’a pas de taux sur une fenêtre sans aucune habitude', () => {
     const bars = weeklyCompletion([], logs, ref, 1);
-    expect(bars[0]!.pct).toBe(0);
+    expect(bars[0]!.pct).toBeNull();
   });
 });
 
@@ -128,7 +128,7 @@ describe('jours antérieurs à la création (firstCountedDay)', () => {
   it('globalTrend : fenêtre précédente sans existence → delta null', () => {
     const logsByHabit = new Map([['r', logsByDate([mkLog('r', '2026-06-29')])]]);
     // Courante (23 → 29) : 3 jours comptés (27, 28, 29), 1 fait → 33 %.
-    expect(globalTrend([recent], logsByHabit, ref, 7)).toEqual({ pct: 33, deltaPct: null });
+    expect(globalTrend([recent], logsByHabit, ref, 7)).toEqual({ pct: 33, done: 1, expected: 3, deltaPct: null });
   });
 
   it('dailyCompletionRatio : null (pas 0) un jour où l’habitude n’existait pas', () => {
@@ -138,7 +138,7 @@ describe('jours antérieurs à la création (firstCountedDay)', () => {
   it('weeklyCompletion ne pénalise pas les semaines d’avant la création', () => {
     const monday: Habit = { ...habitA, id: 'm', createdAt: '2026-06-29T12:00:00.000Z' };
     const bars = weeklyCompletion([monday], [mkLog('m', '2026-06-29')], ref, 2);
-    expect(bars[0]!.pct).toBe(0); // S-1 : aucune existence → 0 attendu
+    expect(bars[0]!.pct).toBeNull(); // S-1 : aucune existence → rien d'attendu
     expect(bars[1]!.pct).toBe(100); // cette semaine : 1/1
   });
 

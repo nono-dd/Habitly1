@@ -8,9 +8,10 @@ import { useAllLogs, groupLogDates } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { completionRates, weeklyCompletion, dailyCompletionRatio, weekdayCompletionRates, globalTrend } from '../../lib/stats.ts';
 import { habitCorrelations, CORRELATION_WINDOW_DAYS } from '../../lib/correlations.ts';
+import { pauseOn } from '../../lib/pauses.ts';
 import { scanStreaks } from '../../lib/streaks.ts';
 import { buildMonthCalendar, type MonthDayCell } from '../../lib/heatmap.ts';
-import { isDayComplete } from '../../lib/tracking.ts';
+import { formatNumber, formatPct, isDayComplete, plural } from '../../lib/tracking.ts';
 import { WEEKDAYS_ORDERED, WEEKDAY_INITIALS, dayKey } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { HabitTile, IconButton, PageHeader, ProgressBar, Segmented, pageWidth } from '../ui/kit.tsx';
@@ -108,13 +109,15 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
   }, [habits, byHabit, ref]);
 
   const { bestDay, worstDay } = useMemo(() => {
+    // Sur sept jours, chaque jour de la semaine n'est passé qu'une fois : ce n'est pas une habitude.
+    if (period === 7) return { bestDay: undefined, worstDay: undefined };
     const withData = weekdayRates?.filter((w) => w.sampleSize > 0) ?? [];
     if (withData.length === 0) return { bestDay: undefined, worstDay: undefined };
-    return {
-      bestDay: withData.reduce((a, b) => (b.pct > a.pct ? b : a)),
-      worstDay: withData.reduce((a, b) => (b.pct < a.pct ? b : a)),
-    };
-  }, [weekdayRates]);
+    const bestDay = withData.reduce((a, b) => (b.pct > a.pct ? b : a));
+    const worstDay = withData.reduce((a, b) => (b.pct < a.pct ? b : a));
+    // Tous à égalité (rien de coché, ou tout) : aucun jour n'est meilleur qu'un autre.
+    return bestDay.pct > worstDay.pct ? { bestDay, worstDay } : { bestDay: undefined, worstDay: undefined };
+  }, [weekdayRates, period]);
 
   return (
     <div>
@@ -130,18 +133,21 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
           <section>
             <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
               <span className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">
-                {trend.pct}%
+                {formatPct(trend.pct)}
               </span>
               {trend.deltaPct !== null && trend.deltaPct !== 0 && (
                 <span className="text-base text-muted">
-                  {Math.abs(trend.deltaPct)} points de {trend.deltaPct > 0 ? 'plus' : 'moins'} que les{' '}
+                  {plural(Math.abs(trend.deltaPct), 'point')} de {trend.deltaPct > 0 ? 'plus' : 'moins'} que les{' '}
                   {period} jours d’avant
                 </span>
               )}
             </div>
+            <p className="mt-3 text-base text-muted">
+              Fait {formatNumber(trend.done)} fois sur {formatNumber(trend.expected)} prévues, toutes habitudes confondues.
+            </p>
             {bestDay && (
-              <p className="mt-3 text-base text-muted">
-                Ton meilleur jour est le <span className="font-semibold text-ink">{dayName(bestDay.weekday)}</span>
+              <p className="mt-1 text-base text-muted">
+                Ton meilleur jour a été le <span className="font-semibold text-ink">{dayName(bestDay.weekday)}</span>
                 {worstDay && worstDay.weekday !== bestDay.weekday && (
                   <>
                     , le plus dur le <span className="font-semibold text-ink">{dayName(worstDay.weekday)}</span>
@@ -162,7 +168,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
         )}
         </div>
 
-        <Card title="Par habitude" hint="Part des jours prévus qui ont été tenus">
+        <Card title="Par habitude" hint={`Tenu sur prévu, comparé aux ${period} jours d’avant`}>
           {!rates ? (
             <p className="text-sm text-muted">Chargement…</p>
           ) : rates.length === 0 ? (
@@ -176,17 +182,23 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
                   <div key={r.habit.id}>
                     <div className="mb-1.5 flex items-baseline gap-2 text-sm">
                       <span className="min-w-0 flex-1 font-semibold text-ink">{r.habit.name}</span>
-                      {delta !== 0 && (
-                        <span className="shrink-0 text-muted" title={`par rapport aux ${period} jours d’avant`}>
-                          {delta > 0 ? '+' : '−'}
-                          {Math.abs(delta)}
-                        </span>
-                      )}
                       <span className="min-w-11 shrink-0 text-right font-extrabold text-ink">
-                        {r.pct === null ? <span className="font-medium text-muted">À venir</span> : `${r.pct}%`}
+                        {r.pct === null ? <span className="font-medium text-muted">{pauseOn(r.habit, dayKey(ref)) ? 'En pause' : 'À venir'}</span> : formatPct(r.pct)}
                       </span>
                     </div>
                     <ProgressBar pct={r.pct ?? 0} color={r.habit.color} />
+                    {r.expected > 0 && (
+                      <div className="mt-1.5 flex justify-between gap-3 text-sm text-muted">
+                        <span>
+                          {r.done} sur {r.expected}
+                        </span>
+                        {delta !== 0 && (
+                          <span>
+                            {plural(Math.abs(delta), 'point')} de {delta > 0 ? 'plus' : 'moins'}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -230,6 +242,18 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
                   ))}
                 </div>
               ))}
+              <div className="mt-2 flex items-center justify-center gap-1 text-xs text-muted">
+                <span className="mr-1">Rien de tenu</span>
+                {[0, 25, 50, 75, 100].map((ratio) => (
+                  <span
+                    key={ratio}
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 rounded-mark"
+                    style={{ background: monthShade(ratio) }}
+                  />
+                ))}
+                <span className="ml-1">Tout tenu</span>
+              </div>
             </div>
           )}
         </Card>
@@ -239,8 +263,8 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
         <Card
           title="Par jour de la semaine"
           {...(habits?.some((h) => h.frequency.type === 'TIMES_PER_WEEK')
-            ? { hint: 'Seulement les habitudes à jours fixes' }
-            : {})}
+            ? { hint: 'En %, seulement les habitudes à jours fixes' }
+            : { hint: 'En % de ce qui était prévu' })}
         >
           {!weekdayRates ? (
             <p className="text-sm text-muted">Chargement…</p>
@@ -251,7 +275,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
           )}
         </Card>
 
-        <Card title="Semaine après semaine" hint="S est la semaine en cours">
+        <Card title="Semaine après semaine" hint="En %, S est la semaine en cours">
           {weekly && <PctBars data={weekly} highlight={(_, i) => i === weekly.length - 1} />}
         </Card>
         </div>
@@ -259,7 +283,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
         {correlations && (
           <Card
             title="Elles vont ensemble"
-            hint={`Sur les ${CORRELATION_WINDOW_DAYS} derniers jours`}
+            hint={`Un lien observé sur ${CORRELATION_WINDOW_DAYS} jours, pas une cause`}
             className="md:col-span-full"
           >
             {correlations.length === 0 ? (
@@ -274,7 +298,8 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
                       <HabitTile habit={c.a} size={36} />
                       <HabitTile habit={c.b} size={36} />
                     </span>
-                    <p className="text-sm leading-snug text-ink">
+                    <div className="text-sm leading-snug text-ink">
+                    <p>
                       {c.phi > 0 ? (
                         <>
                           Quand tu fais « {c.a.name} », tu fais aussi « {c.b.name} » {c.pctWhenA} %{' '}
@@ -287,6 +312,8 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
                         </>
                       )}
                     </p>
+                    <p className="mt-0.5 text-muted">Sur {c.sample} jours où les deux étaient prévues.</p>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -345,7 +372,7 @@ function Card({
 }
 
 /** Barres en pourcentage, une seule mise en avant à l'encre. */
-function PctBars<T extends { label: string; pct: number }>({
+function PctBars<T extends { label: string; pct: number | null }>({
   data,
   highlight,
 }: {
@@ -382,13 +409,11 @@ function MonthCell({ day }: { day: MonthDayCell }) {
   const ratio = day.ratio ?? 0;
   return (
     <span
-      title={day.ratio === null ? undefined : `${day.date.getDate()} : ${day.ratio} %`}
+      title={day.ratio === null ? undefined : `${day.date.getDate()} : ${formatPct(day.ratio)}`}
       className={`flex aspect-square items-center justify-center rounded-cell text-xs font-medium ${
         ratio >= 50 ? 'text-frame' : 'text-ink'
       } ${day.isToday ? 'ring-2 ring-ink ring-offset-2 ring-offset-surface' : ''}`}
-      style={{
-        background: `color-mix(in srgb, var(--color-ink) ${inkShare(ratio)}%, var(--color-surface-2))`,
-      }}
+      style={{ background: monthShade(ratio) }}
     >
       {day.date.getDate()}
     </span>
@@ -397,6 +422,9 @@ function MonthCell({ day }: { day: MonthDayCell }) {
 
 /** « lundi », « mardi »… (le 4 janvier 1970 était un dimanche). */
 const dayName = (weekday: Weekday) => format(new Date(1970, 0, 4 + weekday), 'EEEE', { locale: fr });
+
+const monthShade = (ratio: number) =>
+  `color-mix(in srgb, var(--color-ink) ${inkShare(ratio)}%, var(--color-surface-2))`;
 
 /** Part d'encre d'une case. Le palier à 50 % saute les gris moyens, sur lesquels
  *  ni le texte clair ni le texte foncé ne se lit. */

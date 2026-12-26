@@ -13,6 +13,8 @@ import {
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../db/types.ts';
 import { dayKey } from './frequency.ts';
+import { dayStates, type DayState } from './dayState.ts';
+import { scanStreaks } from './streaks.ts';
 import { isDayComplete, trackingOf, targetOf, logsByDate } from './tracking.ts';
 
 /**
@@ -24,8 +26,8 @@ export interface HeatCell {
   key: string;
   /** Jour de la cellule (yyyy-MM-dd) — permet le check-in rétroactif au tap. */
   date: string;
-  /** 'filled' | 'empty' | 'future' — la couleur est résolue à l'affichage. */
-  state: 'filled' | 'empty' | 'future';
+  /** Ce que ce jour a été — l'apparence est résolue à l'affichage (cf. `cellStyle`). */
+  state: DayState;
   /** Intensité d'affichage seulement (0 = vide/futur, jamais utilisé pour le
    *  streak). BOOLEAN : 1 si complet. QUANTITY : paliers sur value/target. */
   level: 0 | 1 | 2 | 3 | 4;
@@ -74,9 +76,17 @@ export function cellIntensity(habit: Habit, log: HabitLog | undefined): 0 | 1 | 
   return 1;
 }
 
-/** `weeks` semaines (colonnes), 7 jours (lignes lun→dim), se terminant à `ref`. */
-export function buildYearHeatmap(habit: Habit, logs: HabitLog[], ref: Date, weeks = 53): Heatmap {
+/** `weeks` semaines (colonnes), 7 jours (lignes lun→dim), se terminant à `ref`.
+ *  `frozenDays` évite un second scan à qui a déjà lancé `scanStreaks`. */
+export function buildYearHeatmap(
+  habit: Habit,
+  logs: HabitLog[],
+  ref: Date,
+  weeks = 53,
+  frozenDays: readonly string[] = scanStreaks(habit, logs, ref).frozenDays,
+): Heatmap {
   const byDate = logsByDate(logs);
+  const stateOf = dayStates(habit, byDate, ref, frozenDays);
   const today = startOfDay(ref);
   let start = subDays(today, (weeks - 1) * 7);
   // Aligner le début sur un lundi : getDay() 0=dim..6=sam → offset vers le lundi.
@@ -90,14 +100,13 @@ export function buildYearHeatmap(habit: Habit, logs: HabitLog[], ref: Date, week
   for (let w = 0; w < weeks; w++) {
     const days: HeatCell[] = [];
     for (let d = 0; d < 7; d++) {
-      const future = cursor.getTime() > today.getTime();
       const key = dayKey(cursor);
-      const level = future ? 0 : cellIntensity(habit, byDate.get(key));
+      const state = stateOf(cursor);
       days.push({
         key: `${w}-${d}`,
         date: key,
-        state: future ? 'future' : level > 0 ? 'filled' : 'empty',
-        level,
+        state,
+        level: state === 'done' ? cellIntensity(habit, byDate.get(key)) : 0,
       });
       if (d === 0) {
         const m = cursor.getMonth();

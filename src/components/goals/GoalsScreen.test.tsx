@@ -140,7 +140,8 @@ describe('GoalsScreen — progression MILESTONES et jours restants', () => {
     const onOpenGoal = vi.fn();
     render(<GoalsScreen onOpenGoal={onOpenGoal} onCreate={vi.fn()} />);
 
-    expect(screen.getByText('50%')).toBeTruthy();
+    expect(screen.getByText('50 %')).toBeTruthy();
+    expect(screen.getByText('1 étape sur 2')).toBeTruthy();
     expect(screen.getByText('En retard de 2 j')).toBeTruthy(); // 10 août -> 12 août
 
     await act(async () => {
@@ -175,7 +176,8 @@ describe('GoalsScreen — objectif QUALITATIVE lié à une habitude', () => {
 
     render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
 
-    expect(screen.getByText('50%')).toBeTruthy(); // 6/12
+    expect(screen.getByText('50 %')).toBeTruthy(); // 6/12
+    expect(screen.getByText('6 jours sur 12 prévus')).toBeTruthy();
     expect(screen.getByText('19 j restants')).toBeTruthy(); // 31 août -> 12 août
   });
 });

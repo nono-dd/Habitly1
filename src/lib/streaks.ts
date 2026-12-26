@@ -1,6 +1,7 @@
 import { startOfDay, startOfWeek, addDays, parseISO, getISODay } from 'date-fns';
 import type { Frequency, Habit, HabitLog } from '../db/types.ts';
 import { isHabitDueOn, dayKey } from './frequency.ts';
+import { pauseOn } from './pauses.ts';
 import { isDayComplete, logsByDate } from './tracking.ts';
 
 /**
@@ -25,17 +26,29 @@ export function frequencyOn(date: Date, habit: Habit): Frequency {
   return frequencyInForce(date, habit).frequency;
 }
 
+/** Ce jour fait-il partie du rythme de l'habitude, en pause ou non ? */
+export function isScheduledDay(date: Date, habit: Habit): boolean {
+  return isHabitDueOn(frequencyOn(date, habit), date);
+}
+
+/** `dayKey` coûte cher à l'échelle d'un historique : on ne le calcule que s'il y a
+ *  une pause à chercher. */
+function isPaused(date: Date, habit: Habit): boolean {
+  return !!habit.pauses?.length && pauseOn(habit, dayKey(date)) !== undefined;
+}
+
 /** Peut-on faire l'habitude ce jour-là ? Un jour ouvert n'est pas forcément
  *  attendu : voir `expectedDays`. */
 export function isOpenDay(date: Date, habit: Habit): boolean {
-  return isHabitDueOn(frequencyOn(date, habit), date);
+  return isScheduledDay(date, habit) && !isPaused(date, habit);
 }
 
 type LogsByDate = ReadonlyMap<string, HabitLog>;
 
 const mondayOf = (date: Date) => startOfWeek(date, { weekStartsOn: 1 });
 
-/** La semaine de `date` : son lundi, et les jours complets (lundi en tête). */
+/** La semaine de `date` : son lundi, ses jours complets (lundi en tête), et si une
+ *  pause l'entame. */
 function readWeek(habit: Habit, byDate: LogsByDate | undefined, date: Date) {
   const monday = mondayOf(date);
   return {
@@ -45,8 +58,11 @@ function readWeek(habit: Habit, byDate: LogsByDate | undefined, date: Date) {
     complete: [0, 1, 2, 3, 4, 5, 6].map((i) =>
       isDayComplete(habit, byDate?.get(dayKey(addDays(monday, i)))),
     ),
+    hasPause: [0, 1, 2, 3, 4, 5, 6].some((i) => isPaused(addDays(monday, i), habit)),
   };
 }
+
+const count = (days: boolean[]) => days.filter(Boolean).length;
 
 /** Où en est la semaine de `date`, pour une habitude « N fois par semaine » ;
  *  `null` pour les autres. `done` peut dépasser `times`. */
@@ -57,10 +73,11 @@ export function weekCount(
 ): { done: number; times: number } | null {
   const frequency = frequencyOn(date, habit);
   if (frequency.type !== 'TIMES_PER_WEEK') return null;
-  return { done: readWeek(habit, byDate, date).complete.filter(Boolean).length, times: frequency.times };
+  return { done: count(readWeek(habit, byDate, date).complete), times: frequency.times };
 }
 
-/** « 2 / 3 cette semaine » ; `null` si l'habitude a des jours prévus. */
+/** « 2 / 3 cette semaine » ; `null` si l'habitude a des jours prévus, ou si elle
+ *  est en pause ce jour-là. */
 export function describeWeek(
   habit: Habit,
   byDate: LogsByDate | undefined,
@@ -68,7 +85,7 @@ export function describeWeek(
   today: Date,
 ): string | null {
   const week = weekCount(habit, byDate, date);
-  if (!week) return null;
+  if (!week || isPaused(date, habit)) return null;
   const current = dayKey(mondayOf(date)) === dayKey(mondayOf(today));
   return `${week.done} / ${week.times} cette semaine${current ? '' : '-là'}`;
 }
@@ -88,6 +105,11 @@ export function describeWeek(
  * Une semaine prise en route (création, changement de rythme) ne réclame rien :
  * demander 3 séances à une habitude née le samedi serait la condamner d'office.
  *
+ * Un jour en pause (cf. lib/pauses) n'est jamais attendu, sauf s'il est fait quand
+ * même : une séance tenue compte toujours. Une semaine « N fois » touchée par une
+ * pause ne réclame rien non plus : ses manques tombant en fin de semaine, les
+ * compter sur les jours restants ferait surgir après coup un oubli AVANT la pause.
+ *
  * `byDate` doit contenir tous les logs de l'habitude sur la période jugée.
  */
 export function expectedDays(habit: Habit, byDate: LogsByDate | undefined): (date: Date) => boolean {
@@ -98,19 +120,22 @@ export function expectedDays(habit: Habit, byDate: LogsByDate | undefined): (dat
 
   return (date) => {
     const { frequency, since } = frequencyInForce(date, habit);
-    if (frequency.type !== 'TIMES_PER_WEEK') return isHabitDueOn(frequency, date);
+    if (frequency.type !== 'TIMES_PER_WEEK') {
+      if (!isHabitDueOn(frequency, date)) return false;
+      return !isPaused(date, habit) || isDayComplete(habit, byDate?.get(dayKey(date)));
+    }
 
     const time = date.getTime();
     if (!week || time < week.start || time >= week.end) week = readWeek(habit, byDate, date);
 
     const weekday = getISODay(date); // 1 = lundi … 7 = dimanche
-    const before = week.complete.slice(0, weekday - 1).filter(Boolean).length;
-    const missing = frequency.times - before;
-    if (missing <= 0) return false; // semaine déjà tenue : le reste est du bonus
+    const before = count(week.complete.slice(0, weekday - 1));
+    if (before >= frequency.times) return false; // semaine déjà tenue : le reste est du bonus
     if (week.complete[weekday - 1]) return true;
+    if (week.hasPause) return false;
     first ??= firstCountedDay(habit, byDate?.keys());
     if ((since ?? first) > week.mondayKey) return false;
-    return missing > 7 - weekday;
+    return frequency.times - before > 7 - weekday;
   };
 }
 
@@ -254,12 +279,54 @@ export function streakUnit(habit: Habit, streak: number): string {
   return streak > 1 ? 'jours' : 'jour';
 }
 
+/** Fenêtre du relevé : assez longue pour qu'un oubli n'y pèse qu'un oubli. */
+export const RECORD_WINDOW = 14;
+
+export interface RecentRecord {
+  done: number;
+  expected: number;
+}
+
+/**
+ * Ce qui a été tenu sur les derniers jours attendus. Remplace le compteur quand la
+ * série vient de casser : « 0 » efface des semaines de travail, « 13 sur 14 » dit la
+ * même chose sans mentir. Aujourd'hui n'entre dans le compte que s'il est fait.
+ * `null` quand il n'y a pas encore de quoi parler.
+ */
+export function recentRecord(habit: Habit, logs: HabitLog[], asOf: Date = new Date()): RecentRecord | null {
+  if (logs.length === 0) return null;
+  const byDate = logsByDate(logs);
+  const isExpected = expectedDays(habit, byDate);
+  const first = firstCountedDay(habit, byDate.keys());
+  const today = startOfDay(asOf);
+
+  let done = 0;
+  let expected = 0;
+  for (let d = today; expected < RECORD_WINDOW && dayKey(d) >= first; d = addDays(d, -1)) {
+    if (!isExpected(d)) continue;
+    const complete = isDayComplete(habit, byDate.get(dayKey(d)));
+    if (!complete && d.getTime() === today.getTime()) continue;
+    expected++;
+    if (complete) done++;
+  }
+  return done > 0 && expected >= 3 ? { done, expected } : null;
+}
+
+/** « 13 jours sur les 14 derniers prévus ». */
+export function describeRecord(habit: Habit, { done, expected }: RecentRecord): string {
+  return habit.frequency.type === 'TIMES_PER_WEEK'
+    ? `${done} fois sur les ${expected} dernières prévues`
+    : `${done} ${streakUnit(habit, done)} sur les ${expected} derniers prévus`;
+}
+
 export interface HabitStats {
   current: number;
   best: number;
   total: number;
   /** Gels de série en réserve (cf. scanStreaks). */
   freezes: number;
+  /** Jours sauvés par un gel (cf. scanStreaks). */
+  frozenDays: string[];
 }
 
 /**
@@ -275,5 +342,6 @@ export function getHabitStats(habit: Habit, logs: HabitLog[], asOf: Date = new D
     best: scan.best,
     total: countCompleteDays(habit, logs),
     freezes: scan.freezes,
+    frozenDays: scan.frozenDays,
   };
 }

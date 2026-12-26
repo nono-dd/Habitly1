@@ -38,6 +38,7 @@ import {
   stopPrivateTimer,
   togglePrivateCheckin,
   addPrivateQuantityValue,
+  setPrivateNote,
   setPrivateQuantityValue,
 } from './usePrivateHabitLogs.ts';
 
@@ -375,4 +376,11 @@ describe('corriger le total d’un jour privé', () => {
     await setPrivateQuantityValue(key, id, DEPART, 0);
     expect(await db.privateHabitLogs.count()).toBe(0);
   });
+});
+
+it('une note privée sans saisie ce jour-là est gardée, chiffrée, sans valider le jour', async () => {
+  const id = await createPrivateHabit(key, brouillon());
+  await setPrivateNote(key, id, DEPART, NOM_SECRET);
+  expect(await chargeUtileLog(id)).toMatchObject({ value: 0, target: 2, note: NOM_SECRET });
+  expect(JSON.stringify(await ligneLog(id))).not.toContain(NOM_SECRET);
 });

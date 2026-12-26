@@ -20,6 +20,9 @@ import {
   stopTimer,
   cancelTimer,
   updateHabit,
+  pauseHabit,
+  resumeHabit,
+  setDay,
 } from './useHabits.ts';
 import { timerState } from '../lib/tracking.ts';
 import { getCurrentStreak } from '../lib/streaks.ts';
@@ -271,6 +274,49 @@ describe('updateHabit — modifier une habitude ne réécrit pas son passé', ()
   it('renommer n’ajoute aucun historique', async () => {
     const h = await updateHabit('h1', { name: 'Autre', frequency: { type: 'DAILY' } });
     expect('frequencyHistory' in h!).toBe(false);
+  });
+});
+
+describe('passer un jour, mettre en pause', () => {
+  const pauses = async () => (await lire())!.pauses;
+  const hier = subDays(DEPART, 1);
+  const cocher = () => db.habits.update('h1', { tracking: { type: 'BOOLEAN' } });
+  const nbLogs = () => db.habitLogs.count();
+
+  it('passer un jour coché retire la coche ; le cocher à nouveau lève le « passé »', async () => {
+    await cocher();
+    await toggleCheckin('h1', hier);
+    await setDay('h1', hier, 'skipped');
+    expect(await nbLogs()).toBe(0);
+    expect(await pauses()).toEqual([{ from: '2026-08-11', until: '2026-08-12' }]);
+
+    await setDay('h1', hier, 'done');
+    await setDay('h1', hier, 'done'); // deux taps : un seul check-in
+    expect(await nbLogs()).toBe(1);
+    expect(await pauses()).toEqual([]);
+
+    await setDay('h1', hier, 'open');
+    expect(await nbLogs()).toBe(0);
+  });
+
+  it('passer un jour chiffré garde ce qui a été noté', async () => {
+    await addQuantityValue('h1', hier, 4);
+    await setDay('h1', hier, 'skipped');
+    expect((await db.habitLogs.toArray()).map((l) => l.value)).toEqual([4]);
+  });
+
+  it('une semaine de pause, puis reprise anticipée', async () => {
+    await pauseHabit('h1', 7);
+    expect(await pauses()).toEqual([{ from: '2026-08-12', until: '2026-08-19' }]);
+    avancer(3 * 24 * 3600);
+    await resumeHabit('h1');
+    expect(await pauses()).toEqual([{ from: '2026-08-12', until: '2026-08-15' }]);
+  });
+
+  it('modifier l’habitude garde ses pauses', async () => {
+    await pauseHabit('h1', null);
+    const h = await updateHabit('h1', { name: 'Autre' });
+    expect(h!.pauses).toEqual([{ from: '2026-08-12' }]);
   });
 });
 

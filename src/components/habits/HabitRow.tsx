@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import { describeFrequency } from '../../lib/frequency.ts';
 import { streakUnit } from '../../lib/streaks.ts';
 import { formatProgress, progressPct, timerState, trackingOf } from '../../lib/tracking.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
-import { HabitTile, IconButton } from '../ui/kit.tsx';
+import { HabitTile, IconButton, press } from '../ui/kit.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
 
 /**
@@ -12,6 +13,10 @@ import { onActivateKey } from '../ui/a11y.ts';
  */
 export function ActionButton({ habit, done, onClick }: { habit: Habit; done: boolean; onClick: () => void }) {
   const tracking = trackingOf(habit);
+  // La coche ne s'anime que si elle vient d'être posée : à l'ouverture de la liste,
+  // rien ne vient de se passer.
+  const [last, setLast] = useState({ done, justDone: false });
+  if (last.done !== done) setLast({ done, justDone: done });
   const [icon, verb]: [IconName | null, string] =
     tracking.type === 'BOOLEAN'
       ? [null, 'Valider']
@@ -29,11 +34,11 @@ export function ActionButton({ habit, done, onClick }: { habit: Habit; done: boo
       // `aria-pressed` n'a de sens que pour la vraie bascule.
       aria-pressed={tracking.type === 'BOOLEAN' ? done : undefined}
       aria-label={`${tracking.type !== 'BOOLEAN' && done ? 'Modifier la saisie' : verb} : ${habit.name}`}
-      className="-mr-1 flex h-12 w-12 shrink-0 items-center justify-center"
+      className="group/action -mr-1 flex h-12 w-12 shrink-0 items-center justify-center"
     >
       <span
-        className={`flex h-10 w-10 items-center justify-center rounded-chip ${
-          done ? 'bg-on-color [animation:pop_.28s_ease]' : 'border-2 border-control bg-surface text-ink'
+        className={`flex h-10 w-10 items-center justify-center rounded-chip transition-[scale] duration-150 group-active/action:scale-[0.94] ${
+          done ? `bg-on-color ${last.justDone ? 'animate-pop' : ''}` : 'border-2 border-control bg-surface text-ink'
         }`}
         style={done ? { color: habit.color } : undefined}
       >
@@ -43,6 +48,29 @@ export function ActionButton({ habit, done, onClick }: { habit: Habit; done: boo
           icon && <Icon name={icon} size={20} stroke={2.2} />
         )}
       </span>
+    </button>
+  );
+}
+
+/** Une habitude en pause, telle que sa ligne la montre. */
+export interface RowPause {
+  label: string;
+  /** Absent un jour passé : on n'y reprend rien, on coche ou non. */
+  onResume?: () => void;
+}
+
+/** Remplace la case à cocher d'une habitude en pause. */
+export function ResumeButton({ habit, onClick }: { habit: Habit; onClick: () => void }) {
+  return (
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      aria-label={`Reprendre : ${habit.name}`}
+      className={`min-h-11 shrink-0 rounded-chip bg-surface-2 px-3.5 text-sm font-semibold text-ink ${press}`}
+    >
+      Reprendre
     </button>
   );
 }
@@ -57,6 +85,7 @@ export function PaintedRow({
   streak,
   weekLabel,
   log,
+  pause,
   onToggle,
   onOpen,
   onOpenNote,
@@ -68,13 +97,15 @@ export function PaintedRow({
   weekLabel: string | null;
   /** Check-in du jour affiché. */
   log: HabitLog | undefined;
+  /** Habitude en pause ce jour-là, et pas faite pour autant. */
+  pause?: RowPause | undefined;
   onToggle: () => void;
   onOpen: () => void;
   onOpenNote: () => void;
 }) {
   const tracking = trackingOf(habit);
   const pct = done ? 100 : tracking.type === 'BOOLEAN' ? 0 : progressPct(tracking, log?.value);
-  const details = [
+  const details = pause ? [pause.label] : [
     timerState(habit) === 'running' && 'Chrono en cours',
     tracking.type !== 'BOOLEAN' && !done && formatProgress(habit, log?.value ?? 0),
     weekLabel,
@@ -91,7 +122,7 @@ export function PaintedRow({
     >
       <span
         aria-hidden="true"
-        className="absolute inset-y-0 left-0 -z-10 transition-[width,background-color] duration-[350ms] ease-out"
+        className="absolute inset-y-0 left-0 -z-10 transition-[width,background-color] duration-300"
         style={{
           width: `${pct}%`,
           background: done ? habit.color : `color-mix(in srgb, ${habit.color} 32%, var(--color-surface))`,
@@ -119,7 +150,11 @@ export function PaintedRow({
           />
         </span>
       )}
-      <ActionButton habit={habit} done={done} onClick={onToggle} />
+      {pause?.onResume ? (
+        <ResumeButton habit={habit} onClick={pause.onResume} />
+      ) : (
+        <ActionButton habit={habit} done={done} onClick={onToggle} />
+      )}
     </div>
   );
 }

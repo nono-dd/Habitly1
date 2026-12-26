@@ -6,7 +6,8 @@ import { useAllMeasurements } from '../../hooks/useMeasurements.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogsByHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
-import { goalProgress, daysRemaining } from '../../lib/goals.ts';
+import { goalFacts, goalProgress, daysRemaining } from '../../lib/goals.ts';
+import { formatPct } from '../../lib/tracking.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { EmptyState, PageHeader, ProgressBar, clickableCard, pageWidth, primaryButton } from '../ui/kit.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
@@ -78,19 +79,20 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
             {goals.map((goal) => {
               const habit = goal.tracking.type === 'QUALITATIVE' ? habitsById.get(goal.tracking.habitId) : undefined;
               const habitLogs = habit ? logsByHabit.get(habit.id) ?? [] : [];
-              const pct = goalProgress(goal, {
+              const context = {
                 milestones: milestonesByGoal.get(goal.id) ?? [],
                 measurements: measurementsByGoal.get(goal.id) ?? [],
                 habit,
                 habitLogs,
                 today,
-              });
+              };
               return (
                 <GoalCard
                   key={goal.id}
                   goal={goal}
                   habit={habit}
-                  pct={pct}
+                  pct={goalProgress(goal, context)}
+                  facts={goalFacts(goal, context)}
                   today={today}
                   onOpen={() => onOpenGoal(goal)}
                 />
@@ -114,6 +116,7 @@ function GoalCard({
   goal,
   habit,
   pct,
+  facts,
   today,
   onOpen,
 }: {
@@ -121,6 +124,8 @@ function GoalCard({
   /** Habitude liée, s'il y en a une : elle prête sa couleur à la barre. */
   habit: Habit | undefined;
   pct: number;
+  /** Ce que le pourcentage résume (cf. `goalFacts`). */
+  facts: string | null;
   today: Date;
   onOpen: () => void;
 }) {
@@ -139,17 +144,21 @@ function GoalCard({
           <h2 className="text-lg font-bold leading-snug text-ink">{goal.title}</h2>
           <div className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-muted">
             {goal.category && <span>{goal.category}</span>}
-            <span>Priorité {PRIORITY_LABEL[goal.priority]}</span>
+            {/* « Moyenne » est la valeur de départ : la répéter partout ne classe rien. */}
+            {goal.priority !== 'medium' && <span>Priorité {PRIORITY_LABEL[goal.priority]}</span>}
           </div>
         </div>
         <span className="shrink-0 text-3xl font-extrabold leading-none tracking-tighter text-ink">
-          {pct}%
+          {formatPct(pct)}
         </span>
       </div>
       <div className="mt-auto pt-4">
         <ProgressBar pct={pct} {...(habit ? { color: habit.color } : {})} />
-        <div className={`mt-2 text-sm ${overdue ? 'font-semibold text-danger' : 'text-muted'}`}>
-          {overdue ? `En retard de ${Math.abs(remaining)} j` : `${remaining} j restants`}
+        <div className="mt-2 flex flex-wrap justify-between gap-x-3 text-sm text-muted">
+          {facts && <span>{facts}</span>}
+          <span className={overdue ? 'font-semibold text-danger' : ''}>
+          {overdue ? `En retard de ${Math.abs(remaining)} j` : `${remaining} j ${remaining < 2 ? 'restant' : 'restants'}`}
+          </span>
         </div>
       </div>
     </div>

@@ -1,5 +1,8 @@
 import type { HabitLog } from '../../db/types.ts';
+import type { DayState } from '../../lib/dayState.ts';
+import type { RecentRecord } from '../../lib/streaks.ts';
 import type { Heatmap } from '../../lib/heatmap.ts';
+import type { RowPause } from '../habits/HabitRow.tsx';
 
 /** Une colonne de jour : une case par habitude attendue ce jour-là. */
 export interface WeekStripDay {
@@ -16,8 +19,7 @@ export interface WeekDayCell {
   key: string;
   /** Initiale du jour (L M M J V S D). */
   label: string;
-  due: boolean;
-  complete: boolean;
+  state: DayState;
   /** Avancement du jour (0-100) : une quantité entamée se voit. */
   pct: number;
   isToday: boolean;
@@ -25,7 +27,11 @@ export interface WeekDayCell {
 
 export interface HabitMeta {
   done: boolean;
+  /** En pause le jour affiché, et pas faite pour autant. */
+  pause: RowPause | undefined;
   streak: number;
+  /** Relevé des derniers jours attendus, quand aucune série n'est en cours. */
+  record: RecentRecord | null;
   /** « 2 / 3 cette semaine », pour une habitude sans jour prévu. */
   weekLabel: string | null;
   /** Encore utile à la semaine, sans être dû ce jour-là. */

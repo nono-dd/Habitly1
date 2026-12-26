@@ -1,6 +1,7 @@
 import { format } from 'date-fns';
 import type { Habit, HabitLog, StoredPrivateHabit, StoredPrivateHabitLog } from '../db/types.ts';
 import { isHabitDueOn, dayKey } from './frequency.ts';
+import { pauseOn } from './pauses.ts';
 import { weekCount } from './streaks.ts';
 import { isDayComplete, logsByDate } from './tracking.ts';
 
@@ -19,7 +20,7 @@ export function reminderKey(habitId: string, date: Date): string {
 
 /**
  * Habitudes à notifier maintenant : rappel configuré, heure atteinte, habitude
- * attendue aujourd'hui, pas encore complète aujourd'hui, pas déjà notifiée.
+ * attendue aujourd'hui (donc pas en pause), pas encore complète aujourd'hui, pas déjà notifiée.
  * « N fois par semaine » se rappelle chaque jour, puis se tait une fois la semaine
  * tenue : `logsByHabit` doit donc couvrir la semaine en cours.
  */
@@ -35,7 +36,7 @@ export function dueReminders(
   return habits.filter((habit) => {
     if (!habit.reminderTime || habit.archived) return false;
     if (habit.reminderTime > hhmm) return false; // « HH:mm » se compare lexicalement
-    if (!isHabitDueOn(habit.frequency, now)) return false;
+    if (!isHabitDueOn(habit.frequency, now) || pauseOn(habit, today)) return false;
     if (alreadyNotified.has(reminderKey(habit.id, now))) return false;
     const byDate = logsByDate(logsByHabit.get(habit.id) ?? []);
     const week = weekCount(habit, byDate, now);

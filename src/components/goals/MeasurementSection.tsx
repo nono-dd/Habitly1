@@ -1,0 +1,215 @@
+import { useState } from 'react';
+import { format, parseISO } from 'date-fns';
+import { fr } from 'date-fns/locale';
+import type { Measurement } from '../../db/types.ts';
+import {
+  addMeasurement,
+  deleteMeasurement,
+  restoreMeasurement,
+  updateMeasurement,
+} from '../../hooks/useMeasurements.ts';
+import { useUndoDelete } from '../../hooks/useNotice.ts';
+import { useToday } from '../../hooks/useToday.ts';
+import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
+import { dayKey } from '../../lib/frequency.ts';
+import { sortMeasurements } from '../../lib/goals.ts';
+import { formatNumber, plural, unitFor } from '../../lib/tracking.ts';
+import { MAX_QUANTITY_VALUE, parseSignedNumber } from '../../lib/validation.ts';
+import { Sheet } from '../ui/Sheet.tsx';
+import {
+  Field,
+  FieldError,
+  IconButton,
+  inputClass,
+  primaryButton,
+  secondaryButton,
+} from '../ui/kit.tsx';
+
+/** Relevés montrés d'emblée : les plus récents, ceux qu'on vient corriger. */
+const SHOWN = 5;
+
+const BOUNDS = `Un nombre entre −${formatNumber(MAX_QUANTITY_VALUE)} et ${formatNumber(MAX_QUANTITY_VALUE)}.`;
+
+/** Relevés d'un objectif chiffré : en ajouter un, corriger ou supprimer les autres. */
+export function MeasurementSection({
+  goalId,
+  unit,
+  measurements,
+}: {
+  goalId: string;
+  unit: string;
+  measurements: Measurement[];
+}) {
+  const [value, setValue] = useState('');
+  const [note, setNote] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [editing, setEditing] = useState<Measurement | null>(null);
+  const parsed = parseSignedNumber(value);
+
+  const remove = useUndoDelete(deleteMeasurement, restoreMeasurement, (n) =>
+    n > 1 ? `${n} relevés supprimés.` : 'Relevé supprimé.',
+  );
+
+  const recent = sortMeasurements(measurements).reverse();
+  const shown = showAll ? recent : recent.slice(0, SHOWN);
+
+  async function handleAdd() {
+    if (parsed === null) return;
+    await addMeasurement(goalId, new Date(), parsed, note.trim() || undefined);
+    setValue('');
+    setNote('');
+  }
+
+  return (
+    <div className="rounded-card bg-surface p-4">
+      <h2 className="mb-3 text-lg font-extrabold tracking-tight text-ink">Ajouter un relevé</h2>
+      <div className="flex gap-2">
+        <input
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void handleAdd();
+          }}
+          placeholder={`Valeur (${unit})`}
+          className={`${inputClass} flex-1`}
+        />
+        <button onClick={() => void handleAdd()} disabled={parsed === null} className={`${primaryButton} shrink-0`}>
+          Ajouter
+        </button>
+      </div>
+      {value.trim() !== '' && parsed === null && <FieldError>{BOUNDS}</FieldError>}
+      <input
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Note (facultative)"
+        className={`${inputClass} mt-2.5`}
+      />
+
+      {recent.length > 0 && (
+        <>
+          <h3 className="mb-1 mt-6 text-base font-bold text-ink">Tes relevés</h3>
+          <ul>
+            {shown.map((m, i) => {
+              const day = format(parseISO(m.date), 'd MMMM yyyy', { locale: fr });
+              const amount = `${formatNumber(m.value)} ${unitFor(m.value, unit)}`;
+              return (
+                <li key={m.id} className={`flex items-center gap-1 py-1 ${i > 0 ? 'border-t border-line' : ''}`}>
+                  <div className="min-w-0 flex-1 py-1">
+                    <span className="text-base font-semibold text-ink">{amount}</span>
+                    <span className="ml-2 text-sm text-muted">{day}</span>
+                    {m.note && <p className="break-words text-sm text-muted">{m.note}</p>}
+                  </div>
+                  <IconButton icon="pen" label={`Corriger : ${amount}, ${day}`} onClick={() => setEditing(m)} />
+                  <IconButton icon="trash" label={`Supprimer : ${amount}, ${day}`} onClick={() => void remove(m.id)} />
+                </li>
+              );
+            })}
+          </ul>
+          {recent.length > SHOWN && (
+            <button
+              onClick={() => setShowAll((v) => !v)}
+              aria-expanded={showAll}
+              className="min-h-11 text-sm font-semibold text-muted underline decoration-control underline-offset-4 hover:text-ink"
+            >
+              {showAll ? 'Voir moins' : `Voir les ${plural(recent.length, 'relevé')}`}
+            </button>
+          )}
+        </>
+      )}
+
+      {editing && <MeasurementSheet measurement={editing} unit={unit} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function MeasurementSheet({
+  measurement,
+  unit,
+  onClose,
+}: {
+  measurement: Measurement;
+  unit: string;
+  onClose: () => void;
+}) {
+  const initial = String(measurement.value).replace('.', ',');
+  const today = dayKey(useToday());
+  const [value, setValue] = useState(initial);
+  const [date, setDate] = useState(measurement.date);
+  const [note, setNote] = useState(measurement.note ?? '');
+
+  const parsed = parseSignedNumber(value);
+  // Un relevé futur resterait le « dernier » quoi qu'on relève ensuite.
+  const dateOk = date !== '' && (date <= today || date === measurement.date);
+  const valid = parsed !== null && dateOk;
+
+  useUnsavedGuard(
+    value !== initial || date !== measurement.date || note.trim() !== (measurement.note ?? ''),
+  );
+
+  async function handleSave() {
+    if (parsed === null || !dateOk) return;
+    await updateMeasurement(measurement.id, { date, value: parsed, note: note.trim() });
+    onClose();
+  }
+
+  const close = () => leave(onClose);
+
+  return (
+    <Sheet labelledBy="releve-titre" onClose={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSave();
+        }}
+      >
+        <h2 id="releve-titre" className="mb-5 text-xl font-extrabold tracking-tight text-ink">
+          Corriger le relevé
+        </h2>
+        <div className="flex flex-col gap-5">
+          <Field label={`Valeur (${unit})`} htmlFor="releve-valeur">
+            <input
+              id="releve-valeur"
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              aria-invalid={parsed === null}
+              className={inputClass}
+            />
+            {parsed === null && <FieldError>{BOUNDS}</FieldError>}
+          </Field>
+          <Field label="Jour" htmlFor="releve-jour">
+            <input
+              id="releve-jour"
+              type="date"
+              value={date}
+              max={today}
+              onChange={(e) => setDate(e.target.value)}
+              aria-invalid={!dateOk}
+              className={inputClass}
+            />
+            {!dateOk && <FieldError>Choisis aujourd’hui ou un jour passé.</FieldError>}
+          </Field>
+          <Field label="Note (facultative)" htmlFor="releve-note">
+            <input
+              id="releve-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+        </div>
+        <div className="mt-6 flex gap-2">
+          <button type="button" onClick={close} className={`${secondaryButton} flex-1`}>
+            Annuler
+          </button>
+          <button type="submit" disabled={!valid} className={`${primaryButton} flex-1`}>
+            Enregistrer
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}

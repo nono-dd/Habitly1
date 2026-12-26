@@ -51,6 +51,13 @@ describe('dueReminders', () => {
     ).toEqual([]);
   });
 
+  it('rien pendant une pause ; le rappel revient le jour de la reprise', () => {
+    const pauses = (from: string, until?: string) => habit({ pauses: [until ? { from, until } : { from }] });
+    expect(dueReminders([pauses('2026-06-20')], noLogs, now, new Set())).toEqual([]);
+    expect(dueReminders([pauses('2026-06-29', '2026-06-30')], noLogs, now, new Set())).toEqual([]);
+    expect(dueReminders([pauses('2026-06-20', '2026-06-29')], noLogs, now, new Set())).toHaveLength(1);
+  });
+
   it('une seule notification par habitude et par jour', () => {
     const notified = new Set([reminderKey('h', now)]);
     expect(dueReminders([habit()], noLogs, now, notified)).toEqual([]);

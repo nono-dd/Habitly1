@@ -1,5 +1,5 @@
 import { db } from '../db/db.ts';
-import { buildBackup, parseBackup } from '../lib/backup.ts';
+import { buildBackup, parseBackup, type BackupFile } from '../lib/backup.ts';
 import type { Profile } from '../lib/profile.ts';
 
 /**
@@ -81,23 +81,50 @@ export async function exportBackup(profile: Profile | null): Promise<void> {
   localStorage.setItem(LAST_BACKUP_KEY, backup.exportedAt);
 }
 
-/**
- * Importe un fichier de sauvegarde : REMPLACE toutes les données actuelles (pas de
- * fusion — un outil de restauration mono-utilisateur, pas une synchronisation).
- * La confirmation destructive est à la charge de l'appelant (UI).
- */
-export async function importBackup(file: File): Promise<ImportSummary> {
+async function readBackup(file: File): Promise<BackupFile> {
   let json: unknown;
   try {
     json = JSON.parse(await file.text());
   } catch {
     throw new Error('Fichier JSON invalide.');
   }
-
   const result = parseBackup(json);
   if (!result.ok) throw new Error(result.error);
+  return result.data;
+}
+
+export interface BackupCounts {
+  habits: number;
+  habitLogs: number;
+  goals: number;
+}
+
+/** Ce que contient le fichier et ce qu'il remplacerait : de quoi décider avant
+ *  d'écraser. N'écrit rien ; lève la même erreur que l'import si le fichier est illisible. */
+export async function previewBackup(
+  file: File,
+): Promise<{ exportedAt: string; incoming: BackupCounts; current: BackupCounts }> {
+  const data = await readBackup(file);
+  const [habits, habitLogs, goals] = await Promise.all([
+    db.habits.count(),
+    db.habitLogs.count(),
+    db.goals.count(),
+  ]);
+  return {
+    exportedAt: data.exportedAt,
+    incoming: { habits: data.habits.length, habitLogs: data.habitLogs.length, goals: data.goals.length },
+    current: { habits, habitLogs, goals },
+  };
+}
+
+/**
+ * Importe un fichier de sauvegarde : REMPLACE toutes les données actuelles (pas de
+ * fusion — un outil de restauration mono-utilisateur, pas une synchronisation).
+ * La confirmation destructive est à la charge de l'appelant (UI).
+ */
+export async function importBackup(file: File): Promise<ImportSummary> {
   const { habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges, profile } =
-    result.data;
+    await readBackup(file);
 
   await db.transaction(
     'rw',

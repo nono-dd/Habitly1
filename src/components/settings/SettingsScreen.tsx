@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { exportBackup, importBackup, getLastBackupAt } from '../../hooks/useBackup.ts';
+import { exportBackup, importBackup, previewBackup, getLastBackupAt, type BackupCounts } from '../../hooks/useBackup.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
 import { computeAge, type Profile } from '../../lib/profile.ts';
 import {
@@ -13,6 +13,7 @@ import {
   MAX_AGE_YEARS,
 } from '../../lib/validation.ts';
 import { dayKey } from '../../lib/frequency.ts';
+import { plural } from '../../lib/tracking.ts';
 import { useTheme, type Theme } from '../../hooks/useTheme.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
@@ -41,21 +42,42 @@ const THEMES: { value: Theme; label: string }[] = [
 /** Le nom est facultatif : vide est valide, le reste suit la règle des prénoms. */
 const isValidLastName = (name: string) => name.trim() === '' || isValidPersonName(name);
 
+const longDay = (iso: string) => format(new Date(iso), 'do MMMM yyyy', { locale: fr });
+
+const describeCounts = ({ habits, habitLogs, goals }: BackupCounts) =>
+  `${plural(habits, 'habitude')}, ${plural(habitLogs, 'check-in')} et ${plural(goals, 'objectif')}`;
+
+/** Ce qui arrive, ce qui part, et s'il existe un filet. */
+function importMessage(
+  name: string,
+  { exportedAt, incoming, current }: Awaited<ReturnType<typeof previewBackup>>,
+  lastBackupAt: string | null,
+): string {
+  return (
+    `« ${name} »${Number.isNaN(Date.parse(exportedAt)) ? '' : `, du ${longDay(exportedAt)},`} contient ${describeCounts(incoming)}. ` +
+    `Il remplacera tout ce qui est ici : ${describeCounts(current)}, avec badges et défis. ` +
+    `C’est irréversible. ` +
+    (lastBackupAt
+      ? `Ta dernière sauvegarde date du ${longDay(lastBackupAt)}.`
+      : 'Tu n’as encore exporté aucune sauvegarde de ces données.')
+  );
+}
+
 interface SettingsScreenProps {
   onBack: () => void;
   /** Appelé après un import réussi : les ids existants ne sont plus fiables
    *  (toutes les données ont été remplacées), à l'appelant de revenir à un état sûr.
    *  Porte aussi le profil trouvé dans le fichier (`null` si absent — sauvegarde
    *  plus ancienne, ou profil trop malformé) : à l'appelant de le persister via
-   *  SON PROPRE `useProfile()`, cet écran étant démonté dans la foulée. */
-  onImported: (profile: Profile | null) => void;
+   *  SON PROPRE `useProfile()`, cet écran étant démonté dans la foulée. Pour la même
+   *  raison, c'est à lui d'afficher `summary`, le résumé de ce qui a été restauré. */
+  onImported: (profile: Profile | null, summary: string) => void;
   onOpenPrivate: () => void;
 }
 
 type ImportState =
   | { status: 'idle' }
   | { status: 'busy' }
-  | { status: 'done'; summary: string }
   | { status: 'error'; message: string };
 
 /** Ecran Réglages : export/import JSON. Pas de backend (cf. CLAUDE.md) → c'est la
@@ -63,8 +85,11 @@ type ImportState =
 export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsScreenProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [importState, setImportState] = useState<ImportState>({ status: 'idle' });
-  /** Fichier choisi, en attente de confirmation (l'import écrase tout). */
-  const [pendingImport, setPendingImport] = useState<File | null>(null);
+  /** Fichier choisi et relu, en attente de confirmation (l'import écrase tout). */
+  const [pendingImport, setPendingImport] = useState<{
+    file: File;
+    preview: Awaited<ReturnType<typeof previewBackup>>;
+  } | null>(null);
   const [profile, saveProfile] = useProfile();
   // Brouillon local : on ne persiste que des valeurs valides (prénom non
   // vide), sinon vider le champ relancerait l'onboarding au prochain démarrage.
@@ -113,10 +138,18 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
     setLastBackupAt(getLastBackupAt());
   }
 
-  function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+  /** Relu avant la question : un fichier illisible se dit tout de suite, et on
+   *  confirme en sachant ce qu'on perd et ce qu'on reçoit. */
+  async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = ''; // permet de resélectionner le même fichier ensuite
-    if (file) setPendingImport(file);
+    if (!file) return;
+    setImportState({ status: 'idle' });
+    try {
+      setPendingImport({ file, preview: await previewBackup(file) });
+    } catch (err) {
+      setImportState({ status: 'error', message: err instanceof Error ? err.message : 'Fichier illisible.' });
+    }
   }
 
   async function runImport(file: File) {
@@ -124,16 +157,15 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
     setImportState({ status: 'busy' });
     try {
       const summary = await importBackup(file);
-      setImportState({
-        status: 'done',
-        summary: `${summary.habits} habitude(s), ${summary.habitLogs} check-in(s), ${summary.earnedBadges} badge(s), ${summary.goals} objectif(s) restaurés.`,
-      });
       // Le profil importé remonte à `App` plutôt que d'être persisté ici : cet
       // écran est démonté dans la foulée (`onImported` fait changer d'écran),
       // donc appeler NOTRE `saveProfile` mettrait à jour un état qui disparaît
       // aussitôt — le rail latéral et la garde d'onboarding lisent LEUR propre
       // `useProfile()` au niveau de `App`, qu'eux seuls peuvent rafraîchir.
-      onImported(summary.profile);
+      onImported(
+        summary.profile,
+        `Sauvegarde restaurée : ${plural(summary.habits, 'habitude')}, ${plural(summary.habitLogs, 'check-in')}, ${plural(summary.earnedBadges, 'badge')}, ${plural(summary.goals, 'objectif')}.`,
+      );
     } catch (err) {
       setImportState({
         status: 'error',
@@ -243,7 +275,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           )}
           <p className="mt-3 text-sm text-muted">
             {lastBackupAt
-              ? `Dernière sauvegarde : ${format(new Date(lastBackupAt), 'd MMMM yyyy', { locale: fr })}`
+              ? `Dernière sauvegarde : ${longDay(lastBackupAt)}`
               : 'Aucune sauvegarde exportée pour l’instant.'}
           </p>
         </section>
@@ -267,21 +299,18 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             ref={fileInput}
             type="file"
             accept="application/json"
-            onChange={handleFileSelected}
+            onChange={(e) => void handleFileSelected(e)}
             className="hidden"
           />
           {pendingImport && (
             <ConfirmDialog
               title="Remplacer toutes tes données ?"
-              message={`« ${pendingImport.name} » va écraser tes habitudes, check-ins, badges, objectifs et défis actuels (et ton profil, si le fichier en contient un). Cette action est irréversible — exporte une sauvegarde d’abord si tu as un doute.`}
+              message={importMessage(pendingImport.file.name, pendingImport.preview, lastBackupAt)}
               confirmLabel="Remplacer"
               destructive
-              onConfirm={() => void runImport(pendingImport)}
+              onConfirm={() => void runImport(pendingImport.file)}
               onCancel={() => setPendingImport(null)}
             />
-          )}
-          {importState.status === 'done' && (
-            <p className="mt-3 text-sm text-success">{importState.summary}</p>
           )}
           {importState.status === 'error' && (
             <p className="mt-3 text-sm text-danger">{importState.message}</p>

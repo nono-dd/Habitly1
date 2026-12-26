@@ -1,8 +1,11 @@
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, Weekday } from '../../db/types.ts';
+import { cellStyle } from '../../lib/color.ts';
+import { DAY_STATE_LABELS } from '../../lib/dayState.ts';
 import { WEEKDAY_INITIALS } from '../../lib/frequency.ts';
 import { PaintedRow } from '../habits/HabitRow.tsx';
+import { Icon } from '../ui/Icon.tsx';
 import type { HabitMeta, WeekStripDay } from './homeTypes.ts';
 
 /** Jours calculés pour le tableau ; la place décide combien on en montre. */
@@ -88,12 +91,15 @@ export function HabitTableRow({
     <div className={`${columns} h-full items-stretch rounded-card bg-surface pr-2`}>
       <div className="min-w-0 pr-2">
         <PaintedRow
+          // Une ligne neuve par jour choisi : passer de lundi à mardi n'est pas un progrès à animer.
+          key={selectedKey}
           habit={habit}
           done={meta.done}
           // La série a sa colonne : la ligne garde la place pour la fréquence ou l'avancement.
           streak={0}
           weekLabel={meta.weekLabel}
           log={meta.dayLog}
+          pause={meta.pause}
           onToggle={onToggle}
           onOpen={onOpen}
           onOpenNote={onOpenNote}
@@ -103,8 +109,7 @@ export function HabitTableRow({
         <button
           key={day.key}
           onClick={() => onToggleDay(day.date)}
-          aria-pressed={day.complete}
-          aria-label={`${day.complete ? 'Modifier' : 'Compléter'} ${habit.name}, ${format(day.date, 'EEEE d MMMM', { locale: fr })}`}
+          aria-label={`${day.state === 'done' ? 'Modifier' : 'Compléter'} ${habit.name}, ${format(day.date, 'EEEE d MMMM', { locale: fr })} : ${DAY_STATE_LABELS[day.state]}`}
           className={`${dayVisibility(index)} group items-center justify-center px-[3px] ${
             day.key === selectedKey ? 'bg-frame/70' : ''
           }`}
@@ -113,32 +118,38 @@ export function HabitTableRow({
         </button>
       ))}
       <span className="flex items-center justify-end text-base font-extrabold tracking-tight text-ink">
-        {meta.streak > 0 ? meta.streak : <span className="font-medium text-faint">0</span>}
+        {/* Pas de « 0 » : les cases d'à côté montrent déjà ce qui a été tenu. */}
+        {meta.streak > 0 ? (
+          meta.streak
+        ) : (
+          <span className="font-medium text-faint">
+            <span aria-hidden="true">–</span>
+            <span className="sr-only">Pas de série en cours</span>
+          </span>
+        )}
       </span>
     </div>
   );
 }
 
-/** Pleine = faite ; remplie à mi-hauteur = entamée ; un point = rien de prévu. */
+/** L'état du jour (cf. `cellStyle`) ; une quantité entamée remplit la case à mi-hauteur. */
 function DayCell({ habit, day }: { habit: Habit; day: HabitMeta['week'][number] }) {
-  if (!day.due && !day.complete && day.pct === 0) {
-    return (
-      <span className="flex h-9 w-full max-w-11 items-center justify-center rounded-[8px] group-hover:bg-surface-2">
-        <span className="h-1.5 w-1.5 rounded-full bg-control opacity-50" />
-      </span>
-    );
-  }
+  const started = day.state !== 'done' && day.pct > 0;
   return (
-    <span className="relative block h-9 w-full max-w-11 overflow-hidden rounded-[8px] bg-surface-2 transition-shadow group-hover:shadow-[0_0_0_2px_var(--color-ink)]">
-      <span
-        className="absolute inset-x-0 bottom-0 transition-[height] duration-300"
-        style={{
-          height: `${day.complete ? 100 : day.pct}%`,
-          background: day.complete
-            ? habit.color
-            : `color-mix(in srgb, ${habit.color} 45%, var(--color-surface-2))`,
-        }}
-      />
+    <span
+      className="relative flex h-9 w-full max-w-11 items-center justify-center overflow-hidden rounded-inner text-ink outline-2 outline-transparent transition-[outline-color] group-hover:outline-ink"
+      style={started && day.state === 'rest' ? cellStyle(habit, { state: 'missed', level: 0 }) : cellStyle(habit, { state: day.state, level: 4 }, true)}
+    >
+      {started && (
+        <span
+          className="absolute inset-x-0 bottom-0 transition-[height] duration-300"
+          style={{
+            height: `${day.pct}%`,
+            background: `color-mix(in srgb, ${habit.color} 45%, var(--color-surface-2))`,
+          }}
+        />
+      )}
+      {day.state === 'frozen' && <Icon name="snowflake" size={14} stroke={2} className="relative" />}
     </span>
   );
 }

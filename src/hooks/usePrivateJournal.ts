@@ -47,6 +47,15 @@ export async function addJournalEntry(key: CryptoKey, text: string, habitId?: st
   await db.privateJournalEntries.add({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), iv, cipher });
 }
 
-export async function deleteJournalEntry(id: string): Promise<void> {
-  await db.privateJournalEntries.delete(id);
+/** Rend la ligne retirée, toujours CHIFFRÉE : la remettre ne demande pas la clé. */
+export async function deleteJournalEntry(id: string): Promise<StoredPrivateJournalEntry | undefined> {
+  return db.transaction('rw', db.privateJournalEntries, async () => {
+    const row = await db.privateJournalEntries.get(id);
+    await db.privateJournalEntries.delete(id);
+    return row;
+  });
+}
+
+export async function restoreJournalEntry(row: StoredPrivateJournalEntry): Promise<void> {
+  await db.privateJournalEntries.put(row);
 }

@@ -56,25 +56,25 @@ describe('buildYearHeatmap', () => {
     }
   });
 
-  it('un jour futur loggé reste "future" (niveau 0), jamais "filled"', () => {
+  it('un jour futur loggé reste "future" (niveau 0), jamais « fait »', () => {
     const start = gridStart(ref, 53);
     const lastDate = addDays(start, 53 * 7 - 1); // dernière cellule de la grille
     const hm = buildYearHeatmap(daily, [log(dayKey(lastDate))], ref);
     const lastCell = hm.weeks[52]!.days[6]!;
     const isFuture = lastDate.getTime() > startOfDay(ref).getTime();
-    expect(lastCell.state).toBe(isFuture ? 'future' : 'filled');
+    expect(lastCell.state).toBe(isFuture ? 'future' : 'done');
     if (isFuture) expect(lastCell.level).toBe(0);
   });
 
-  it('marque "filled" (niveau 1) un jour loggé dans le passé, "empty" (niveau 0) sinon', () => {
+  it('marque « fait » (niveau 1) un jour loggé dans le passé, « manqué » (niveau 0) sinon', () => {
     const start = gridStart(ref, 53);
     const pastDate = addDays(start, 10);
     const hm = buildYearHeatmap(daily, [log(dayKey(pastDate))], ref);
     const filled = hm.weeks[1]!.days[3]!; // index 10 = semaine1 jour3
     const empty = hm.weeks[1]!.days[4]!; // voisin non loggé
-    expect(filled.state).toBe('filled');
+    expect(filled.state).toBe('done');
     expect(filled.level).toBe(1);
-    expect(empty.state).toBe('empty');
+    expect(empty.state).toBe('missed');
     expect(empty.level).toBe(0);
   });
 

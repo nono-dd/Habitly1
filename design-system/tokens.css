@@ -54,37 +54,30 @@
   --text-2xs--line-height: 1.3;
 
   /* ── Rayons ── nommés par rôle. */
+  --radius-mark: 3px; /* petites cases : grille de l'année, légendes */
   --radius-cell: 5px; /* une case de la grille */
+  --radius-inner: 8px; /* posé dans un chip à 4 px du bord : 12 − 4, les arcs restent parallèles */
   --radius-chip: 12px; /* tuiles d'icône, champs, boutons */
   --radius-card: 16px; /* lignes d'habitude, encarts */
   --radius-sheet: 24px; /* feuilles, dialogues */
 
   --shadow-lift: 0 18px 50px rgb(0 0 0 / 0.28);
 
-  --animate-fadeup: fadeup 0.22s ease both;
-  --animate-sheet: sheet 0.26s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  /* ── Mouvement ──
+     Une seule courbe : elle part tout de suite et freine à l'arrivée. Une chose
+     change, une chose bouge ; changer d'écran ou de jour n'anime rien, on y va
+     pour lire. */
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  --animate-pop: pop 0.18s cubic-bezier(0.2, 0, 0, 1);
+  --animate-sheet: sheet 0.24s cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 /* Toutes neutralisées sous `prefers-reduced-motion` (cf. base.css). */
 @keyframes pop {
   0% {
-    transform: scale(0.55);
-  }
-  60% {
-    transform: scale(1.1);
+    transform: scale(0.85);
   }
   100% {
-    transform: scale(1);
-  }
-}
-
-@keyframes fadeup {
-  0% {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  100% {
-    opacity: 1;
     transform: none;
   }
 }

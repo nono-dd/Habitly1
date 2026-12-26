@@ -24,6 +24,8 @@ import {
 } from '../../hooks/usePrivateHabitLogs.ts';
 import { useVault } from '../../hooks/useVault.tsx';
 import { useToday } from '../../hooks/useToday.ts';
+import { useBackLayer } from '../../hooks/useBackButton.ts';
+import { leave } from '../../hooks/useUnsavedGuard.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
 import { exportPrivateBackup } from '../../hooks/usePrivateBackup.ts';
 import { describeWeek, getCurrentStreak } from '../../lib/streaks.ts';
@@ -102,16 +104,22 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
     setEditing(null);
   }
 
+  function closeForm() {
+    setShowForm(false);
+    setEditing(null);
+  }
+  const closeFormSafely = () => leave(closeForm);
+  // Le formulaire occupe l'écran sans en être un pour `App` : sans ce niveau, le retour
+  // du téléphone quitterait l'espace privé.
+  useBackLayer(closeFormSafely, showForm);
+
   if (showForm) {
     return (
       <HabitForm
         {...(editing ? { habit: editing, onArchive: handleArchive } : {})}
         reminderNotice="Il dira seulement « Rappel », sans le nom. Son heure et son rythme ne sont pas chiffrés."
         onSubmit={handleSubmit}
-        onCancel={() => {
-          setShowForm(false);
-          setEditing(null);
-        }}
+        onCancel={closeFormSafely}
       />
     );
   }
@@ -119,11 +127,11 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
   return (
     <div>
       <BackHeader title="Notes" parent="Réglages" onBack={onBack}>
-        <IconButton icon="lock" label="Verrouiller" labelled className="text-muted hover:text-ink md:bg-surface-2 md:text-ink" onClick={lock} />
+        <IconButton icon="lock" label="Verrouiller" labelled className="text-muted hover:text-ink md:bg-surface-2 md:text-ink" onClick={() => leave(lock)} />
       </BackHeader>
 
       <div className={`${pageWidth} pt-2 md:pt-6`}>
-        <Segmented className="max-w-[420px]" options={VIEWS} value={view} onChange={setView} />
+        <Segmented className="max-w-[420px]" options={VIEWS} value={view} onChange={(v) => leave(() => setView(v))} />
       </div>
 
       {view === 'habits' ? (

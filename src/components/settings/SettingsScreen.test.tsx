@@ -15,6 +15,11 @@ const AUJOURD_HUI = new Date(2026, 7, 12); // mercredi 12 août 2026
 const ecrire = vi.hoisted(() => ({
   saveProfile: vi.fn(),
   exportBackup: vi.fn(async () => {}),
+  previewBackup: vi.fn(async () => ({
+    exportedAt: '2026-08-03T09:00:00.000Z',
+    incoming: { habits: 2, habitLogs: 30, goals: 0 },
+    current: { habits: 5, habitLogs: 320, goals: 1 },
+  })),
   importBackup: vi.fn(async () => ({
     habits: 2,
     habitLogs: 30,
@@ -34,6 +39,7 @@ vi.mock('../../hooks/useProfile.ts', () => ({
 vi.mock('../../hooks/useBackup.ts', () => ({
   exportBackup: ecrire.exportBackup,
   importBackup: ecrire.importBackup,
+  previewBackup: ecrire.previewBackup,
   getLastBackupAt: () => null,
 }));
 vi.mock('../../hooks/useStorageHealth.ts', () => ({ useStoragePersisted: () => true }));
@@ -121,7 +127,10 @@ describe('SettingsScreen — import', () => {
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    const question = screen.getByRole('alertdialog').textContent;
+    expect(question).toContain('« sauvegarde.json », du 3 août 2026, contient 2 habitudes, 30 check-ins et 0 objectif.');
+    expect(question).toContain('5 habitudes, 320 check-ins et 1 objectif');
+    expect(question).toContain('encore exporté aucune sauvegarde');
     expect(ecrire.importBackup).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -132,8 +141,23 @@ describe('SettingsScreen — import', () => {
     expect(onImported).toHaveBeenCalledTimes(1);
     // Mock par défaut : `profile: null` (cf. tête de fichier) — le cas d'un
     // fichier v1/v2/v3, ou d'un profil trop malformé pour être restauré.
-    expect(onImported).toHaveBeenCalledWith(null);
-    expect(screen.getByText(/2 habitude\(s\), 30 check-in\(s\)/)).toBeTruthy();
+    // Le résumé remonte aussi : cet écran disparaît avant qu'on ait pu le lire.
+    expect(onImported).toHaveBeenCalledWith(
+      null,
+      'Sauvegarde restaurée : 2 habitudes, 30 check-ins, 1 badge, 0 objectif.',
+    );
+  });
+
+  it('un fichier illisible se dit tout de suite, sans demander de remplacer quoi que ce soit', async () => {
+    ecrire.previewBackup.mockRejectedValueOnce(new Error('Fichier JSON invalide.'));
+    afficher();
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { value: [new File(['x'], 'photo.json')], configurable: true });
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(screen.getByText('Fichier JSON invalide.')).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('un profil présent dans le fichier importé remonte à onImported, pas à saveProfile', async () => {
@@ -160,7 +184,7 @@ describe('SettingsScreen — import', () => {
       screen.getByText('Remplacer').click();
     });
 
-    expect(onImported).toHaveBeenCalledWith(profil);
+    expect(onImported).toHaveBeenCalledWith(profil, expect.any(String));
     expect(ecrire.saveProfile).not.toHaveBeenCalled();
   });
 });

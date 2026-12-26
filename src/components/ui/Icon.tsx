@@ -66,6 +66,7 @@ const ICONS = {
   // icônes d'interface
   check: [{ t: 'p', d: 'M20 6 9 17l-5-5' }],
   plus: [{ t: 'p', d: 'M12 5v14' }, { t: 'p', d: 'M5 12h14' }],
+  minus: [{ t: 'p', d: 'M5 12h14' }],
   play: [{ t: 'p', d: 'M7 4.5v15l12-7.5z' }],
   list: [
     { t: 'p', d: 'm3 7 2 2 4-4' }, { t: 'p', d: 'm3 17 2 2 4-4' },

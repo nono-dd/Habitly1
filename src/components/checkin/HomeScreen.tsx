@@ -11,6 +11,9 @@ import {
   resumeTimer,
   stopTimer,
   cancelTimer,
+  resumeHabit,
+  setDay,
+  type DayChoice,
 } from '../../hooks/useHabits.ts';
 import { format, subDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -37,10 +40,13 @@ import {
   describeWeek,
   expectedDays,
   firstCountedDay,
-  isOpenDay,
+  isScheduledDay,
+  describeRecord,
+  recentRecord,
   scanStreaks,
   weekCount,
   streakUnit,
+  type RecentRecord,
   type StreakScan,
 } from '../../lib/streaks.ts';
 import { habitSignature } from '../../lib/habitMemo.ts';
@@ -56,13 +62,18 @@ import {
   trackingOf,
   logsByDate,
   progressPct,
+  plural,
+  formatPct,
 } from '../../lib/tracking.ts';
 import { buildYearHeatmap, type Heatmap } from '../../lib/heatmap.ts';
-import { cellColor } from '../../lib/color.ts';
+import { cellStyle } from '../../lib/color.ts';
+import { DAY_STATE_LABELS, dayStates } from '../../lib/dayState.ts';
+import { describePause, pauseOn } from '../../lib/pauses.ts';
 import { HABIT_TEMPLATES, type HabitTemplate } from '../../constants/habitTemplates.ts';
 import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
 import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
-import { ActionButton, PaintedRow } from '../habits/HabitRow.tsx';
+import { ActionButton, PaintedRow, ResumeButton } from '../habits/HabitRow.tsx';
+import { DayLegend } from '../habits/DayLegend.tsx';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 import {
   Chip,
@@ -143,7 +154,10 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
    * un état) : le cache n'a jamais à provoquer de rendu, il ne fait qu'éviter du
    * travail pendant celui en cours. */
   const lourds = useRef(
-    new Map<string, { signature: string; scan: StreakScan; miniHeatmap: Heatmap }>(),
+    new Map<
+      string,
+      { signature: string; scan: StreakScan; record: RecentRecord | null; miniHeatmap: Heatmap }
+    >(),
   );
 
   const meta = useMemo(() => {
@@ -159,18 +173,19 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
       const signature = habitSignature(habit, hl, todayKey);
       let cache = lourds.current.get(habit.id);
       if (!cache || cache.signature !== signature) {
+        const scan = scanStreaks(habit, hl, today);
         cache = {
           signature,
-          scan: scanStreaks(habit, hl, today),
-          miniHeatmap: buildYearHeatmap(habit, hl, today, MINI_WEEKS),
+          scan,
+          record: scan.current === 0 ? recentRecord(habit, hl, today) : null,
+          miniHeatmap: buildYearHeatmap(habit, hl, today, MINI_WEEKS, scan.frozenDays),
         };
         lourds.current.set(habit.id, cache);
       }
       const scan = cache.scan;
 
       const tracking = trackingOf(habit);
-      const first = firstCountedDay(habit, byDate.keys());
-      const isExpected = expectedDays(habit, byDate);
+      const stateOf = dayStates(habit, byDate, today, scan.frozenDays);
       const week: WeekDayCell[] = [];
       for (let i = shownDays - 1; i >= 0; i--) {
         const d = subDays(today, i);
@@ -179,18 +194,23 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
           date: d,
           key,
           label: WEEKDAY_INITIALS[d.getDay() as Weekday],
-          due: key >= first && isExpected(d),
-          complete: isDayComplete(habit, byDate.get(key)),
+          state: stateOf(d),
           pct: tracking.type === 'BOOLEAN' ? 0 : progressPct(tracking, byDate.get(key)?.value),
           isToday: i === 0,
         });
       }
       const done = isDayComplete(habit, byDate.get(selectedKey));
       const count = weekCount(habit, byDate, selected);
+      const pause = done ? undefined : pauseOn(habit, selectedKey);
       m.set(habit.id, {
         done,
-        optional: !done && count !== null && count.done < count.times,
+        pause: pause && {
+          label: describePause(pause, selectedKey, todayKey),
+          ...(selectedKey === todayKey ? { onResume: () => void resumeHabit(habit.id) } : {}),
+        },
+        optional: !done && !pause && count !== null && count.done < count.times,
         streak: scan.current,
+        record: cache.record,
         weekLabel: describeWeek(habit, byDate, selected, today),
         miniHeatmap: cache.miniHeatmap,
         week,
@@ -217,7 +237,8 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
       const isExpected = expectedDays(habit, byDate);
       for (const day of days) {
         const log = byDate.get(day.key);
-        if (!log && (day.key < first || !isOpenDay(day.date, habit))) continue;
+        // En pause, l'habitude reste affichée — on doit pouvoir la reprendre.
+        if (!log && (day.key < first || !isScheduledDay(day.date, habit))) continue;
         day.listed.push(habit.id);
         // Attendue ce jour-là, ou saisie en plus : les deux comptent dans la journée.
         if (!log && !isExpected(day.date)) continue;
@@ -332,6 +353,32 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
     }
   }
 
+  /** Case d'un jour : aujourd'hui se coche d'un geste ; un jour d'avant demande lequel
+   *  des trois il était — fait, passé ou manqué. */
+  function handleDayCell(habit: Habit, date: Date) {
+    if (dayKey(date) === todayKey) handlePrimaryAction(habit, date);
+    else setSheet({ habit, date });
+  }
+
+  /** Jour visé par la feuille, relu à chaque rendu : un choix s'y voit aussitôt.
+   *  Muet pour « fait / pas fait » aujourd'hui, où la feuille ne sert qu'à la note. */
+  function sheetDay(habit: Habit, date: Date) {
+    if (trackingOf(habit).type === 'BOOLEAN' && dayKey(date) === todayKey) return undefined;
+    const live = habits?.find((h) => h.id === habit.id) ?? habit;
+    const hl = logsByHabit.get(habit.id) ?? [];
+    const scan = scanStreaks(live, hl, today);
+    return {
+      state: dayStates(live, logsByDate(hl), today, scan.frozenDays)(date),
+      streak: scan.current,
+      onChoose: (choice: DayChoice) => setDay(habit.id, date, choice),
+    };
+  }
+
+  /** États visibles dans le tableau, à expliquer dessous. */
+  const tableStates = new Set(
+    asTable ? displayed?.flatMap((h) => meta.get(h.id)?.week.map((d) => d.state) ?? []) : [],
+  );
+
   return (
     <div>
       <PageHeader
@@ -381,6 +428,21 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
         hasHabits ? 'xl:grid-cols-[minmax(0,1fr)_280px] 2xl:grid-cols-[minmax(0,1fr)_320px]' : ''
       }`}>
         <div className="@container min-w-0">
+        {/* En tête, et non sous la liste : c'est la seule protection contre une perte
+            de données, il faut le voir sans défiler. Il s'en va après un export. */}
+        {backupReminder && (
+          <button
+            onClick={onOpenSettings}
+            className={`mt-4 flex w-full items-center gap-3 rounded-card bg-surface px-4 py-3 text-left ${clickableCard}`}
+          >
+            <Icon name="archive" size={18} className="shrink-0 text-ink" />
+            <span className="text-sm leading-snug text-ink">
+              Tes données ne vivent que sur cet appareil : pense à exporter une sauvegarde.
+            </span>
+            <Icon name="chevronRight" size={16} stroke={2} className="ml-auto shrink-0 text-faint" />
+          </button>
+        )}
+
         {hasHabits && !asTable && (
           <WeekStrip
             days={strip.slice(-7)}
@@ -421,7 +483,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
         {!isToday && (
           <button
             onClick={() => setDaysAgo(0)}
-            className="flex min-h-11 items-center gap-2 self-start rounded-chip bg-ink px-4 text-sm font-semibold text-frame"
+            className="flex min-h-11 items-center gap-2 self-start rounded-chip bg-ink px-4 text-sm font-semibold text-frame transition duration-150 active:scale-[0.97]"
           >
             Revenir à aujourd’hui
             <Icon name="chevronRight" size={16} stroke={2.2} />
@@ -479,27 +541,31 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
                       meta={m}
                       selectedKey={selectedKey}
                       onToggle={() => handlePrimaryAction(habit)}
-                      onToggleDay={(date) => handlePrimaryAction(habit, date)}
+                      onToggleDay={(date) => handleDayCell(habit, date)}
                       onOpen={() => onOpenHabit(habit)}
                       onOpenNote={() => setSheet({ habit, date: selected })}
                     />
                   ) : variant === 'compact' ? (
                     <PaintedRow
+                      // Changer de jour montre un autre jour : rien ne s'y peint ni ne s'y coche.
+                      key={selectedKey}
                       habit={habit}
                       done={m.done}
                       streak={m.streak}
                       weekLabel={m.weekLabel}
                       log={m.dayLog}
+                      pause={m.pause}
                       onToggle={() => handlePrimaryAction(habit)}
                       onOpen={() => onOpenHabit(habit)}
                       onOpenNote={() => setSheet({ habit, date: selected })}
                     />
                   ) : (
                     <DetailedCard
+                      key={selectedKey}
                       habit={habit}
                       meta={m}
                       onToggle={() => handlePrimaryAction(habit)}
-                      onToggleDay={(date) => handlePrimaryAction(habit, date)}
+                      onToggleDay={(date) => handleDayCell(habit, date)}
                       onOpen={() => onOpenHabit(habit)}
                       onOpenNote={() => setSheet({ habit, date: selected })}
                     />
@@ -510,10 +576,12 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
           </div>
         )}
 
+        {asTable && displayed?.[0] && <DayLegend habit={displayed[0]} states={tableStates} />}
+
         {(displayed?.length ?? 0) >= 2 && (
           <p className="text-center text-sm text-faint md:text-left">
-            Pour réorganiser : {wide ? 'fais glisser une ligne' : 'appui long et glisse'}, ou Alt + ↑/↓ au
-            clavier.
+            Pour réorganiser :{' '}
+            {wide ? 'fais glisser une ligne, ou Alt + ↑/↓ au clavier.' : 'appui long et glisse.'}
           </p>
         )}
 
@@ -546,19 +614,6 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
           {!loading && wide && (
             <OngoingChallenges habits={habits ?? []} logsByHabit={logsByHabit} today={today} />
           )}
-
-          {backupReminder && (
-            <button
-              onClick={onOpenSettings}
-              className={`flex items-center gap-3 rounded-card bg-surface px-4 py-3.5 text-left ${clickableCard}`}
-            >
-              <Icon name="archive" size={18} className="shrink-0 text-ink" />
-              <span className="text-sm leading-snug text-muted">
-                Tes données ne vivent que sur cet appareil : pense à exporter une sauvegarde.
-              </span>
-              <Icon name="chevronRight" size={16} stroke={2} className="ml-auto shrink-0 text-faint" />
-            </button>
-          )}
         </aside>
       </div>
 
@@ -569,6 +624,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
             .get(sheet.habit.id)
             ?.find((l) => l.date === dayKey(sheet.date))}
           forDate={sheet.date}
+          day={sheetDay(sheet.habit, sheet.date)}
           actions={{
             addQuantityValue: (amount, note) =>
               addQuantityValue(sheet.habit.id, sheet.date, amount, note),
@@ -601,13 +657,13 @@ function daySummary(done: number, total: number, isToday: boolean): string {
   return left === 1 ? 'Plus qu’une habitude.' : `Encore ${left} habitudes.`;
 }
 
-function recapSentence({ pct, deltaPct, bestHabit }: WeeklyRecap): string {
+function recapSentence({ pct, done, expected, deltaPct, bestHabit }: WeeklyRecap): string {
   const delta =
     deltaPct === null || deltaPct === 0
       ? ''
-      : `, ${Math.abs(deltaPct)} points de ${deltaPct > 0 ? 'plus' : 'moins'} que la précédente`;
-  const best = bestHabit ? ` La plus régulière : ${bestHabit.name}.` : '';
-  return `Semaine dernière remplie à ${pct}\u00a0%${delta}.${best}`;
+      : `, ${plural(Math.abs(deltaPct), 'point')} de ${deltaPct > 0 ? 'plus' : 'moins'} que la précédente`;
+  const best = bestHabit && bestHabit.pct > 0 ? ` La plus régulière : ${bestHabit.name}.` : '';
+  return `Semaine dernière remplie à ${formatPct(pct)} (${done} sur ${expected})${delta}.${best}`;
 }
 
 /* ──────────────────────────── sous-composants ──────────────────────────── */
@@ -653,8 +709,17 @@ function WeekStrip({
   selectedKey: string;
   onSelect: (index: number) => void;
 }) {
+  const active = days.findIndex((d) => d.key === selectedKey);
   return (
-    <div className="mt-4 grid grid-cols-7 gap-1 sm:gap-2">
+    <div className="relative mt-4 grid grid-cols-7 gap-(--gap) [--gap:4px] sm:[--gap:8px]">
+      {/* Un seul repère, qui va d'un jour à l'autre. */}
+      {active >= 0 && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 w-[calc((100%-6*var(--gap))/7)] rounded-chip bg-surface ring-2 ring-ink transition-transform duration-200"
+          style={{ transform: `translateX(calc(${active} * (100% + var(--gap))))` }}
+        />
+      )}
       {days.map((day, index) => {
         const isSelected = day.key === selectedKey;
         const done = day.cells.filter((c) => c.done).length;
@@ -664,8 +729,8 @@ function WeekStrip({
             onClick={() => onSelect(index)}
             aria-pressed={isSelected}
             aria-label={`Voir le ${format(day.date, 'EEEE d MMMM', { locale: fr })}, ${done} sur ${day.cells.length}`}
-            className={`flex flex-col items-center gap-1.5 rounded-chip px-1 pb-1.5 pt-1.5 transition-colors sm:px-1.5 ${
-              isSelected ? 'bg-surface ring-2 ring-ink' : 'hover:bg-surface'
+            className={`relative flex flex-col items-center gap-1.5 rounded-chip px-1 pb-1.5 pt-1.5 transition-colors sm:px-1.5 ${
+              isSelected ? '' : 'hover:bg-surface'
             }`}
           >
             <span
@@ -728,7 +793,9 @@ function DetailedCard({
         <div className="min-w-0 flex-1">
           <div className="line-clamp-2 text-base font-bold leading-snug text-ink">{habit.name}</div>
           <div className="text-sm text-muted">
-            {isBoolean
+            {meta.pause
+              ? meta.pause.label
+              : isBoolean
               ? (meta.weekLabel ?? describeFrequency(habit.frequency))
               : [formatProgress(habit, meta.dayLog?.value ?? 0), meta.weekLabel].filter(Boolean).join(', ')}
           </div>
@@ -738,7 +805,11 @@ function DetailedCard({
             <IconButton icon="pen" label={`Ajouter une note : ${habit.name}`} onClick={onOpenNote} />
           </span>
         )}
-        <ActionButton habit={habit} done={meta.done} onClick={onToggle} />
+        {meta.pause?.onResume ? (
+          <ResumeButton habit={habit} onClick={meta.pause.onResume} />
+        ) : (
+          <ActionButton habit={habit} done={meta.done} onClick={onToggle} />
+        )}
       </div>
 
       <div className="mt-auto flex items-baseline gap-2 text-sm text-muted">
@@ -750,18 +821,22 @@ function DetailedCard({
             <span>{streakUnit(habit, meta.streak)} d’affilée</span>
           </>
         ) : (
-          'La série commence quand tu veux.'
+          // Un oubli n'efface pas les semaines d'avant.
+          (meta.record ? `${describeRecord(habit, meta.record)}.` : 'La série commence quand tu veux.')
         )}
       </div>
 
       <WeekRow habit={habit} week={meta.week.slice(-7)} onToggleDay={onToggleDay} />
-      <MiniHeatGrid habit={habit} heatmap={meta.miniHeatmap} />
+      <div>
+        <MiniHeatGrid habit={habit} heatmap={meta.miniHeatmap} />
+        <p className="mt-1.5 text-xs text-muted">6 derniers mois</p>
+      </div>
     </div>
   );
 }
 
-/** Les 7 derniers jours, un tap pour corriger : case pleine = fait, contour =
- *  prévu, atténuée = non prévu (reste tappable, un extra compte au total). */
+/** Les 7 derniers jours, un tap pour corriger (états : cf. `cellStyle`). Un jour
+ *  sans rien de prévu reste tappable, un extra compte au total. */
 function WeekRow({
   habit,
   week,
@@ -780,22 +855,22 @@ function WeekRow({
             e.stopPropagation();
             onToggleDay(day.date);
           }}
-          aria-label={`${day.complete ? 'Modifier' : 'Compléter'} ${
+          aria-label={`${day.state === 'done' ? 'Modifier' : 'Compléter'} ${
             day.isToday ? 'aujourd’hui' : `le ${day.key}`
-          }`}
-          aria-pressed={day.complete}
+          } : ${DAY_STATE_LABELS[day.state]}`}
           className="flex flex-col items-center gap-1"
         >
           <span className={`text-xs ${day.isToday ? 'font-extrabold text-ink' : 'text-muted'}`}>
             {day.label}
           </span>
           <span
-            className={`flex h-8 w-8 items-center justify-center rounded-[9px] border-2 text-on-color transition-colors ${
-              day.complete ? 'border-transparent' : day.due ? 'border-control' : 'border-line'
+            className={`flex h-8 w-8 items-center justify-center rounded-inner ${
+              day.state === 'done' ? 'text-on-color' : 'text-ink'
             }`}
-            style={day.complete ? { background: habit.color } : undefined}
+            style={cellStyle(habit, { state: day.state, level: 4 }, true)}
           >
-            {day.complete && <Icon name="check" size={16} stroke={3} />}
+            {day.state === 'done' && <Icon name="check" size={16} stroke={3} />}
+            {day.state === 'frozen' && <Icon name="snowflake" size={14} stroke={2} />}
           </span>
         </button>
       ))}
@@ -812,8 +887,8 @@ function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
           {week.days.map((cell) => (
             <span
               key={cell.key}
-              className="aspect-square w-full rounded-[2px]"
-              style={{ background: cellColor(habit, cell) }}
+              className="aspect-square w-full rounded-mark"
+              style={cellStyle(habit, cell)}
             />
           ))}
         </div>
@@ -868,7 +943,7 @@ function FirstHabit({ onCreate }: { onCreate: (template?: HabitTemplate) => void
       </div>
       <button onClick={() => onCreate()} className={`${primaryButton} mt-4 w-full sm:w-auto`}>
         <Icon name="plus" size={20} stroke={2.4} />
-        Créer une autre habitude
+        Créer la mienne
       </button>
     </section>
   );

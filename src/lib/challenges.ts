@@ -79,6 +79,26 @@ export function challengeProgress(
   };
 }
 
+/** Ce qui est déjà fait ce mois-là, et combien de jours peuvent encore l'être. */
+export function challengeRoom(
+  habit: Habit,
+  logs: HabitLog[],
+  month: string,
+  today: Date,
+): { done: number; left: number } {
+  const start = monthStart(month);
+  const end = endOfMonth(start);
+  const ref = startOfDay(today).getTime();
+  const byDate = logsByDate(logs);
+  let done = 0;
+  let left = 0;
+  for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
+    if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
+    else if (d.getTime() >= ref) left++;
+  }
+  return { done, left };
+}
+
 /** Tri d'affichage : en cours et à venir d'abord (mois croissant), puis les
  *  mois passés du plus récent au plus ancien. */
 export function sortChallenges(challenges: Challenge[], today: Date): Challenge[] {

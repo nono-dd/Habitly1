@@ -13,19 +13,22 @@ import type { Habit, PrivateJournalEntry } from '../../db/types.ts';
 const etat = vi.hoisted(() => ({ entries: [] as unknown[] }));
 const ecrire = vi.hoisted(() => ({
   addJournalEntry: vi.fn(async () => {}),
-  deleteJournalEntry: vi.fn(async () => {}),
+  deleteJournalEntry: vi.fn(async (id: string) => ({ id })),
+  restoreJournalEntry: vi.fn(async () => {}),
 }));
 
 vi.mock('../../hooks/usePrivateJournal.ts', () => ({
   usePrivateJournal: () => etat.entries,
   addJournalEntry: ecrire.addJournalEntry,
   deleteJournalEntry: ecrire.deleteJournalEntry,
+  restoreJournalEntry: ecrire.restoreJournalEntry,
 }));
 
 const FAKE_KEY = {} as CryptoKey;
 vi.mock('../../hooks/useVault.tsx', () => ({ useVault: () => ({ key: FAKE_KEY }) }));
 
 import { PrivateJournalView } from './PrivateJournalView.tsx';
+import { NoticeBar } from '../ui/NoticeBar.tsx';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
   id: 'h1',
@@ -83,14 +86,14 @@ describe('PrivateJournalView — ajout', () => {
 });
 
 describe('PrivateJournalView — entrées existantes', () => {
-  it('affiche les entrées et supprime au clic sur la corbeille', async () => {
+  it('affiche les entrées, supprime au clic sur la corbeille, et « Annuler » remet la note', async () => {
     const entry: PrivateJournalEntry = {
       id: 'e1',
       createdAt: '2026-08-10T09:00:00.000Z',
       text: 'Bonne séance',
     };
     etat.entries = [entry];
-    render(<PrivateJournalView habits={[]} />);
+    render(<><PrivateJournalView habits={[]} /><NoticeBar /></>);
 
     expect(screen.getByText('Bonne séance')).toBeTruthy();
 
@@ -98,5 +101,12 @@ describe('PrivateJournalView — entrées existantes', () => {
       screen.getByLabelText('Supprimer').click();
     });
     expect(ecrire.deleteJournalEntry).toHaveBeenCalledWith('e1');
+    // Le message ne répète pas le texte d'une note privée.
+    expect(screen.getByRole('status').textContent).toBe('Note supprimée.Annuler');
+
+    await act(async () => {
+      screen.getByText('Annuler').click();
+    });
+    expect(ecrire.restoreJournalEntry).toHaveBeenCalledWith({ id: 'e1' });
   });
 });

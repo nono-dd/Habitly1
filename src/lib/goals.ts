@@ -1,7 +1,8 @@
-import { startOfDay, startOfWeek, addDays, parseISO, differenceInCalendarDays } from 'date-fns';
+import { startOfDay, startOfWeek, addDays, parseISO, differenceInCalendarDays, format } from 'date-fns';
+import { fr } from 'date-fns/locale';
 import type { Goal, GoalPriority, GoalTracking, Milestone, Measurement, Habit, HabitLog } from '../db/types.ts';
 import { expectedDays } from './streaks.ts';
-import { isDayComplete, logsByDate } from './tracking.ts';
+import { formatNumber, isDayComplete, logsByDate, plural, unitFor } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
 /**
@@ -33,6 +34,14 @@ export function milestoneProgress(milestones: Milestone[]): number {
   return Math.round((done / milestones.length) * 100);
 }
 
+/** Relevés du plus ancien au plus récent ; le même jour, dans l'ordre de saisie. */
+export function sortMeasurements(measurements: readonly Measurement[]): Measurement[] {
+  return [...measurements].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
+  });
+}
+
 /**
  * Ratio (dernière mesure − startValue) / (targetValue − startValue), clampé
  * [0,100]. La formule est symétrique : elle fonctionne aussi bien pour un
@@ -49,10 +58,7 @@ export function quantitativeProgress(
   measurements: Measurement[],
 ): number {
   if (measurements.length === 0) return 0;
-  const latest = [...measurements].sort((a, b) => {
-    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
-    return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
-  })[measurements.length - 1]!;
+  const latest = sortMeasurements(measurements)[measurements.length - 1]!;
 
   const { startValue, targetValue } = tracking;
   if (targetValue === startValue) return 100;
@@ -74,13 +80,24 @@ export function qualitativeProgress(
   logs: HabitLog[],
   today: Date,
 ): number {
-  if (!habit) return 0;
+  const { done, expected } = qualitativeCount(bounds, habit, logs, today);
+  return expected === 0 ? 0 : Math.round((done / expected) * 100);
+}
+
+/** Jours tenus et jours prévus derrière ce taux. */
+function qualitativeCount(
+  bounds: Pick<Goal, 'startDate' | 'targetDate'>,
+  habit: Habit | undefined,
+  logs: HabitLog[],
+  today: Date,
+): { done: number; expected: number } {
+  if (!habit) return { done: 0, expected: 0 };
   const byDate = logsByDate(logs);
   const start = startOfDay(parseISO(bounds.startDate));
   const end = startOfDay(
     parseISO(bounds.targetDate) < startOfDay(today) ? bounds.targetDate : dayKey(today),
   );
-  if (start.getTime() > end.getTime()) return 0;
+  if (start.getTime() > end.getTime()) return { done: 0, expected: 0 };
 
   const isExpected = expectedDays(habit, byDate);
   let expected = 0;
@@ -90,13 +107,14 @@ export function qualitativeProgress(
     expected++;
     if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
   }
-  return expected === 0 ? 0 : Math.round((done / expected) * 100);
+  return { done, expected };
 }
 
 export interface WeeklyQualitativePoint {
   /** yyyy-MM-dd, lundi de la semaine. */
   weekStart: string;
-  pct: number;
+  /** `null` : rien n'était attendu cette semaine-là (habitude en pause). */
+  pct: number | null;
 }
 
 /**
@@ -131,7 +149,7 @@ export function qualitativeWeeklySeries(
       expected++;
       if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
     }
-    points.push({ weekStart: dayKey(weekStart), pct: expected === 0 ? 0 : Math.round((done / expected) * 100) });
+    points.push({ weekStart: dayKey(weekStart), pct: expected === 0 ? null : Math.round((done / expected) * 100) });
     weekStart = addDays(weekStart, 7);
   }
   return points;
@@ -155,6 +173,79 @@ export function goalProgress(goal: Goal, ctx: GoalProgressContext): number {
     case 'QUALITATIVE':
       return qualitativeProgress(goal, ctx.habit, ctx.habitLogs, ctx.today);
   }
+}
+
+/** Ce que le pourcentage résume, en clair : « 77,2 kg, cible 75 kg », « 2 étapes sur 5 ».
+ *  `null` quand il n'y a rien à compter. */
+export function goalFacts(goal: Goal, ctx: GoalProgressContext): string | null {
+  const { tracking } = goal;
+  switch (tracking.type) {
+    case 'MILESTONES': {
+      const total = ctx.milestones.length;
+      const done = ctx.milestones.filter((m) => m.done).length;
+      return total === 0 ? null : `${plural(done, 'étape')} sur ${total}`;
+    }
+    case 'QUANTITATIVE': {
+      const { startValue, targetValue, unit } = tracking;
+      const now = sortMeasurements(ctx.measurements).at(-1)?.value;
+      const value = (n: number) => `${formatNumber(n)} ${unitFor(n, unit)}`;
+      return `${now === undefined ? `Départ ${value(startValue)}` : value(now)}, cible ${value(targetValue)}`;
+    }
+    case 'QUALITATIVE': {
+      const { done, expected } = qualitativeCount(goal, ctx.habit, ctx.habitLogs, ctx.today);
+      if (!ctx.habit || expected === 0) return null;
+      return ctx.habit.frequency.type === 'TIMES_PER_WEEK'
+        ? `${done} fois sur ${expected} prévues`
+        : `${plural(done, 'jour')} sur ${expected} prévus`;
+    }
+  }
+}
+
+/** En dessous, une droite tirée dans les relevés ne serait que du bruit. */
+const FORECAST_MIN_MEASUREMENTS = 3;
+const FORECAST_MIN_DAYS = 14;
+/** Au-delà de deux ans, annoncer un mois serait une fausse précision. */
+const FORECAST_MAX_DAYS = 730;
+
+/**
+ * Quand la cible serait atteinte si le rythme des relevés continuait (droite des
+ * moindres carrés), à ne pas confondre avec l'échéance, qui est une promesse.
+ * `null` si les relevés sont trop peu nombreux ou trop rapprochés, si la cible est
+ * déjà atteinte, ou s'ils ne vont pas vers elle : mieux vaut se taire que deviner.
+ */
+export function goalForecast(
+  tracking: Extract<GoalTracking, { type: 'QUANTITATIVE' }>,
+  measurements: Measurement[],
+  today: Date,
+): Date | null {
+  const sorted = sortMeasurements(measurements);
+  if (sorted.length < FORECAST_MIN_MEASUREMENTS) return null;
+  const first = parseISO(sorted[0]!.date);
+  const points = sorted.map((m) => ({ x: differenceInCalendarDays(parseISO(m.date), first), y: m.value }));
+  const last = points[points.length - 1]!;
+  if (last.x < FORECAST_MIN_DAYS) return null;
+
+  const up = tracking.targetValue >= tracking.startValue;
+  if (up ? last.y >= tracking.targetValue : last.y <= tracking.targetValue) return null;
+
+  const mean = (of: (p: (typeof points)[number]) => number) =>
+    points.reduce((sum, p) => sum + of(p), 0) / points.length;
+  const mx = mean((p) => p.x);
+  const my = mean((p) => p.y);
+  const slope = mean((p) => (p.x - mx) * (p.y - my)) / mean((p) => (p.x - mx) ** 2);
+  const days = (tracking.targetValue - last.y) / slope;
+  if (!(days > 0) || days > FORECAST_MAX_DAYS) return null;
+
+  const date = addDays(first, last.x + Math.round(days));
+  return date.getTime() < startOfDay(today).getTime() ? null : date;
+}
+
+/** « début octobre 2026 » : une prévision n'a pas la précision d'un jour. */
+export function describeForecast(date: Date): string {
+  const day = date.getDate();
+  const part = day <= 10 ? 'début' : day <= 20 ? 'mi' : 'fin';
+  const month = format(date, 'MMMM yyyy', { locale: fr });
+  return part === 'mi' ? `mi-${month}` : `${part} ${month}`;
 }
 
 /** Jours restants avant `targetDate`. Peut être négatif (dépassée) — pas de

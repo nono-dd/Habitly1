@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { act } from 'react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 
@@ -32,6 +32,7 @@ vi.mock('../../hooks/useChallenges.ts', () => ({
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 
 import { ChallengeSection } from './ChallengeSection.tsx';
+import { LeaveDialog } from '../ui/LeaveDialog.tsx';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
   id: 'h1',
@@ -111,6 +112,17 @@ describe('ChallengeSection — création', () => {
   });
 });
 
+it('prévient avant de lancer un défi perdu d’avance', async () => {
+  etat.challenges = [];
+  // Le 12 août, 2 jours déjà faits : restent 20 jours, du 12 au 31.
+  render(<ChallengeSection logsByHabit={new Map([['h1', [log('2026-08-01'), log('2026-08-02')]]])} />);
+  await act(async () => screen.getByText('Nouveau défi').click());
+  fireEvent.change(screen.getByLabelText('Habitude'), { target: { value: 'h1' } });
+  expect(screen.getByRole('status').textContent).toBe('Déjà 2 jours ce mois-là. Encore 20 jours pour le tenir.');
+  fireEvent.change(screen.getByLabelText('Jours visés'), { target: { value: '25' } });
+  expect(screen.getByRole('status').textContent).toContain('22 jours au maximum');
+});
+
 describe('ChallengeSection — suppression', () => {
   it('supprime seulement après confirmation', async () => {
     etat.challenges = [
@@ -128,4 +140,24 @@ describe('ChallengeSection — suppression', () => {
     });
     expect(ecrire.deleteChallenge).toHaveBeenCalledWith('c1');
   });
+});
+
+it('un défi commencé ne se ferme pas sans demander ; vierge, si', async () => {
+  etat.challenges = [];
+  render(<><ChallengeSection logsByHabit={new Map()} /><LeaveDialog /></>);
+  const cliquer = (nom: string) => act(async () => screen.getByRole('button', { name: nom }).click());
+  await cliquer('Nouveau défi');
+  await cliquer('Annuler');
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  await cliquer('Nouveau défi');
+  const jours = screen.getByLabelText('Jours visés') as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(jours, '12');
+    jours.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await cliquer('Annuler');
+  expect(screen.getByRole('alertdialog')).toBeTruthy();
+  await cliquer('Quitter');
+  expect(screen.queryByRole('dialog')).toBeNull();
 });

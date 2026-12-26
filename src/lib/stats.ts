@@ -23,6 +23,9 @@ function judge(habit: Habit, byDate: Map<string, HabitLog> | undefined) {
 
 export interface HabitRate {
   habit: Habit;
+  /** Ce que le taux résume : `done` jours tenus sur `expected` prévus. */
+  done: number;
+  expected: number;
   /** `null` : rien n'était encore attendu sur la période. « 0 % » dirait à tort
    *  que tout a été manqué. */
   pct: number | null;
@@ -47,13 +50,16 @@ export function completionRates(
       expected++;
       if (judged.done(key)) done++;
     }
-    return { habit, pct: expected === 0 ? null : Math.round((done / expected) * 100) };
+    return { habit, done, expected, pct: expected === 0 ? null : Math.round((done / expected) * 100) };
   });
 }
 
 export interface GlobalTrend {
   /** Taux global des `days` derniers jours (toutes habitudes confondues). */
   pct: number;
+  /** Ce que le taux résume : `done` fois tenues sur `expected` prévues. */
+  done: number;
+  expected: number;
   /** Écart en points vs les `days` jours PRÉCÉDENTS, null si aucune donnée avant
    *  (fenêtre sans aucun jour attendu — app plus récente que 2 × `days`). */
   deltaPct: number | null;
@@ -72,7 +78,7 @@ export function globalTrend(
 ): GlobalTrend | null {
   const today = startOfDay(ref);
   const judged = habits.map((h) => judge(h, logsByHabit.get(h.id)));
-  const windowRate = (offset: number): number | null => {
+  const windowRate = (offset: number) => {
     let expected = 0;
     let done = 0;
     for (let i = offset; i < offset + days; i++) {
@@ -84,19 +90,20 @@ export function globalTrend(
         if (j.done(key)) done++;
       }
     }
-    return expected === 0 ? null : Math.round((done / expected) * 100);
+    return expected === 0 ? null : { done, expected, pct: Math.round((done / expected) * 100) };
   };
 
   const current = windowRate(0);
   if (current === null) return null;
   const previous = windowRate(days);
-  return { pct: current, deltaPct: previous === null ? null : current - previous };
+  return { ...current, deltaPct: previous === null ? null : current.pct - previous.pct };
 }
 
 export interface WeekBar {
   key: string;
   label: string;
-  pct: number;
+  /** `null` : rien n'était attendu cette semaine-là (tout en pause, par exemple). */
+  pct: number | null;
 }
 
 /**
@@ -141,7 +148,7 @@ export function weeklyCompletion(
     bars.push({
       key: `w-${w}`,
       label: isCurrent ? 'S' : `S-${w}`,
-      pct: expected === 0 ? 0 : Math.round((done / expected) * 100),
+      pct: expected === 0 ? null : Math.round((done / expected) * 100),
     });
   }
   return bars;

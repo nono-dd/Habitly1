@@ -1,4 +1,5 @@
 import { Icon, type IconName } from '../ui/Icon.tsx';
+import { press } from '../ui/kit.tsx';
 import { Logo } from '../ui/Logo.tsx';
 import { TABS, type TabbedScreen } from './tabs.ts';
 
@@ -45,7 +46,7 @@ export function SideNav({
         onClick={onCreate}
         aria-label={createLabel}
         title={createLabel}
-        className="mx-auto mt-6 flex h-12 w-12 shrink-0 items-center justify-center gap-2 rounded-chip bg-ink text-sm font-semibold text-frame transition duration-150 hover:opacity-85 active:scale-[0.98] xl:mx-0 xl:h-11 xl:w-full"
+        className={`mx-auto mt-6 flex h-12 w-12 shrink-0 items-center justify-center gap-2 rounded-chip bg-ink text-sm font-semibold text-frame hover:opacity-85 xl:mx-0 xl:h-11 xl:w-full ${press}`}
       >
         <Icon name="plus" size={18} stroke={2.2} />
         <span className="hidden xl:inline">{createLabel}</span>
@@ -89,7 +90,7 @@ function SideItem({
     <button
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      className={`flex w-full shrink-0 flex-col items-center gap-1 rounded-chip px-1 py-2.5 text-xs tracking-tight transition-colors xl:flex-row xl:gap-3 xl:px-3 xl:py-2.5 xl:text-left xl:text-sm xl:tracking-normal ${
+      className={`flex w-full shrink-0 flex-col items-center gap-1 rounded-chip px-1 py-2.5 text-xs tracking-tight ${press} xl:flex-row xl:gap-3 xl:px-3 xl:py-2.5 xl:text-left xl:text-sm xl:tracking-normal ${
         active
           ? 'bg-surface font-extrabold text-ink'
           : 'font-medium text-muted hover:bg-surface hover:text-ink'

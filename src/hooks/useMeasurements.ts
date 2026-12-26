@@ -36,3 +36,29 @@ export async function addMeasurement(
   });
   return id;
 }
+
+/** Corrige un relevé. `note` vide : la note s'en va. */
+export async function updateMeasurement(
+  id: string,
+  { date, value, note }: { date: string; value: number; note: string },
+): Promise<void> {
+  await db.measurements.update(id, (m) => {
+    m.date = date;
+    m.value = value;
+    if (note) m.note = note;
+    else delete m.note;
+  });
+}
+
+/** Rend le relevé retiré, pour pouvoir le remettre (cf. `restoreMeasurement`). */
+export async function deleteMeasurement(id: string): Promise<Measurement | undefined> {
+  return db.transaction('rw', db.measurements, async () => {
+    const row = await db.measurements.get(id);
+    await db.measurements.delete(id);
+    return row;
+  });
+}
+
+export async function restoreMeasurement(row: Measurement): Promise<void> {
+  await db.measurements.put(row);
+}

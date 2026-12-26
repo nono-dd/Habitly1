@@ -1,11 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
-import type { Habit } from '../db/types.ts';
-import { awardGlobal } from './useBadges.ts';
+import type { Habit, Pause } from '../db/types.ts';
+import { awardForHabit, awardGlobal } from './useBadges.ts';
 import { addQuantityValue } from './useHabitLogs.ts';
 import { timerElapsedMs, timerResult, timerState, trackingOf } from '../lib/tracking.ts';
 import { nextFrequencyHistory, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
 import { sortHabits } from '../lib/habitOrder.ts';
+import { addPause, nextDayKey, removePause } from '../lib/pauses.ts';
+import { dayKey } from '../lib/frequency.ts';
+import { addDays } from 'date-fns';
 
 /**
  * Accès aux habitudes. Toute la persistance des habitudes passe par ici :
@@ -20,6 +23,7 @@ export type HabitDraft = Omit<
   | 'activeTimerStartedAt'
   | 'timerAccumulatedMs'
   | 'frequencyHistory'
+  | 'pauses'
 >;
 
 /** Habitudes actives (non archivées), dans l'ordre manuel (`order`, cf.
@@ -30,6 +34,11 @@ export function useActiveHabits(): Habit[] | undefined {
     async () => sortHabits(await db.habits.filter((h) => !h.archived).toArray()),
     [],
   );
+}
+
+/** Une habitude, relue à chaque changement ; `undefined` le temps de la lecture. */
+export function useHabit(id: string): Habit | undefined {
+  return useLiveQuery(() => db.habits.get(id), [id]);
 }
 
 /** Persiste un ordre complet (glisser-déposer) : `order` = position dans `ids`.
@@ -95,6 +104,68 @@ export async function updateHabit(
     await db.habits.update(id, { ...changes, ...(frequencyHistory ? { frequencyHistory } : {}) });
     return db.habits.get(id);
   });
+}
+
+async function changePauses(id: string, change: (pauses: Pause[] | undefined) => Pause[]): Promise<void> {
+  await db.habits
+    .where('id')
+    .equals(id)
+    .modify((h) => {
+      h.pauses = change(h.pauses);
+    });
+}
+
+/** Met en pause dès aujourd'hui, pour `days` jours ou sans date de fin (`null`).
+ *  Remplace la pause en cours : « deux semaines » se compte à partir d'aujourd'hui. */
+export async function pauseHabit(id: string, days: number | null): Promise<void> {
+  const today = new Date();
+  const from = dayKey(today);
+  const until = days === null ? undefined : dayKey(addDays(today, days));
+  await changePauses(id, (p) => addPause(removePause(p, from), from, until));
+}
+
+/** Reprend aujourd'hui ; les jours déjà passés en pause le restent. */
+export async function resumeHabit(id: string): Promise<void> {
+  await changePauses(id, (p) => removePause(p, dayKey(new Date())));
+}
+
+/** Ce qu'on décide d'un jour : fait, passé (n'ajoute rien, ne casse rien), ou ni
+ *  l'un ni l'autre. */
+export type DayChoice = 'done' | 'skipped' | 'open';
+
+/**
+ * Applique ce choix à un jour. `done` ne vaut que pour « fait / pas fait », les
+ * autres suivis se saisissent ; passer un jour ne leur retire jamais ce qui a déjà
+ * été noté.
+ */
+export async function setDay(id: string, date: Date, choice: DayChoice): Promise<void> {
+  const key = dayKey(date);
+  const added = await db.transaction('rw', [db.habits, db.habitLogs], async () => {
+    const habit = await db.habits.get(id);
+    if (!habit) return false;
+    const until = nextDayKey(key);
+    await changePauses(id, (p) =>
+      choice === 'skipped' ? addPause(p, key, until) : removePause(p, key, until),
+    );
+    if (trackingOf(habit).type !== 'BOOLEAN') return false;
+
+    const day = db.habitLogs.where('[habitId+date]').equals([id, key]);
+    if (choice !== 'done') {
+      await day.delete();
+      return false;
+    }
+    if (await day.first()) return false;
+    await db.habitLogs.add({
+      id: crypto.randomUUID(),
+      habitId: id,
+      date: key,
+      createdAt: new Date().toISOString(),
+    });
+    return true;
+  });
+  // Comme pour un check-in, les badges ne s'évaluent qu'à la validation. Passer un
+  // jour peut aussi rallonger une série : elle sera jugée au prochain check-in.
+  if (added) await awardForHabit(id);
 }
 
 export async function archiveHabit(id: string): Promise<void> {

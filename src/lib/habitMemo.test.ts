@@ -45,6 +45,13 @@ describe('habitSignature', () => {
     expect(sig(eau, [log(JOUR, 1)])).not.toBe(sig(eau, [log(JOUR, 1.5)]));
   });
 
+  it('une pause change la signature : elle décide des jours attendus', () => {
+    const logs = [log(JOUR)];
+    const passe: Habit = { ...habit, pauses: [{ from: '2026-06-28', until: JOUR }] };
+    expect(sig(passe, logs)).not.toBe(sig(habit, logs));
+    expect(sig(passe, logs)).not.toBe(sig({ ...habit, pauses: [{ from: '2026-06-28' }] }, logs));
+  });
+
   it('la cible figée d’un jour entre dans la signature (elle décide du verdict)', () => {
     const jour = log(JOUR, 2);
     expect(sig(habit, [{ ...jour, target: 2 }])).not.toBe(sig(habit, [{ ...jour, target: 3 }]));

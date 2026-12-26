@@ -1,4 +1,5 @@
 import type { IconName } from '../components/ui/Icon.tsx';
+import { plural } from './tracking.ts';
 
 /**
  * PHASE 2 — catalogue & moteur de badges (cf. docs/streak-badges-spec.md).
@@ -48,7 +49,7 @@ export const BADGE_CATALOG: BadgeDef[] = [
     scope: 'habit',
     group: 'Cumul',
     title: `${n}`,
-    sub: `${n} complétions`,
+    sub: plural(n, 'complétion'),
     icon: 'target',
     condition: (ctx) => ctx.totalCompletions >= n,
   })),

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Challenge, Habit, HabitLog } from '../db/types.ts';
-import { challengeProgress, sortChallenges, currentMonth, monthLabel } from './challenges.ts';
+import { challengeProgress, challengeRoom, sortChallenges, currentMonth, monthLabel } from './challenges.ts';
 
 /** Référence : 15 juin 2026. */
 const today = new Date(2026, 5, 15);
@@ -82,5 +82,17 @@ describe('helpers de mois', () => {
   });
   it('monthLabel en français', () => {
     expect(monthLabel('2026-11')).toBe('novembre 2026');
+  });
+});
+
+describe('challengeRoom : ce qui peut encore être fait', () => {
+  it('aujourd’hui compte tant qu’il n’est pas fait', () => {
+    expect(challengeRoom(habit, juneLogs([1, 2]), '2026-06', today)).toEqual({ done: 2, left: 16 });
+    expect(challengeRoom(habit, juneLogs([1, 2, 15]), '2026-06', today)).toEqual({ done: 3, left: 15 });
+  });
+
+  it('un mois à venir est entier, un mois passé n’a plus rien à offrir', () => {
+    expect(challengeRoom(habit, [], '2026-07', today)).toEqual({ done: 0, left: 31 });
+    expect(challengeRoom(habit, [log('2026-05-30')], '2026-05', today)).toEqual({ done: 1, left: 0 });
   });
 });

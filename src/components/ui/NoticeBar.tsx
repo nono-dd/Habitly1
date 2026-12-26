@@ -1,0 +1,41 @@
+import { useEffect } from 'react';
+import { dismissNotice, useNotice } from '../../hooks/useNotice.ts';
+import { Icon } from './Icon.tsx';
+import { IconButton } from './kit.tsx';
+
+/** Barre du bas : ce qui vient d'être fait, et de quoi le défaire. */
+export function NoticeBar() {
+  const notice = useNotice();
+
+  useEffect(() => {
+    if (!notice?.seconds) return;
+    const id = window.setTimeout(() => dismissNotice(notice), notice.seconds * 1000);
+    return () => window.clearTimeout(id);
+  }, [notice]);
+
+  if (!notice) return null;
+  const { message, action } = notice;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-3 border-t border-line bg-surface py-1.5 pl-4 pr-1.5"
+    >
+      <Icon name="check" size={16} stroke={2.4} className="shrink-0 text-ink" />
+      <span className="line-clamp-2 min-w-0 flex-1 text-sm leading-snug text-ink">{message}</span>
+      {action && (
+        <button
+          onClick={() => {
+            // Retiré d'abord : l'action peut poser son propre message.
+            dismissNotice(notice);
+            void action.run();
+          }}
+          aria-label={action.description}
+          className="min-h-11 shrink-0 px-2 text-sm font-semibold text-ink underline underline-offset-4"
+        >
+          {action.label}
+        </button>
+      )}
+      <IconButton icon="x" label="Masquer le message" onClick={() => dismissNotice(notice)} />
+    </div>
+  );
+}

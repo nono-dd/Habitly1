@@ -62,6 +62,24 @@ export async function reorderMilestone(id: string, direction: 'up' | 'down'): Pr
   });
 }
 
-export async function deleteMilestone(id: string): Promise<void> {
-  await db.milestones.delete(id);
+/** Rend l'étape retirée, pour pouvoir la remettre (cf. `restoreMilestone`). */
+export async function deleteMilestone(id: string): Promise<Milestone | undefined> {
+  return db.transaction('rw', db.milestones, async () => {
+    const row = await db.milestones.get(id);
+    await db.milestones.delete(id);
+    return row;
+  });
+}
+
+/** Remet une étape à sa place. Une autre a pu prendre son rang entre-temps : elle et
+ *  les suivantes se décalent, sinon Monter / Descendre échangerait deux rangs égaux. */
+export async function restoreMilestone(row: Milestone): Promise<void> {
+  await db.transaction('rw', db.milestones, async () => {
+    const siblings = await db.milestones.where('goalId').equals(row.goalId).toArray();
+    if (siblings.some((m) => m.order === row.order)) {
+      for (const m of siblings)
+        if (m.order >= row.order) await db.milestones.update(m.id, { order: m.order + 1 });
+    }
+    await db.milestones.put(row);
+  });
 }

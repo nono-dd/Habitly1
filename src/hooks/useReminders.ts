@@ -78,7 +78,7 @@ export function useReminders(): void {
         // `tag` déduplique côté OS si deux onglets sont ouverts. Fire-and-forget :
         // un échec d'affichage ne doit pas empêcher de marquer « notifié ».
         void showReminderNotification(habit.name, {
-          body: 'C’est l’heure — un tap et c’est fait.',
+          body: 'C’est l’heure. Touche pour ouvrir l’app.',
           tag: key,
         }).catch(() => {});
         kept.push(key);

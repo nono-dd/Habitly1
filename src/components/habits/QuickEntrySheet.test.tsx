@@ -70,7 +70,8 @@ afterEach(() => {
 describe('QuickEntrySheet — BOOLEAN', () => {
   it('enregistre la note et ferme', async () => {
     const a = actions();
-    render(<QuickEntrySheet habit={habit()} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+    const fait = { id: 'l', habitId: 'h1', date: '2026-08-12', createdAt: '2026-08-12T08:00:00.000Z' };
+    render(<QuickEntrySheet habit={habit()} todayLog={fait} actions={a} onClose={vi.fn()} />);
 
     setInput(screen.getByPlaceholderText('Ajouter une note (optionnel)'), '  Bien concentré  ');
     await act(async () => {
@@ -78,6 +79,11 @@ describe('QuickEntrySheet — BOOLEAN', () => {
     });
 
     expect(a.setNote).toHaveBeenCalledWith('Bien concentré');
+  });
+
+  it('ne propose pas de note un jour non fait : elle ne s’enregistrerait nulle part', () => {
+    render(<QuickEntrySheet habit={habit()} todayLog={undefined} actions={actions()} onClose={vi.fn()} />);
+    expect(screen.queryByLabelText('Note du jour')).toBeNull();
   });
 });
 
@@ -246,5 +252,44 @@ describe('QuickEntrySheet — jour de référence (useToday, pas l’horloge sys
     expect(screen.getByPlaceholderText('Ajouter (min)')).toBeTruthy();
     expect(screen.queryByText(/aujourd’hui/)).toBeNull();
     expect(screen.getByText(/10 août/)).toBeTruthy();
+  });
+});
+
+describe('QuickEntrySheet — la note survit à la fermeture', () => {
+  const fait = { id: 'l', habitId: 'h1', date: '2026-08-12', createdAt: '2026-08-12T08:00:00.000Z', note: 'Avant' };
+  const note = () => screen.getByLabelText('Note du jour');
+  const echap = () =>
+    act(async () => {
+      screen.getByRole('dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+  it.each([
+    ['la croix', () => act(async () => screen.getByLabelText('Fermer').click())],
+    ['Échap', echap],
+    ['un toucher à côté', () => act(async () => screen.getByRole('dialog').parentElement!.click())],
+  ])('fermée par %s, elle est enregistrée', async (_nom, fermer) => {
+    const a = actions();
+    const onClose = vi.fn();
+    render(<QuickEntrySheet habit={habit()} todayLog={fait} actions={a} onClose={onClose} />);
+    setInput(note(), ' Après ');
+    await fermer();
+    expect(a.setNote).toHaveBeenCalledExactlyOnceWith('Après');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('inchangée, rien n’est écrit', async () => {
+    const a = actions();
+    render(<QuickEntrySheet habit={habit()} todayLog={fait} actions={a} onClose={vi.fn()} />);
+    await echap();
+    expect(a.setNote).not.toHaveBeenCalled();
+  });
+
+  it('gardée aussi quand rien n’est encore saisi ce jour-là', async () => {
+    const a = actions();
+    const eau = habit({ tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } });
+    render(<QuickEntrySheet habit={eau} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+    setInput(note(), 'Oubliée au bureau');
+    await echap();
+    expect(a.setNote).toHaveBeenCalledWith('Oubliée au bureau');
   });
 });

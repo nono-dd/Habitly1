@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import type { Habit, HabitLog } from '../db/types.ts';
 import {
+  plural,
+  unitFor,
   isDayComplete,
   correctQuantity,
   quickAmounts,
@@ -361,5 +363,15 @@ describe('computeElapsedValue', () => {
     const now = new Date('2026-06-29T07:59:00.000Z');
     expect(computeElapsedValue('min', start, now)).toBe(0);
     expect(computeElapsedValue('s', start, now)).toBe(0);
+  });
+});
+
+describe('accord au nombre', () => {
+  it('le pluriel commence à deux', () => {
+    expect([0, 1, 1.5, 2].map((n) => plural(n, 'jour'))).toEqual(['0 jour', '1 jour', '1,5 jour', '2 jours']);
+    expect([1, 2].map((n) => unitFor(n, 'pages'))).toEqual(['page', 'pages']);
+  });
+  it('laisse les unités dont le « s » n’est pas un pluriel, et celles écrites à la main', () => {
+    expect(['pas', 'fois', 'L', 's', 'tapis'].map((u) => unitFor(1, u))).toEqual(['pas', 'fois', 'L', 's', 'tapis']);
   });
 });

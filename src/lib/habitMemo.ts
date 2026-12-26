@@ -30,8 +30,8 @@ export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string)
     for (let i = 0; i < t.length; i++) empreinte = (empreinte * 31 + t.charCodeAt(i)) | 0;
   }
 
-  // Champs de l'habitude dont dépendent séries et grille : la fréquence décide
-  // des jours attendus, le suivi de ce qu'est un jour « complet », `createdAt`
+  // Champs de l'habitude dont dépendent séries et grille : la fréquence et les
+  // pauses décident des jours attendus, le suivi de ce qu'est un jour « complet », `createdAt`
   // et la couleur du rendu de la grille.
   return [
     todayKey,
@@ -41,6 +41,7 @@ export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string)
     habit.color,
     JSON.stringify(habit.frequency),
     JSON.stringify(habit.frequencyHistory ?? null),
+    JSON.stringify(habit.pauses ?? null),
     JSON.stringify(habit.tracking ?? null),
   ].join('|');
 }

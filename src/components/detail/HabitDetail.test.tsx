@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 
 /**
@@ -18,15 +18,25 @@ const AUJOURD_HUI = new Date(2026, 7, 12); // mercredi 12 août 2026
 const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
 
 const etat = vi.hoisted(() => ({ logs: [] as unknown[] }));
+const ecrire = vi.hoisted(() => ({
+  toggleCheckin: vi.fn(async (_habitId: string, _date: Date) => {}),
+  pauseHabit: vi.fn(async (_id: string, _days: number | null) => {}),
+  resumeHabit: vi.fn(async (_id: string) => {}),
+  setDay: vi.fn(async (_id: string, _date: Date, _choice: string) => {}),
+}));
 
 vi.mock('../../hooks/useHabitLogs.ts', () => ({
   useLogsOfHabit: () => etat.logs,
-  toggleCheckin: vi.fn(async () => {}),
+  toggleCheckin: ecrire.toggleCheckin,
   addQuantityValue: vi.fn(),
   setNote: vi.fn(),
   toggleChecklistItem: vi.fn(),
 }));
 vi.mock('../../hooks/useHabits.ts', () => ({
+  useHabit: () => undefined, // pas encore relue : la fiche montre l'habitude reçue
+  pauseHabit: ecrire.pauseHabit,
+  resumeHabit: ecrire.resumeHabit,
+  setDay: ecrire.setDay,
   startTimer: vi.fn(),
   pauseTimer: vi.fn(),
   resumeTimer: vi.fn(),
@@ -73,6 +83,7 @@ beforeEach(() => {
   // Testing Library.
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(HORLOGE_SYSTEME);
+  vi.clearAllMocks();
 });
 afterEach(() => {
   cleanup();
@@ -94,6 +105,15 @@ describe('HabitDetail — compteurs de série', () => {
     afficher([log('2026-08-10'), log('2026-08-11')]);
 
     expect(compteur('Série actuelle')).toBe('2');
+  });
+
+  it('au lendemain d’un oubli, dit ce qui a été tenu au lieu d’un zéro', () => {
+    afficher([log('2026-08-07'), log('2026-08-08'), log('2026-08-09'), log('2026-08-10')]);
+
+    expect(screen.queryByText('Série actuelle')).toBeNull();
+    // Du 29 juillet au 11 août : quatorze jours prévus, quatre tenus.
+    expect(compteur('Derniers jours prévus')).toBe('4sur 14');
+    expect(compteur('Meilleure série')).toBe('4');
   });
 });
 
@@ -120,5 +140,57 @@ describe('HabitDetail — accès à la saisie du jour', () => {
   it('une habitude BOOLEAN n’en a pas (rien à saisir)', () => {
     afficher([]);
     expect(screen.queryByRole('button', { name: /^Aujourd’hui/ })).toBeNull();
+  });
+});
+
+describe('HabitDetail — jours passés et pause', () => {
+  const jour = (nom: RegExp) => screen.getByRole('button', { name: nom });
+
+  it('dit de chaque jour s’il est fait, manqué, passé ou sans rien de prévu', () => {
+    afficher(
+      [log('2026-08-03'), log('2026-08-12')], // lundi et mercredi
+      habit({
+        frequency: { type: 'SPECIFIC_DAYS', days: [1, 3] },
+        pauses: [{ from: '2026-08-10', until: '2026-08-11' }],
+      }),
+    );
+    jour(/^Modifier le 3 août 2026 : Fait$/);
+    jour(/^Compléter le 5 août 2026 : Manqué$/);
+    jour(/^Compléter le 10 août 2026 : Passé$/);
+    jour(/^Compléter le 11 août 2026 : Rien de prévu$/);
+  });
+
+  it('un jour d’avant demande lequel il était, sans rien écrire avant le choix', () => {
+    afficher([log('2026-08-12')]);
+    fireEvent.click(jour(/^Compléter le 11 août 2026/));
+    expect(ecrire.toggleCheckin).not.toHaveBeenCalled();
+
+    const feuille = within(screen.getByRole('dialog'));
+    expect(feuille.getByText(/La série a repris depuis/)).toBeTruthy();
+    expect(feuille.getByRole('button', { name: 'Pas fait' })).toHaveProperty('ariaPressed', 'true');
+    fireEvent.click(feuille.getByRole('button', { name: 'Passer ce jour' }));
+    expect(ecrire.setDay).toHaveBeenCalledWith('h1', new Date(2026, 7, 11), 'skipped');
+  });
+
+  it('aujourd’hui se coche toujours d’un seul geste', () => {
+    afficher([]);
+    fireEvent.click(jour(/^Compléter le 12 août 2026/));
+    expect(ecrire.toggleCheckin).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('met en pause pour la durée choisie', () => {
+    afficher([]);
+    fireEvent.click(jour(/^Mettre en pause$/));
+    fireEvent.click(jour(/^Une semaine/));
+    expect(ecrire.pauseHabit).toHaveBeenCalledWith('h1', 7);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('en pause, annonce la reprise et permet de l’avancer', () => {
+    afficher([], habit({ pauses: [{ from: '2026-08-10', until: '2026-08-21' }] }));
+    expect(screen.getByText(/Reprise le vendredi 21 août/)).toBeTruthy();
+    fireEvent.click(jour(/^Reprendre$/));
+    expect(ecrire.resumeHabit).toHaveBeenCalledWith('h1');
   });
 });
