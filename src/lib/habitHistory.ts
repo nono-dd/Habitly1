@@ -1,10 +1,11 @@
 import { parseISO } from 'date-fns';
-import type { Frequency, Habit, HabitLog, PastFrequency, TrackingType } from '../db/types.ts';
-import { dayKey } from './frequency.ts';
+import type { Frequency, Habit, HabitLog, PastFrequency, Pause, TrackingType } from '../db/types.ts';
+import { dayKey, quotaOf } from './frequency.ts';
+import { addPause, nextDayKey } from './pauses.ts';
 import { currentTarget } from './tracking.ts';
 
 /**
- * Modifier une habitude ne réécrit pas son passé (pur). Les deux règles
+ * Modifier une habitude ne réécrit pas son passé (pur). Les règles
  * ci-dessous sont partagées par les habitudes publiques et privées ; seule
  * l'écriture diffère (la seconde est chiffrée).
  */
@@ -12,7 +13,10 @@ import { currentTarget } from './tracking.ts';
 /** Forme comparable d'une fréquence : l'ordre de sélection des jours ne compte pas. */
 function frequencyKey(f: Frequency): string {
   if (f.type === 'DAILY') return 'DAILY';
-  return f.type === 'TIMES_PER_WEEK' ? `x${f.times}` : [...f.days].sort().join();
+  if (f.type === 'EVERY_N_DAYS') return `n${f.every}@${f.from}`;
+  const quota = quotaOf(f);
+  if (quota) return `${quota.period}${quota.times}`;
+  return f.type === 'SPECIFIC_DAYS' ? [...f.days].sort().join() : '';
 }
 
 /**
@@ -33,6 +37,23 @@ export function nextFrequencyHistory(
     return undefined;
   }
   return [...history, { frequency: habit.frequency, until }];
+}
+
+/**
+ * Pauses à enregistrer quand on reprend une habitude terminée (fin retirée ou
+ * repoussée), ou `undefined`. Sans elles, chaque jour depuis la fin deviendrait un
+ * jour manqué.
+ */
+export function pausesAfterResuming(
+  habit: Pick<Habit, 'endDate' | 'pauses'>,
+  nextEnd: string | undefined,
+  today: Date,
+): Pause[] | undefined {
+  const todayKey = dayKey(today);
+  const { endDate } = habit;
+  if (!endDate || endDate >= todayKey || (nextEnd !== undefined && nextEnd < todayKey)) return undefined;
+  const from = nextDayKey(endDate);
+  return from < todayKey ? addPause(habit.pauses, from, todayKey) : undefined;
 }
 
 /** Le suivi change-t-il d'une façon qui rejugerait les check-ins passés ? */

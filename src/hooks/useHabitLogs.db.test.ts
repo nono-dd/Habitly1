@@ -15,7 +15,8 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Habit } from '../db/types.ts';
 import { db } from '../db/db.ts';
-import { addQuantityValue, setNote, toggleChecklistItem } from './useHabitLogs.ts';
+import { isDayComplete } from '../lib/tracking.ts';
+import { addQuantityValue, setNote, toggleCheckin, toggleChecklistItem } from './useHabitLogs.ts';
 
 const JOUR = new Date(2026, 7, 12); // mercredi 12 août 2026
 const CLE = '2026-08-12';
@@ -162,9 +163,21 @@ describe('setNote sans check-in ce jour-là', () => {
     expect(await logDuJour()).toMatchObject({ value: 1, target: 3, note: 'Trop fatigué' });
   });
 
-  it('« fait / pas fait » : rien n’est écrit, une note ne valide pas le jour', async () => {
-    await db.habits.add(habitude({ tracking: { type: 'BOOLEAN' } }));
+  it('« fait / pas fait » : la note est gardée sans valider le jour, et suit la coche', async () => {
+    const h = habitude({ tracking: { type: 'BOOLEAN' } });
+    await db.habits.add(h);
     await setNote('h1', JOUR, 'Trop fatigué');
+    expect(isDayComplete(h, await logDuJour())).toBe(false);
+
+    await toggleCheckin('h1', JOUR);
+    expect(isDayComplete(h, await logDuJour())).toBe(true);
+    expect((await logDuJour())?.note).toBe('Trop fatigué');
+
+    await toggleCheckin('h1', JOUR);
+    expect(isDayComplete(h, await logDuJour())).toBe(false);
+    expect((await logDuJour())?.note).toBe('Trop fatigué');
+
+    await setNote('h1', JOUR, '');
     expect(await logDuJour()).toBeUndefined();
   });
 });

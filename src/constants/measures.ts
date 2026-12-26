@@ -109,6 +109,27 @@ const UNIT_NAMES: Record<string, string> = {
   L: 'litres', cl: 'centilitres', ml: 'millilitres', min: 'minutes', s: 'secondes',
 };
 export const unitName = (unit: string) => UNIT_NAMES[unit] ?? unit;
+/** Unités qui disent la même grandeur : ce qu'il en faut pour une unité de base. */
+const SAME_KIND: readonly Record<string, number>[] = [
+  { s: 1, seconde: 1, min: 60, minute: 60, h: 3600, heure: 3600 },
+  { ml: 1, cl: 10, l: 1000, litre: 1000 },
+  { m: 1, metre: 1, km: 1000, kilometre: 1000 },
+  { g: 1, gramme: 1, kg: 1000, kilo: 1000 },
+];
+
+/** Par combien multiplier une quantité en `from` pour l'avoir en `to` ; `null` si l'une ne
+ *  se compte pas dans l'autre. « livre » et « livres » sont la même unité. */
+export function unitFactor(from: string, to: string): number | null {
+  const plain = (unit: string) => {
+    const text = plainText(unit).trim();
+    return text.length > 2 ? text.replace(/s$/, '') : text;
+  };
+  const [a, b] = [plain(from), plain(to)];
+  if (a === b) return a === '' ? null : 1;
+  const kind = SAME_KIND.find((k) => k[a] !== undefined && k[b] !== undefined);
+  return kind ? kind[a]! / kind[b]! : null;
+}
+
 /** « En litres », « En pages ». */
 export const measureLabel = (unit: string) => (unit === 'fois' ? 'En nombre de fois' : `En ${unitName(unit)}`);
 

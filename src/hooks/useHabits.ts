@@ -2,9 +2,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { Habit, Pause } from '../db/types.ts';
 import { awardForHabit, awardGlobal } from './useBadges.ts';
-import { addQuantityValue } from './useHabitLogs.ts';
+import { addQuantityValue, setChecked } from './useHabitLogs.ts';
 import { timerElapsedMs, timerResult, timerState, trackingOf } from '../lib/tracking.ts';
-import { nextFrequencyHistory, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
+import { nextFrequencyHistory, pausesAfterResuming, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
 import { sortHabits } from '../lib/habitOrder.ts';
 import { addPause, nextDayKey, removePause } from '../lib/pauses.ts';
 import { dayKey } from '../lib/frequency.ts';
@@ -101,7 +101,12 @@ export async function updateHabit(
         });
     }
     const frequencyHistory = nextFrequencyHistory(before, changes.frequency, new Date());
-    await db.habits.update(id, { ...changes, ...(frequencyHistory ? { frequencyHistory } : {}) });
+    const pauses = 'endDate' in changes ? pausesAfterResuming(before, changes.endDate, new Date()) : undefined;
+    await db.habits.update(id, {
+      ...changes,
+      ...(frequencyHistory ? { frequencyHistory } : {}),
+      ...(pauses ? { pauses } : {}),
+    });
     return db.habits.get(id);
   });
 }
@@ -136,7 +141,7 @@ export type DayChoice = 'done' | 'skipped' | 'open';
 /**
  * Applique ce choix à un jour. `done` ne vaut que pour « fait / pas fait », les
  * autres suivis se saisissent ; passer un jour ne leur retire jamais ce qui a déjà
- * été noté.
+ * été noté. La note du jour survit à tous ces choix.
  */
 export async function setDay(id: string, date: Date, choice: DayChoice): Promise<void> {
   const key = dayKey(date);
@@ -149,19 +154,8 @@ export async function setDay(id: string, date: Date, choice: DayChoice): Promise
     );
     if (trackingOf(habit).type !== 'BOOLEAN') return false;
 
-    const day = db.habitLogs.where('[habitId+date]').equals([id, key]);
-    if (choice !== 'done') {
-      await day.delete();
-      return false;
-    }
-    if (await day.first()) return false;
-    await db.habitLogs.add({
-      id: crypto.randomUUID(),
-      habitId: id,
-      date: key,
-      createdAt: new Date().toISOString(),
-    });
-    return true;
+    const existing = await db.habitLogs.where('[habitId+date]').equals([id, key]).first();
+    return setChecked(existing, id, key, choice === 'done');
   });
   // Comme pour un check-in, les badges ne s'évaluent qu'à la validation. Passer un
   // jour peut aussi rallonger une série : elle sera jugée au prochain check-in.

@@ -17,8 +17,7 @@ import {
   timerElapsedMs,
   timerState,
   timerTargetMs,
-  NBSP,
-} from './tracking.ts';
+  NBSP, checked, unchecked, withNote } from './tracking.ts';
 
 /* Les séparateurs de milliers ne sont JAMAIS écrits en littéral dans ce
    fichier : une espace insécable est indiscernable d'une espace ordinaire dans
@@ -373,5 +372,22 @@ describe('accord au nombre', () => {
   });
   it('laisse les unités dont le « s » n’est pas un pluriel, et celles écrites à la main', () => {
     expect(['pas', 'fois', 'L', 's', 'tapis'].map((u) => unitFor(1, u))).toEqual(['pas', 'fois', 'L', 's', 'tapis']);
+  });
+});
+
+describe('jour qui ne porte qu’une note', () => {
+  const byNote = { id: 'l', habitId: 'h', date: '2026-08-12', createdAt: '', value: 0, target: 1, note: 'Malade' };
+
+  it('n’est pas fait, et la note vidée l’efface', () => {
+    expect(withNote(undefined, 'Malade', { type: 'BOOLEAN' })).toEqual({ value: 0, target: 1, note: 'Malade' });
+    expect(withNote(byNote, '', { type: 'BOOLEAN' })).toBeNull();
+    expect(withNote({ ...byNote, value: 3 }, '', { type: 'BOOLEAN' })).toMatchObject({ value: 3, note: '' });
+  });
+
+  it('coché il devient un jour fait, décoché il garde sa note', () => {
+    const done = checked(byNote);
+    expect(done).not.toHaveProperty('value');
+    expect(unchecked(done)).toMatchObject({ value: 0, target: 1, note: 'Malade' });
+    expect(unchecked({ createdAt: '' })).toBeNull();
   });
 });

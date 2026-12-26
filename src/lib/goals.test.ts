@@ -6,6 +6,7 @@ import {
   qualitativeProgress,
   qualitativeWeeklySeries,
   goalProgress,
+  goalReadings,
   daysRemaining,
   nextMilestone,
   sortGoalsByPriority,
@@ -303,5 +304,38 @@ describe('goalForecast', () => {
       'mi-septembre 2026',
       'fin septembre 2026',
     ]);
+  });
+});
+
+describe('goalReadings — quantités d’une habitude', () => {
+  const lecture = (unit: string): Habit => ({ ...habit, tracking: { type: 'QUANTITY', unit, target: 1, inputMode: 'manual' } });
+  const goal = (unit: string, startValue: number, targetValue: number): Goal => ({
+    ...baseGoal,
+    tracking: { type: 'QUANTITATIVE', unit, startValue, targetValue, habitId: 'h', habitUnit: unit },
+  });
+  const values = (g: Goal, h: Habit | undefined, amounts: [string, number][], byHand: Measurement[] = []) =>
+    goalReadings(g, {
+      milestones: [], measurements: byHand, habit: h, today: ref,
+      habitLogs: amounts.map(([d, value]) => ({ ...mkLog(d), value })),
+    }).map((m) => m.value);
+
+  it('cumule depuis le début de l’objectif, sans compter avant ni après aujourd’hui', () => {
+    const amounts: [string, number][] = [['2026-05-31', 50], ['2026-06-01', 10], ['2026-06-03', 0], ['2026-06-04', 5], ['2026-06-30', 9]];
+    expect(values(goal('pages', 100, 300), lecture('page'), amounts)).toEqual([110, 115]);
+  });
+
+  it('un relevé à la main fixe le total du jour, la suite repart de là', () => {
+    const amounts: [string, number][] = [['2026-06-02', 10], ['2026-06-03', 7], ['2026-06-04', 5]];
+    expect(values(goal('pages', 0, 100), lecture('pages'), amounts, [mkMeasurement('2026-06-03', 40)])).toEqual([10, 40, 45]);
+  });
+
+  it('convertit l’unité, et descend quand l’objectif descend', () => {
+    expect(values(goal('h', 0, 50), lecture('min'), [['2026-06-02', 90]])).toEqual([1.5]);
+    expect(values(goal('pages', 300, 0), lecture('pages'), [['2026-06-02', 20]])).toEqual([280]);
+  });
+
+  it('unité devenue autre : rien ne s’ajoute ; habitude supprimée : l’acquis reste', () => {
+    expect(values(goal('pages', 0, 100), lecture('min'), [['2026-06-02', 20]])).toEqual([]);
+    expect(values(goal('pages', 0, 100), undefined, [['2026-06-02', 20]])).toEqual([20]);
   });
 });

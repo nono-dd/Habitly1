@@ -1,4 +1,4 @@
-import { getDay, format, startOfDay, addDays } from 'date-fns';
+import { getDay, format, startOfDay, addDays, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Frequency, Weekday } from '../db/types.ts';
 
@@ -21,17 +21,42 @@ export function msUntilNextDay(now: Date): number {
   return startOfDay(addDays(now, 1)).getTime() - now.getTime() + 1_000;
 }
 
+/** Un nombre de fois à tenir sur une période, les jours étant libres. */
+export interface Quota {
+  times: number;
+  period: 'week' | 'month';
+}
+
+/** `null` pour un rythme qui a ses jours. */
+export function quotaOf(frequency: Frequency): Quota | null {
+  if (frequency.type === 'TIMES_PER_WEEK') return { times: frequency.times, period: 'week' };
+  if (frequency.type === 'TIMES_PER_MONTH') return { times: frequency.times, period: 'month' };
+  return null;
+}
+
+/** Numéro d'un jour civil. En UTC : ni changement d'heure ni analyse de date, on
+ *  l'appelle pour chaque jour d'un historique. */
+const dayNumber = (year: number, month: number, day: number) => Date.UTC(year, month, day) / 86_400_000;
+
 /** Peut-on faire une habitude de cette fréquence à la date donnée ? N'importe quel
  *  jour convient à « 3 fois par semaine » ; savoir si ce jour MANQUE à la semaine
  *  demande l'historique (cf. `expectedDays`). */
 export function isHabitDueOn(frequency: Frequency, date: Date): boolean {
-  if (frequency.type !== 'SPECIFIC_DAYS') return true;
-  return frequency.days.includes(getDay(date) as Weekday);
+  if (frequency.type === 'SPECIFIC_DAYS') return frequency.days.includes(getDay(date) as Weekday);
+  if (frequency.type === 'EVERY_N_DAYS') {
+    const { from, every } = frequency;
+    const start = dayNumber(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10));
+    const elapsed = dayNumber(date.getFullYear(), date.getMonth(), date.getDate()) - start;
+    return elapsed >= 0 && elapsed % every === 0;
+  }
+  return true;
 }
 
 /** Premier jour prévu à partir de `from` inclus ; `null` si aucun jour n'est coché. */
 export function nextDueDate(frequency: Frequency, from: Date): Date | null {
-  for (let i = 0; i < 7; i++) {
+  if (frequency.type === 'EVERY_N_DAYS' && dayKey(from) < frequency.from) return parseISO(frequency.from);
+  const cycle = frequency.type === 'EVERY_N_DAYS' ? frequency.every : 7;
+  for (let i = 0; i < cycle; i++) {
     const day = addDays(from, i);
     if (isHabitDueOn(frequency, day)) return day;
   }
@@ -67,11 +92,25 @@ export const WEEKDAYS_ORDERED: Weekday[] = [1, 2, 3, 4, 5, 6, 0];
 export function describeFrequency(frequency: Frequency): string {
   if (frequency.type === 'DAILY') return 'Tous les jours';
   if (frequency.type === 'TIMES_PER_WEEK') return `${frequency.times} fois par semaine`;
+  if (frequency.type === 'TIMES_PER_MONTH') return `${frequency.times} fois par mois`;
+  if (frequency.type === 'EVERY_N_DAYS') {
+    const weeks = frequency.every / 7;
+    if (weeks === 1) return 'Toutes les semaines';
+    return Number.isInteger(weeks) ? `Toutes les ${weeks} semaines` : `Tous les ${frequency.every} jours`;
+  }
   if (frequency.days.length === 0) return 'Aucun jour';
   if (frequency.days.length === 7) return 'Tous les jours';
   return WEEKDAYS_ORDERED.filter((d) => frequency.days.includes(d))
     .map((d) => WEEKDAY_LABELS[d])
     .join(' · ');
+}
+
+/** « jusqu'au 30 juin », ou « terminée le 30 juin » une fois passée. */
+export function describeEnd(endDate: string, todayKey: string): string {
+  const day = format(parseISO(endDate), endDate.slice(0, 4) === todayKey.slice(0, 4) ? 'd MMMM' : 'd MMMM yyyy', {
+    locale: fr,
+  });
+  return endDate < todayKey ? `terminée le ${day}` : `jusqu’au ${day}`;
 }
 
 /** Date du jour formatée pour un en-tête, ex. « lundi 29 juin ». */

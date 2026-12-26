@@ -32,7 +32,7 @@ for (const { nom, width, height } of [
     await expect(creer).toBeInViewport();
     await creer.click();
 
-    await expect(page.getByRole('status').filter({ hasText: 'est ajoutée' })).toContainText('« Courir » est ajoutée. Premier jour : jeudi.');
+    await expect(page.getByRole('status').filter({ hasText: 'est ajoutée' })).toContainText('« Courir » est ajoutée. Première fois jeudi.');
     // Prévue le mardi et le jeudi : absente de ce mercredi, elle est bien en base.
     const enBase = await page.evaluate(
       () =>

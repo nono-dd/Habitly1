@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Habit, HabitLog, StoredPrivateHabit } from '../db/types.ts';
-import { dueReminders, duePrivateReminders, reminderKey, pruneNotifiedKeys } from './reminders.ts';
+import { dueReminders, duePrivateReminders, reminderKey, reminderWindowStart, pruneNotifiedKeys } from './reminders.ts';
 
 /** Lundi 29 juin 2026, 09:30 heure locale. */
 const now = new Date(2026, 5, 29, 9, 30);
@@ -72,6 +72,20 @@ describe('pruneNotifiedKeys', () => {
 });
 
 describe('dueReminders — « 2 fois par semaine »', () => {
+  it('remonte assez loin pour la semaine et pour le mois', () => {
+    expect(reminderWindowStart(new Date(2026, 6, 15))).toBe('2026-07-01');
+    expect(reminderWindowStart(new Date(2026, 6, 2))).toBe('2026-06-29'); // semaine à cheval
+  });
+
+  it('se tait une fois l’habitude terminée, ou hors de ses dates', () => {
+    const now = new Date(2026, 6, 15, 23, 0);
+    const due = (over: Partial<Habit>) => dueReminders([habit(over)], new Map(), now, new Set()).length;
+    expect(due({ endDate: '2026-07-15' })).toBe(1);
+    expect(due({ endDate: '2026-07-14' })).toBe(0);
+    expect(due({ frequency: { type: 'EVERY_N_DAYS', every: 2, from: '2026-07-13' } })).toBe(1);
+    expect(due({ frequency: { type: 'EVERY_N_DAYS', every: 2, from: '2026-07-14' } })).toBe(0);
+  });
+
   const twice = habit({ frequency: { type: 'TIMES_PER_WEEK', times: 2 } });
   const thursday = new Date(2026, 6, 2, 9, 30);
   const on = (...dates: string[]) => logs(dates.map((date) => ({ ...logToday, id: date, date })));

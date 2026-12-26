@@ -1,8 +1,9 @@
 import { startOfDay, startOfWeek, addDays, parseISO, differenceInCalendarDays, format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Goal, GoalPriority, GoalTracking, Milestone, Measurement, Habit, HabitLog } from '../db/types.ts';
-import { expectedDays } from './streaks.ts';
-import { formatNumber, isDayComplete, logsByDate, plural, unitFor } from './tracking.ts';
+import { countsTimes, expectedDays } from './streaks.ts';
+import { unitFactor } from '../constants/measures.ts';
+import { formatNumber, isDayComplete, logsByDate, plural, trackingOf, unitFor } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
 /**
@@ -39,6 +40,52 @@ export function sortMeasurements(measurements: readonly Measurement[]): Measurem
   return [...measurements].sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
     return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
+  });
+}
+
+/** L'habitude dont dépend un objectif, s'il en a une. */
+export const linkedHabitId = (goal: Goal): string | undefined =>
+  goal.tracking.type === 'MILESTONES' ? undefined : goal.tracking.habitId;
+
+/** Par combien multiplier ce que compte l'habitude pour l'ajouter à un objectif en
+ *  `unit` ; `null` si elle ne compte rien de tel. */
+export function feedFactor(habit: Pick<Habit, 'tracking'>, unit: string): number | null {
+  const tracking = trackingOf(habit);
+  return tracking.type === 'QUANTITY' ? unitFactor(tracking.unit, unit) : null;
+}
+
+/**
+ * Relevés d'un objectif chiffré, ceux de l'habitude liée compris. Chaque jour noté ajoute
+ * sa quantité à la valeur précédente (ou l'en retire, si l'objectif descend). Un relevé
+ * écrit à la main fait foi : il fixe le total à la fin de son jour, et l'habitude repart
+ * de là le lendemain. Rien n'est stocké : corriger une journée corrige l'objectif.
+ */
+export function goalReadings(goal: Goal, { measurements, habit, habitLogs, today }: GoalProgressContext): Measurement[] {
+  const { tracking } = goal;
+  if (tracking.type !== 'QUANTITATIVE' || !tracking.habitId) return measurements;
+  // Habitude supprimée : ce qu'elle a déjà apporté reste acquis.
+  const factor = habit
+    ? feedFactor(habit, tracking.unit)
+    : unitFactor(tracking.habitUnit ?? tracking.unit, tracking.unit);
+  if (factor === null) return measurements;
+
+  const direction = tracking.targetValue >= tracking.startValue ? 1 : -1;
+  const todayKey = dayKey(today);
+  const byHand = sortMeasurements(measurements);
+  const fixed = new Set(byHand.map((m) => m.date));
+  const amounts = habitLogs
+    .filter((l) => l.date >= goal.startDate && l.date <= todayKey && (l.value ?? 0) > 0 && !fixed.has(l.date))
+    .map((l) => ({ id: l.id, goalId: goal.id, date: l.date, createdAt: l.createdAt, value: l.value! * factor * direction }));
+
+  let total = tracking.startValue;
+  const added = new Set(amounts);
+  return sortMeasurements([...byHand, ...amounts]).map((m) => {
+    if (!added.has(m)) {
+      total = m.value;
+      return m;
+    }
+    total += m.value;
+    return { ...m, value: Math.round(total * 100) / 100 };
   });
 }
 
@@ -169,7 +216,7 @@ export function goalProgress(goal: Goal, ctx: GoalProgressContext): number {
     case 'MILESTONES':
       return milestoneProgress(ctx.milestones);
     case 'QUANTITATIVE':
-      return quantitativeProgress(goal.tracking, ctx.measurements);
+      return quantitativeProgress(goal.tracking, goalReadings(goal, ctx));
     case 'QUALITATIVE':
       return qualitativeProgress(goal, ctx.habit, ctx.habitLogs, ctx.today);
   }
@@ -187,14 +234,14 @@ export function goalFacts(goal: Goal, ctx: GoalProgressContext): string | null {
     }
     case 'QUANTITATIVE': {
       const { startValue, targetValue, unit } = tracking;
-      const now = sortMeasurements(ctx.measurements).at(-1)?.value;
+      const now = sortMeasurements(goalReadings(goal, ctx)).at(-1)?.value;
       const value = (n: number) => `${formatNumber(n)} ${unitFor(n, unit)}`;
       return `${now === undefined ? `Départ ${value(startValue)}` : value(now)}, cible ${value(targetValue)}`;
     }
     case 'QUALITATIVE': {
       const { done, expected } = qualitativeCount(goal, ctx.habit, ctx.habitLogs, ctx.today);
       if (!ctx.habit || expected === 0) return null;
-      return ctx.habit.frequency.type === 'TIMES_PER_WEEK'
+      return countsTimes(ctx.habit)
         ? `${done} fois sur ${expected} prévues`
         : `${plural(done, 'jour')} sur ${expected} prévus`;
     }

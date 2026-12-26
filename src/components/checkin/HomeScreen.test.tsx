@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { render, screen, cleanup, within, renderHook } from '@testing-library/react';
 import { act } from 'react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 
@@ -74,6 +74,7 @@ vi.mock('../../hooks/useWeeklyRecap.ts', () => ({
   dismissRecapForWeek: vi.fn(),
 }));
 
+import { useDonePlace } from '../../hooks/useDonePlace.ts';
 import { HomeScreen } from './HomeScreen.tsx';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
@@ -346,5 +347,41 @@ describe('HomeScreen — textes et rappel de sauvegarde', () => {
     afficher([], []);
     expect(screen.queryByText(/une autre/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Créer la mienne' })).toBeTruthy();
+  });
+});
+
+describe('HomeScreen — habitudes faites et hier', () => {
+  const noms = () => screen.getAllByRole('button', { name: /^Valider : / }).map((b) => b.getAttribute('aria-label')!.slice(10));
+  const deux = [habit(), habit({ id: 'h2', name: 'Lecture', order: 1 })];
+
+  it('en bas : la ligne attend un instant avant de descendre', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(HORLOGE_SYSTEME);
+    const { result, unmount } = renderHook(() => useDonePlace());
+    act(() => result.current[1]('bottom'));
+    afficher(deux, []);
+    await act(async () => screen.getByRole('button', { name: 'Valider : Méditation' }).click());
+    expect(noms()).toEqual(['Méditation', 'Lecture']);
+    act(() => vi.advanceTimersByTime(1500));
+    expect(noms()).toEqual(['Lecture', 'Méditation']);
+    act(() => result.current[1]('hidden'));
+    expect(noms()).toEqual(['Lecture']);
+    act(() => screen.getByRole('button', { name: 'Afficher l’habitude faite' }).click());
+    expect(noms()).toEqual(['Lecture', 'Méditation']);
+    act(() => result.current[1]('inPlace'));
+    unmount();
+  });
+
+  it('hier oublié : une phrase y mène, et se tait pour la journée', async () => {
+    localStorage.removeItem('habit-tracker:yesterdayDismissed');
+    afficher([habit()], [log('h1', '2026-08-10')]);
+    expect(screen.getByText(/Hier n’est pas rempli pour Méditation/)).toBeTruthy();
+    act(() => screen.getByRole('button', { name: 'Remplir hier' }).click());
+    await act(async () => screen.getByRole('button', { name: 'Valider : Méditation' }).click());
+    expect(ecrire.toggleCheckin.mock.calls[0]![1].getDate()).toBe(11);
+    cleanup();
+    afficher([habit()], [log('h1', '2026-08-10')]);
+    act(() => screen.getByRole('button', { name: 'Ne pas remplir hier' }).click());
+    expect(screen.queryByText(/Hier n’est pas rempli/)).toBeNull();
   });
 });

@@ -63,7 +63,7 @@ function Liste({
   onOpen?: (id: string) => void;
 }) {
   const [ids, setIds] = useState(initiaux);
-  const { onPointerDown, drag, order, isAfterDrag, reset } = useDragReorder(ids, (suivants) => {
+  const { onPointerDown, drag, order, isAfterDrag, reset } = useDragReorder((suivants) => {
     setIds(suivants);
     onReorder(suivants);
   });
@@ -79,7 +79,7 @@ function Liste({
             key={id}
             data-testid={`carte-${id}`}
             data-decalage={drag?.id === id ? `${drag.dx},${drag.dy}` : ''}
-            onPointerDown={(e) => onPointerDown(e, id)}
+            onPointerDown={(e) => onPointerDown(e, id, affiches)}
             onClick={() => {
               if (!isAfterDrag()) onOpen?.(id);
             }}

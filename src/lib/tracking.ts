@@ -34,17 +34,21 @@ export function targetOf(tracking: TrackingType, log: HabitLog | undefined): num
   return log?.target ?? currentTarget(tracking);
 }
 
+/** Ce jour porte-t-il autre chose qu'une note ? Une note seule s'enregistre à zéro (cf.
+ *  `withNote`) : écrire pourquoi on n'a pas fait n'est pas avoir fait. */
+export const hasProgress = (log: Pick<HabitLog, 'value'>): boolean => log.value !== 0;
+
 /**
  * Un jour compte-t-il pour le streak ? Seule source de vérité pour cette
  * question — utilisée par streaks.ts, heatmap, stats et badges.
- * - BOOLEAN             : le log existe.
+ * - BOOLEAN             : le log existe, et ne porte pas qu'une note.
  * - QUANTITY / CHECKLIST : le log existe ET son avancement atteint la cible
  *   qui faisait foi ce jour-là.
  */
 export function isDayComplete(habit: Habit, log: HabitLog | undefined): boolean {
   if (!log) return false;
   const tracking = trackingOf(habit);
-  if (tracking.type === 'BOOLEAN') return true;
+  if (tracking.type === 'BOOLEAN') return hasProgress(log);
   const target = targetOf(tracking, log);
   // Cible nulle (checklist vidée de ses étapes) : rien à atteindre, la présence
   // du log suffit. Sans ce garde-fou, `0 >= 0` passerait mais un log à `value`
@@ -141,14 +145,32 @@ export function correctQuantity(
   };
 }
 
-/** Un jour sans avancement, qui n'existe que pour porter une note. `null` si la note est
- *  vide, ou si la seule présence d'un check-in validerait le jour. */
-export function emptyDayWithNote(
-  tracking: TrackingType | undefined,
+type DayEntry = Partial<Omit<HabitLog, 'id' | 'habitId' | 'date'>>;
+
+/**
+ * Un jour, sa note changée. Sans rien d'autre à porter, il est créé à zéro ; la note
+ * vidée, il n'a plus lieu d'être (`null`). La cible n'est jamais nulle : elle ferait
+ * passer le jour pour fait le jour où l'habitude deviendrait chiffrée.
+ */
+export function withNote<T extends DayEntry>(
+  entry: T | undefined,
   note: string,
-): { value: number; target: number; note: string } | null {
-  if (!note || !tracking || tracking.type === 'BOOLEAN') return null;
-  return { value: 0, target: currentTarget(tracking), note };
+  tracking: TrackingType | undefined,
+): (T & { note: string }) | { value: 0; target: number; note: string } | null {
+  if (entry && (note || hasProgress(entry))) return { ...entry, note };
+  if (!note || !tracking) return null;
+  return { value: 0, target: Math.max(1, currentTarget(tracking)), note };
+}
+
+/** Coche un jour « fait / pas fait » : il cesse d'être une simple note, et la garde. */
+export function checked<T extends DayEntry>(entry: T): Omit<T, 'value' | 'target'> {
+  const { value: _value, target: _target, ...rest } = entry;
+  return rest;
+}
+
+/** Décoche un jour « fait / pas fait ». Sa note reste ; sans note, il disparaît (`null`). */
+export function unchecked<T extends DayEntry>(entry: T): (T & { value: 0; target: 1 }) | null {
+  return entry.note ? { ...entry, value: 0, target: 1 } : null;
 }
 
 /** Unités qui se comptent par fractions ; les autres (pages, verres, pas…) vont

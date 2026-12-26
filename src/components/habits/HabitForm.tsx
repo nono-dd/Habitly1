@@ -7,6 +7,7 @@ import type {
   Weekday,
 } from '../../db/types.ts';
 import { useAllHabits, type HabitDraft } from '../../hooks/useHabits.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { useFormCheck, type Problems } from '../../hooks/useFormCheck.ts';
 import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import {
@@ -19,7 +20,11 @@ import {
 import {
   WEEKDAYS_ORDERED,
   WEEKDAY_INITIALS,
+  dayKey,
+  describeEnd,
   describeFrequency,
+  nextDueDate,
+  quotaOf,
 } from '../../lib/frequency.ts';
 import { parseHabitPhrase, type FoundKind, type HabitPhrase } from '../../lib/habitPhrase.ts';
 import { formatNumber, unitFor } from '../../lib/tracking.ts';
@@ -51,7 +56,6 @@ import {
   Field,
   FieldError,
   FormActions,
-  Segmented,
   inputClass,
   pageWidth,
   secondaryButton,
@@ -113,26 +117,51 @@ function stepsFromTracking(tracking: TrackingType | undefined): ChecklistItem[] 
 
 /** Ce qui serait perdu en quittant le formulaire, sous une forme comparable. */
 const settingsKey = (
-  rhythm: Rhythm, goal: GoalDraft, items: ChecklistItem[], reminder: string,
+  rhythm: Rhythm, end: string, goal: GoalDraft, items: ChecklistItem[], reminder: string,
   icon: string | undefined, color: string | undefined, category: string,
 ) =>
   JSON.stringify([
-    rhythm.times ?? [...(rhythm.days ?? [])].sort(),
+    rhythm.kind === 'days' ? [...rhythm.days].sort() : Object.values(rhythm), end,
     goal.mode,
     goal.mode === 'steps' ? items.map((i) => i.label.trim()).filter(Boolean) : [goal.target, goal.unit],
     reminder, icon, color, category.trim(),
   ]);
 
-/** Des jours précis, ou un nombre de fois par semaine. */
-type Rhythm = { days: Weekday[]; times?: undefined } | { times: number; days?: undefined };
+/** Des jours précis, un nombre de fois sur une période, ou un intervalle (tel que tapé)
+ *  et la prochaine date. */
+type Rhythm =
+  | { kind: 'days'; days: Weekday[] }
+  | { kind: 'week' | 'month'; times: number }
+  | { kind: 'every'; every: string; next: string };
 
-function rhythmOf(frequency: Frequency | undefined): Rhythm {
-  if (frequency?.type === 'TIMES_PER_WEEK') return { times: frequency.times };
-  return { days: frequency?.type === 'SPECIFIC_DAYS' ? frequency.days : WEEKDAYS_ORDERED };
+const EVERY_DAY: Rhythm = { kind: 'days', days: WEEKDAYS_ORDERED };
+
+function rhythmOf(frequency: Frequency | undefined, today: Date): Rhythm {
+  const quota = frequency && quotaOf(frequency);
+  if (quota) return { kind: quota.period, times: quota.times };
+  if (frequency?.type === 'EVERY_N_DAYS') {
+    return { kind: 'every', every: String(frequency.every), next: dayKey(nextDueDate(frequency, today)!) };
+  }
+  return frequency?.type === 'SPECIFIC_DAYS' ? { kind: 'days', days: frequency.days } : EVERY_DAY;
+}
+
+/** Le rythme dit par la phrase, s'il y en a un. */
+function rhythmFromPhrase({ days, times, monthly, every }: HabitPhrase, today: Date): Rhythm | undefined {
+  if (every) {
+    // « Toutes les 2 semaines le lundi » commence lundi prochain.
+    const first = days ? nextDueDate({ type: 'SPECIFIC_DAYS', days }, today)! : today;
+    return { kind: 'every', every: String(every), next: dayKey(first) };
+  }
+  if (times) return { kind: 'week', times };
+  if (monthly) return { kind: 'month', times: monthly };
+  return days && { kind: 'days', days };
 }
 
 /** Sept fois par semaine, c'est « chaque jour ». */
 const TIMES_CHOICES = [1, 2, 3, 4, 5, 6];
+const RHYTHM_FIELDS = ['habit-jour-1', 'habit-intervalle', 'habit-prochaine', 'habit-fin'];
+const MIN_INTERVAL = 2;
+const MAX_INTERVAL = 90;
 
 /** Mots d'un nom de modèle à laisser tels quels : « Ranger 10 minutes » est un nom. */
 const wordsFoundIn = (name: string) => parseHabitPhrase(name).found.map((f) => f.words);
@@ -140,6 +169,7 @@ const wordsFoundIn = (name: string) => parseHabitPhrase(name).found.map((f) => f
 /** Réglages faits à la main : ils priment sur la phrase et sur le modèle. */
 interface Manual {
   days?: Rhythm;
+  end?: string;
   goal?: GoalDraft;
   reminder?: string;
   icon?: IconName;
@@ -157,6 +187,8 @@ interface HabitFormProps {
   template?: HabitTemplate;
   /** Ce qu'un rappel implique ici, montré dès qu'une heure est choisie. */
   reminderNotice?: string;
+  /** Ce qu'une date de fin implique ici pour le rappel. */
+  endNotice?: string;
   onSubmit: (draft: HabitDraft) => void | Promise<void>;
   onArchive?: () => void | Promise<void>;
   /** Suppression définitive (édition uniquement, cf. `deleteHabit`). */
@@ -178,7 +210,7 @@ interface HabitFormProps {
  * En édition, ce champ redevient un simple nom : renommer « Lire 20 pages » ne
  * doit pas changer l'objectif sans prévenir.
  */
-export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive, onDelete, onCancel }: HabitFormProps) {
+export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit, onArchive, onDelete, onCancel }: HabitFormProps) {
   const [model, setModel] = useState(habit ? undefined : template);
   const base = habit ?? model;
 
@@ -192,6 +224,8 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
   const nameRef = useRef<HTMLInputElement>(null);
 
   const allHabits = useAllHabits();
+  const today = useToday();
+  const todayKey = dayKey(today);
 
   const phrase: HabitPhrase = useMemo(
     () => (habit ? { name: text, found: [] } : parseHabitPhrase(text, ignored)),
@@ -199,14 +233,9 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
   );
   const name = sanitizeText(phrase.name, HABIT_NAME_MAX_LENGTH);
 
-  const rhythm: Rhythm =
-    manual.days ??
-    (phrase.times !== undefined
-      ? { times: phrase.times }
-      : phrase.days
-        ? { days: phrase.days }
-        : rhythmOf(base?.frequency));
-  const days = rhythm.days ?? [];
+  const rhythm: Rhythm = manual.days ?? rhythmFromPhrase(phrase, today) ?? rhythmOf(base?.frequency, today);
+  const days = rhythm.kind === 'days' ? rhythm.days : [];
+  const endDate = manual.end ?? habit?.endDate ?? '';
   // Un mot rendu au nom (« Garder « 2 L » ») dit qu'on ne veut pas être deviné.
   const obvious = base || ignored.length > 0 || phrase.unsupported ? undefined : obviousMeasure(name);
   /** L'objectif avant toute retouche. */
@@ -230,9 +259,10 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
   // pas plus que remettre un réglage à sa valeur d'origine.
   useUnsavedGuard(
     text.trim() !== (base?.name ?? '') ||
-      settingsKey(rhythm, goal, items, reminderTime, manual.icon ?? base?.icon, manual.color ?? base?.color, category) !==
+      settingsKey(rhythm, endDate, goal, items, reminderTime, manual.icon ?? base?.icon, manual.color ?? base?.color, category) !==
         settingsKey(
-          rhythmOf(base?.frequency),
+          rhythmOf(base?.frequency, today),
+          habit?.endDate ?? '',
           goalFromTracking(base?.tracking),
           stepsFromTracking(base?.tracking),
           habit?.reminderTime ?? '',
@@ -272,25 +302,45 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
     .filter((i) => i.label.length > 0);
 
   const hasGoal = goal.mode === 'quantity' || isDuration;
+  const every = rhythm.kind === 'every' ? parseQuantity(rhythm.every) : null;
+  const intervalOk = every !== null && Number.isInteger(every) && every >= MIN_INTERVAL && every <= MAX_INTERVAL;
   const problems: Problems = {
     'habit-nom': name.length === 0 && 'Donne un nom à ton habitude.',
-    'habit-jour-1': rhythm.days?.length === 0 && 'Choisis au moins un jour.',
+    'habit-jour-1': rhythm.kind === 'days' && days.length === 0 && 'Choisis au moins un jour.',
+    'habit-intervalle':
+      rhythm.kind === 'every' && !intervalOk && `Indique un nombre de jours entre ${MIN_INTERVAL} et ${MAX_INTERVAL}.`,
+    'habit-prochaine': rhythm.kind === 'every' && rhythm.next < todayKey && 'Choisis aujourd’hui ou un jour à venir.',
+    'habit-fin':
+      endDate !== '' &&
+      endDate !== habit?.endDate &&
+      (endDate < todayKey
+        ? 'Choisis aujourd’hui ou un jour à venir.'
+        : rhythm.kind === 'every' && endDate < rhythm.next && 'La fin tombe avant la première fois.'),
     'habit-unit': goal.mode === 'quantity' && unit.length === 0 && 'Indique ce que tu comptes : pages, km, verres…',
     'habit-target':
       hasGoal && target === null && `Indique un nombre entre 0 et ${formatNumber(MAX_QUANTITY_VALUE)}.`,
     'habit-etape-1': goal.mode === 'steps' && filledItems.length === 0 && 'Donne un intitulé à au moins une étape.',
   };
   const form = useFormCheck(problems, (id) => {
-    if (id !== 'habit-nom') setOpen(id === 'habit-jour-1' ? 'days' : 'goal');
+    if (id !== 'habit-nom') setOpen(RHYTHM_FIELDS.includes(id) ? 'days' : 'goal');
   });
 
   const everyDay = days.length === 7;
-  const frequency: Frequency =
-    rhythm.times !== undefined
-      ? { type: 'TIMES_PER_WEEK', times: rhythm.times }
-      : everyDay
-        ? { type: 'DAILY' }
-        : { type: 'SPECIFIC_DAYS', days };
+  const frequency = ((): Frequency => {
+    if (rhythm.kind === 'week') return { type: 'TIMES_PER_WEEK', times: rhythm.times };
+    if (rhythm.kind === 'month') return { type: 'TIMES_PER_MONTH', times: rhythm.times };
+    if (rhythm.kind === 'every') {
+      const before = habit?.frequency;
+      // Mêmes dates : le point de départ ne bouge pas, sinon l'habitude passerait pour modifiée.
+      const same =
+        before?.type === 'EVERY_N_DAYS' &&
+        before.every === every &&
+        rhythm.next === dayKey(nextDueDate(before, today)!);
+      return same ? before : { type: 'EVERY_N_DAYS', every: every ?? 0, from: rhythm.next };
+    }
+    return everyDay ? { type: 'DAILY' } : { type: 'SPECIFIC_DAYS', days };
+  })();
+  const rhythmOk = RHYTHM_FIELDS.every((id) => !problems[id]);
 
   const measures = withMeasures(habitMeasures(name), [...measuresOf(initialGoal), ...measuresOf(goal)]);
   const otherMeasures = OTHER_HABIT_MEASURES.filter((m) => !measures.some((x) => x.unit === m.unit));
@@ -361,6 +411,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
       // `undefined` explicite pour effacer la valeur en édition (Dexie retire la clé).
       category: sanitizeText(category, CATEGORY_MAX_LENGTH) || undefined,
       reminderTime: reminderTime || undefined,
+      endDate: endDate || undefined,
     });
   }
 
@@ -399,7 +450,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
             {phrase.unsupported && (
               <p aria-live="polite" className="mt-2 text-sm text-ink">
                 L’app ne sait pas encore suivre « {phrase.unsupported} ». Choisis plutôt des jours
-                précis ou un nombre de fois par semaine.
+                précis ou un nombre de fois par semaine ou par mois.
               </p>
             )}
           </Field>
@@ -428,31 +479,84 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                 </div>
               </div>
 
-              <Setting label="Rythme" value={!problems['habit-jour-1'] && describeFrequency(frequency)} {...section('days')}>
-                <Segmented
-                  className="max-sm:[&>button]:px-1"
-                  options={[
-                    { value: 'all', label: 'Chaque jour' },
-                    { value: 'custom', label: 'Jours fixes' },
-                    { value: 'times', label: 'Par semaine' },
-                  ]}
-                  value={rhythm.times !== undefined ? 'times' : everyDay ? 'all' : 'custom'}
-                  onChange={(v) => {
-                    if (v === 'times') set({ days: { times: rhythm.times ?? 3 } });
-                    else if (v === 'all') set({ days: { days: WEEKDAYS_ORDERED } });
-                    // Rechoisir « Jours fixes » ne doit pas vider les jours cochés.
-                    else if (everyDay || rhythm.times !== undefined) set({ days: { days: [] } });
-                  }}
-                />
-                {rhythm.times !== undefined ? (
+              <Setting
+                label="Rythme"
+                value={
+                  rhythmOk &&
+                  [describeFrequency(frequency), endDate && describeEnd(endDate, todayKey)].filter(Boolean).join(', ')
+                }
+                {...section('days')}
+              >
+                <div role="group" aria-label="Quand" className="flex flex-wrap gap-1.5">
+                  <Chip
+                    label="Chaque jour"
+                    active={everyDay}
+                    onClick={() => set({ days: EVERY_DAY })}
+                  />
+                  <Chip
+                    label="Jours fixes"
+                    active={rhythm.kind === 'days' && !everyDay}
+                    onClick={() => {
+                      // Le retoucher ne doit pas vider les jours cochés.
+                      if (rhythm.kind !== 'days' || everyDay) set({ days: { kind: 'days', days: [] } });
+                    }}
+                  />
+                  <Chip
+                    label="Par semaine"
+                    active={rhythm.kind === 'week'}
+                    onClick={() => rhythm.kind !== 'week' && set({ days: { kind: 'week', times: 3 } })}
+                  />
+                  <Chip
+                    label="Par mois"
+                    active={rhythm.kind === 'month'}
+                    onClick={() => rhythm.kind !== 'month' && set({ days: { kind: 'month', times: 1 } })}
+                  />
+                  <Chip
+                    label="Tous les X jours"
+                    active={rhythm.kind === 'every'}
+                    onClick={() =>
+                      rhythm.kind !== 'every' && set({ days: { kind: 'every', every: '3', next: todayKey } })
+                    }
+                  />
+                </div>
+                {rhythm.kind === 'every' ? (
+                  <div className="mt-4 flex flex-col gap-4">
+                    <Field label="Tous les combien ?" htmlFor="habit-intervalle" error={form.error('habit-intervalle')}>
+                      <NumberInput
+                        {...form.field('habit-intervalle')}
+                        value={rhythm.every}
+                        onChange={(next) => set({ days: { ...rhythm, every: next } })}
+                        unit="jours"
+                        steps={{
+                          lower: intervalOk && every > MIN_INTERVAL ? every - 1 : null,
+                          higher: intervalOk ? (every < MAX_INTERVAL ? every + 1 : null) : MIN_INTERVAL,
+                        }}
+                      />
+                    </Field>
+                    <Field
+                      label={habit ? 'Prochaine fois' : 'Première fois'}
+                      htmlFor="habit-prochaine"
+                      error={form.error('habit-prochaine')}
+                    >
+                      <input
+                        {...form.field('habit-prochaine')}
+                        type="date"
+                        min={todayKey}
+                        value={rhythm.next}
+                        onChange={(e) => set({ days: { ...rhythm, next: e.target.value } })}
+                        className={inputClass}
+                      />
+                    </Field>
+                  </div>
+                ) : rhythm.kind !== 'days' ? (
                   <>
-                    <div className="mt-2 grid grid-cols-6 gap-1.5">
-                      {TIMES_CHOICES.map((n) => (
+                    <div className="mt-2 grid auto-cols-fr grid-flow-col gap-1.5">
+                      {[...TIMES_CHOICES, ...(rhythm.times > 6 ? [rhythm.times] : [])].map((n) => (
                         <button
                           key={n}
                           type="button"
-                          onClick={() => set({ days: { times: n } })}
-                          aria-label={`${n} fois par semaine`}
+                          onClick={() => set({ days: { ...rhythm, times: n } })}
+                          aria-label={`${n} fois par ${rhythm.kind === 'week' ? 'semaine' : 'mois'}`}
                           aria-pressed={n === rhythm.times}
                           className={`flex h-11 items-center justify-center rounded-chip text-base font-bold transition-colors ${
                             n === rhythm.times ? 'bg-ink text-frame' : 'bg-surface-2 text-muted hover:text-ink'
@@ -475,7 +579,9 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                           id={`habit-jour-${day}`}
                           type="button"
                           onClick={() =>
-                            set({ days: { days: selected ? days.filter((d) => d !== day) : [...days, day] } })
+                            set({
+                              days: { kind: 'days', days: selected ? days.filter((d) => d !== day) : [...days, day] },
+                            })
                           }
                           aria-label={DAY_LABELS[day]}
                           aria-pressed={selected}
@@ -491,6 +597,31 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                   )
                 )}
                 {form.error('habit-jour-1') && <FieldError>{form.error('habit-jour-1')}</FieldError>}
+
+                <div className="mt-4">
+                  <Field label="Dernier jour" optional htmlFor="habit-fin" error={form.error('habit-fin')}>
+                    <div className="flex items-center gap-3">
+                      <input
+                        {...form.field('habit-fin')}
+                        type="date"
+                        min={todayKey}
+                        value={endDate}
+                        onChange={(e) => set({ end: e.target.value })}
+                        className={inputClass}
+                      />
+                      {endDate && (
+                        <button
+                          type="button"
+                          onClick={() => set({ end: '' })}
+                          className="min-h-11 px-2 text-sm font-semibold text-muted hover:text-ink"
+                        >
+                          Enlever
+                        </button>
+                      )}
+                    </div>
+                  </Field>
+                  {endDate && reminderTime && endNotice && <p className="mt-2 text-sm text-muted">{endNotice}</p>}
+                </div>
               </Setting>
 
               <Setting label="Objectif" value={goalValue} {...section('goal')}>

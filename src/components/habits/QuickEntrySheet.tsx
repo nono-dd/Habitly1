@@ -158,9 +158,6 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
 
   const noteChanged = note.trim() !== (todayLog?.note ?? '');
 
-  /** Une note s'attache à un check-in : sans lui, « fait / pas fait » n'a rien à
-   *  annoter (les autres suivis en créent un, à zéro s'il le faut). */
-  const canWriteNote = tracking.type !== 'BOOLEAN' || todayLog !== undefined;
   /** Jointe à une saisie seulement si elle a changé : vidée, elle doit aussi partir. */
   const noteToSave = noteChanged ? note.trim() : undefined;
 
@@ -170,7 +167,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   function close() {
     if (closed.current) return;
     closed.current = true;
-    if (canWriteNote && noteToSave !== undefined) {
+    if (noteToSave !== undefined) {
       void Promise.resolve(actions.setNote(noteToSave)).then(() =>
         confirmSaved(noteToSave ? 'Note enregistrée.' : 'Note effacée.'),
       );
@@ -422,21 +419,19 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
 
       {day && <DayChoicePicker habit={habit} day={day} />}
 
-      {canWriteNote && (
-        <Field label="Note du jour" optional htmlFor="saisie-note">
-          <textarea
-            id="saisie-note"
-            aria-describedby="saisie-note-aide"
-            value={note}
-            onChange={(e) => setNoteText(e.target.value)}
-            rows={2}
-            className={`${inputClass} resize-none`}
-          />
-          <p id="saisie-note-aide" className="mt-1 text-sm text-muted">
-            Elle s’enregistre quand tu fermes.
-          </p>
-        </Field>
-      )}
+      <Field label="Note du jour" optional htmlFor="saisie-note">
+        <textarea
+          id="saisie-note"
+          aria-describedby="saisie-note-aide"
+          value={note}
+          onChange={(e) => setNoteText(e.target.value)}
+          rows={2}
+          className={`${inputClass} resize-none`}
+        />
+        <p id="saisie-note-aide" className="mt-1 text-sm text-muted">
+          Elle s’enregistre quand tu fermes.
+        </p>
+      </Field>
     </Sheet>
   );
 }

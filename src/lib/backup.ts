@@ -29,7 +29,10 @@ export interface BackupFile {
    *      (`HabitLog.target`). Puis, sans changer de numéro (champ facultatif) :
    *      anciennes fréquences d'une habitude (`Habit.frequencyHistory`),
    *      le rythme « N fois par semaine » (`TIMES_PER_WEEK`),
-   *      et les jours passés ou en pause (`Habit.pauses`).
+   *      les jours passés ou en pause (`Habit.pauses`),
+   *      l'habitude qui nourrit un objectif chiffré (`Goal.tracking.habitId`),
+   *      les rythmes « N fois par mois » et « tous les N jours », et la date de
+   *      fin d'une habitude (`Habit.endDate`).
    *
    * Le numéro est purement documentaire : `parseBackup` ne le lit pas et
    * accepte tous les millésimes, les champs manquants retombant sur des
@@ -84,11 +87,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
+const isDayKey = (d: unknown) =>
+  typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+
 function isValidFrequency(f: unknown): boolean {
   if (!isRecord(f)) return false;
   if (f.type === 'DAILY') return true;
   if (f.type === 'TIMES_PER_WEEK') {
     return Number.isInteger(f.times) && (f.times as number) >= 1 && (f.times as number) <= 7;
+  }
+  if (f.type === 'TIMES_PER_MONTH') {
+    return Number.isInteger(f.times) && (f.times as number) >= 1 && (f.times as number) <= 28;
+  }
+  if (f.type === 'EVERY_N_DAYS') {
+    // `every` à zéro ou un départ illisible : plus aucun jour ne serait prévu.
+    return Number.isInteger(f.every) && (f.every as number) >= 1 && isDayKey(f.from);
   }
   return (
     f.type === 'SPECIFIC_DAYS' &&
@@ -142,6 +155,7 @@ function isValidHabit(h: unknown): boolean {
     isValidFrequency(h.frequency) &&
     isValidFrequencyHistory(h.frequencyHistory) &&
     isValidPauses(h.pauses) &&
+    (h.endDate === undefined || isDayKey(h.endDate)) &&
     isValidTracking(h.tracking)
   );
 }

@@ -74,7 +74,7 @@ describe('parseHabitPhrase — heures et durées', () => {
 
 describe('parseHabitPhrase — prudence', () => {
   it('ne transforme jamais un rythme hebdomadaire en objectif du jour', () => {
-    for (const rythme of ['2 à 3 fois par semaine', '10 fois par semaine', '20 km par semaine', 'tous les 2 jours', 'un jour sur deux']) {
+    for (const rythme of ['2 à 3 fois par semaine', '10 fois par semaine', '20 km par semaine', '20 km chaque semaine', '2 à 3 fois par mois', 'tous les 2 mois', '3 fois par an']) {
       const lu = parseHabitPhrase(`Courir ${rythme}`);
       expect(lu.unsupported, rythme).toBe(rythme);
       expect(lu.goal, rythme).toBeUndefined();
@@ -122,6 +122,32 @@ describe('parseHabitPhrase — annulation', () => {
     ]);
     expect(lire(phrase, ['20 PAGES'])).toEqual({ name: 'Lire 20 pages', days: [1] });
     expect(lire(phrase, ['20 pages', 'le lundi'])).toEqual({ name: phrase });
+  });
+});
+
+describe('parseHabitPhrase — par mois, tous les tant de jours', () => {
+  it.each([
+    ['Ranger le garage 1 fois par mois', { name: 'Ranger le garage', monthly: 1 }],
+    ['Appeler mamie deux fois par mois à 18h', { name: 'Appeler mamie', monthly: 2, reminderTime: '18:00' }],
+    ['Trier mes papiers tous les mois', { name: 'Trier mes papiers', monthly: 1 }],
+    ['Arroser les plantes tous les 3 jours', { name: 'Arroser les plantes', every: 3 }],
+    ['Arroser une fois tous les trois jours', { name: 'Arroser', every: 3 }],
+    ['Courir 5 km un jour sur deux', { name: 'Courir', every: 2, goal: qte(5, 'km') }],
+    ['Changer les draps toutes les 2 semaines', { name: 'Changer les draps', every: 14 }],
+    ['Changer les draps tous les quinze jours', { name: 'Changer les draps', every: 14 }],
+    ['Changer les draps toutes les deux semaines le samedi', { name: 'Changer les draps', every: 14, days: [6] }],
+    ['Faire le ménage chaque semaine', { name: 'Faire le ménage', times: 1 }],
+    ['Faire le ménage chaque semaine le samedi', { name: 'Faire le ménage', days: [6] }],
+  ])('%s', (phrase, attendu) => {
+    expect(lire(phrase)).toEqual(attendu);
+  });
+
+  it('un jour en trop reste dans le nom, et les mots se rendent', () => {
+    expect(lire('Dîner en famille une fois par mois le dimanche')).toEqual({
+      name: 'Dîner en famille le dimanche',
+      monthly: 1,
+    });
+    expect(lire('Arroser tous les 3 jours', ['tous les 3 jours'])).toEqual({ name: 'Arroser tous les 3 jours' });
   });
 });
 

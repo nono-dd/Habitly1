@@ -82,7 +82,7 @@ describe('StatsScreen — taux et record de série', () => {
     etat.habits = [habit()];
     etat.logs = lastDays(5).map((d) => log('h1', d));
 
-    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
 
     const row = screen.getByText('Sport').closest('div')!;
     expect(within(row).getByText('17 %')).toBeTruthy();
@@ -97,7 +97,7 @@ describe('StatsScreen — taux et record de série', () => {
     etat.habits = [habit()];
     etat.logs = lastDays(5).map((d) => log('h1', d));
 
-    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
     await act(async () => {
       screen.getByText('7 j').click();
     });
@@ -109,7 +109,7 @@ describe('StatsScreen — taux et record de série', () => {
   it('sans aucune habitude, affiche les états vides plutôt que de planter', () => {
     etat.habits = [];
     etat.logs = [];
-    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
     expect(screen.getByText('Aucune habitude.')).toBeTruthy();
   });
 });
@@ -124,7 +124,7 @@ describe('StatsScreen — corrélations', () => {
     const together = lastDays(15);
     etat.logs = [...together.map((d) => log('a', d)), ...together.map((d) => log('b', d))];
 
-    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
 
     expect(
       screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Quand tu fais « Sport », tu fais aussi « Protéines » 100 % du temps (contre 0 % sinon).'),
@@ -136,21 +136,21 @@ describe('StatsScreen — ne rien dire de faux', () => {
   it('sans rien de coché, aucun jour n’est « le meilleur »', () => {
     etat.habits = [habit()];
     etat.logs = [];
-    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
     expect(screen.queryByText(/meilleur jour/)).toBeNull();
   });
 
   it('avec un vrai écart, le meilleur jour est nommé', () => {
     etat.habits = [habit()];
     etat.logs = [log('h1', '2026-08-10')]; // un lundi
-    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
     expect(screen.getByText(/meilleur jour/).textContent).toContain('lundi');
   });
 
   it('sur sept jours, un seul lundi ne fait pas un « meilleur jour »', async () => {
     etat.habits = [habit()];
     etat.logs = [log('h1', '2026-08-10')];
-    render(<StatsScreen onOpenActivity={vi.fn()} />);
+    render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
     await act(async () => {
       screen.getByText('7 j').click();
     });

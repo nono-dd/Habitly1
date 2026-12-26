@@ -38,7 +38,7 @@ export function dayStates(
   frozenDays: readonly string[],
 ): (date: Date) => DayState {
   const todayKey = dayKey(today);
-  const first = firstCountedDay(habit, byDate.keys());
+  const first = firstCountedDay(habit, byDate.values());
   const isExpected = expectedDays(habit, byDate);
   const frozen = new Set(frozenDays);
 

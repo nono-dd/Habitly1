@@ -91,11 +91,12 @@ export function PaintedRow({
   onToggle,
   onOpen,
   onOpenNote,
+  keepNote = false,
 }: {
   habit: Habit;
   done: boolean;
   streak: number;
-  /** « 2 / 3 cette semaine » (cf. `describeWeek`) ; `null` si elle a des jours prévus. */
+  /** « 2 / 3 cette semaine » (cf. `describePeriod`) ; `null` si elle a des jours prévus. */
   weekLabel: string | null;
   /** Check-in du jour affiché. */
   log: HabitLog | undefined;
@@ -104,6 +105,8 @@ export function PaintedRow({
   onToggle: () => void;
   onOpen: () => void;
   onOpenNote: () => void;
+  /** Garde l'accès à la note même à vide, là où aucune fiche ne le donne. */
+  keepNote?: boolean;
 }) {
   const tracking = trackingOf(habit);
   const pct = done ? 100 : tracking.type === 'BOOLEAN' ? 0 : progressPct(tracking, log?.value);
@@ -142,13 +145,13 @@ export function PaintedRow({
         </div>
       </div>
       {/* Une case à cocher n'ouvre pas la saisie : la note a son propre accès. */}
-      {tracking.type === 'BOOLEAN' && done && (
+      {tracking.type === 'BOOLEAN' && (done || log?.note || keepNote) && (
         <span className="-mr-3" onClick={(e) => e.stopPropagation()}>
           <IconButton
             icon="pen"
-            label={`Ajouter une note : ${habit.name}`}
+            label={`${log?.note ? 'Relire la note' : 'Ajouter une note'} : ${habit.name}`}
             onClick={onOpenNote}
-            className="text-on-color"
+            className={done ? 'text-on-color' : 'text-muted hover:text-ink'}
           />
         </span>
       )}

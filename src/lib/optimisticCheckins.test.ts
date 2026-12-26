@@ -83,3 +83,15 @@ describe('pendingKey', () => {
     expect(pendingKey('a', '2026-08-10')).not.toBe(pendingKey('b', '2026-08-10'));
   });
 });
+
+describe('applyPendingCheckins — jour qui porte une note', () => {
+  const date = '2026-08-11';
+  it('coché puis décoché, la note reste et le jour change', () => {
+    const only: HabitLog = { ...log('a', date), value: 0, target: 1, note: 'Malade' };
+    const [done] = applyPendingCheckins([only], pending({ habitId: 'a', date, done: true }), NOW);
+    expect(done).toMatchObject({ id: only.id, note: 'Malade' });
+    expect(done).not.toHaveProperty('value');
+    const [open] = applyPendingCheckins([done!], pending({ habitId: 'a', date, done: false }), NOW);
+    expect(open).toMatchObject({ value: 0, note: 'Malade' });
+  });
+});

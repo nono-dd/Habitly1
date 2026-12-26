@@ -14,6 +14,11 @@ export interface ImportPrivateSummary {
   privateJournalEntries: number;
 }
 
+const LAST_KEY = 'habit-tracker:lastNotesExportAt';
+
+/** Date du dernier export de cette section (ISO), ou null. */
+export const getLastPrivateBackupAt = (): string | null => localStorage.getItem(LAST_KEY);
+
 /** Télécharge un fichier JSON séparé (nom volontairement neutre, jamais
  *  "coffre"/"privé"/"secret") contenant le coffre et son contenu, toujours chiffrés. */
 export async function exportPrivateBackup(): Promise<void> {
@@ -32,6 +37,7 @@ export async function exportPrivateBackup(): Promise<void> {
   a.download = `notes-${backup.exportedAt.slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
+  localStorage.setItem(LAST_KEY, backup.exportedAt);
 }
 
 /**

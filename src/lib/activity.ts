@@ -3,7 +3,7 @@ import type { Habit, HabitLog, EarnedBadge } from '../db/types.ts';
 import type { IconName } from '../components/ui/Icon.tsx';
 import { getCurrentStreak, streakUnit } from './streaks.ts';
 import { dayKey } from './frequency.ts';
-import { isDayComplete, formatValue, formatProgress, trackingOf } from './tracking.ts';
+import { hasProgress, isDayComplete, formatValue, formatProgress, trackingOf } from './tracking.ts';
 import { badgeById } from './badges.ts';
 
 /**
@@ -84,8 +84,10 @@ export function buildActivityFeed(
     /* CHECKLIST : on annonce l'avancement (« 2 / 3 étapes »), jamais un simple
        « complétée » — un jour à 2 étapes sur 3 ne l'est pas, et le fil dirait
        le contraire de la série et de la heatmap pour la même journée. */
-    const title =
-      tracking.type === 'QUANTITY'
+    const noteOnly = !hasProgress(log) && Boolean(log.note);
+    const title = noteOnly
+      ? habit.name
+      : tracking.type === 'QUANTITY'
         ? `${habit.name} — ${formatValue(habit, log.value ?? 0)}`
         : tracking.type === 'CHECKLIST'
           ? `${habit.name} — ${formatProgress(habit, log.value ?? 0)}`
@@ -105,7 +107,9 @@ export function buildActivityFeed(
       ...(log.note ? { note: log.note } : {}),
     };
     items.push(item);
-    differes.push({ item, habit, log });
+    // « 0 sur 20 pages » n'est pas ce qu'on a voulu dire en écrivant une note.
+    if (noteOnly) item.meta = 'Note';
+    else differes.push({ item, habit, log });
   }
 
   for (const badge of kind === 'completion' ? [] : badges) {

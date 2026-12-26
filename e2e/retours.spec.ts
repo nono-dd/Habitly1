@@ -21,7 +21,7 @@ test('retour ferme la feuille sans quitter l’accueil, et la note écrite est g
   await expect(accueil(page)).toBeVisible();
 
   await page.reload();
-  await cliquer(page, /^Ajouter une note : Habitude 1$/);
+  await cliquer(page, /^Relire la note : Habitude 1$/);
   await expect(note).toHaveValue('Écrite sans enregistrer');
   await page.keyboard.press('Escape');
 

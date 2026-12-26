@@ -2,7 +2,7 @@ import { startOfDay, subDays } from 'date-fns';
 import type { Habit, HabitLog } from '../db/types.ts';
 import { isOpenDay, firstCountedDay } from './streaks.ts';
 import { isDayComplete } from './tracking.ts';
-import { dayKey } from './frequency.ts';
+import { dayKey, quotaOf } from './frequency.ts';
 
 /**
  * Corrélations entre habitudes (écran Stats) : « quand tu fais A, tu fais
@@ -21,6 +21,8 @@ export const CORRELATION_WINDOW_DAYS = 90;
 export const CORRELATION_MIN_SAMPLE = 10;
 /** Seuil de pertinence : |phi| plus faible = pas digne d'être affiché. */
 export const CORRELATION_MIN_PHI = 0.25;
+/** Il faut plusieurs jours avec ET sans : « contre 100 % sinon » sur un seul jour ne dit rien. */
+const MIN_DAYS_PER_SIDE = 3;
 
 export interface HabitCorrelation {
   a: Habit;
@@ -51,6 +53,8 @@ export function habitCorrelations(
 ): HabitCorrelation[] {
   const today = startOfDay(ref);
   const results: HabitCorrelation[] = [];
+  // Deux fois par mois, l'habitude manque presque tous les jours par construction.
+  habits = habits.filter((h) => quotaOf(h.frequency)?.period !== 'month');
 
   for (let i = 0; i < habits.length; i++) {
     for (let j = i + 1; j < habits.length; j++) {
@@ -59,8 +63,8 @@ export function habitCorrelations(
 
       // Un jour ne compte que si LES DEUX habitudes existaient déjà : sinon les
       // jours pré-création se liraient « double échec » et gonfleraient le phi.
-      const firstA = firstCountedDay(first, logsByHabit.get(first.id)?.keys());
-      const firstB = firstCountedDay(second, logsByHabit.get(second.id)?.keys());
+      const firstA = firstCountedDay(first, logsByHabit.get(first.id)?.values());
+      const firstB = firstCountedDay(second, logsByHabit.get(second.id)?.values());
       const countedFrom = firstA > firstB ? firstA : firstB;
 
       // n[first][second] : 11 = les deux complètes, 10 = first seule, etc.
@@ -90,6 +94,7 @@ export function habitCorrelations(
       if (denom === 0) continue;
       const phi = (n11 * n00 - n10 * n01) / denom;
       if (Math.abs(phi) < minPhi) continue;
+      if (Math.min(n11 + n10, n01 + n00, n11 + n01, n10 + n00) < MIN_DAYS_PER_SIDE) continue;
 
       // Oriente la paire : A = la plus régulière des deux, pour des phrases
       // naturelles (« quand tu fais [l'habitude solide], tu fais aussi... »).

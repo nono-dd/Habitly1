@@ -30,6 +30,7 @@ import { useToday } from '../../hooks/useToday.ts';
 import { getLastBackupAt, getFirstSeenAt } from '../../hooks/useBackup.ts';
 import { needsBackupReminder } from '../../lib/backupReminder.ts';
 import {
+  describeEnd,
   describeFrequency,
   greeting,
   dayKey,
@@ -37,26 +38,39 @@ import {
 } from '../../lib/frequency.ts';
 import type { Weekday } from '../../db/types.ts';
 import {
-  describeWeek,
+  describePeriod,
   expectedDays,
   firstCountedDay,
   isScheduledDay,
+  nextTime,
   describeRecord,
   recentRecord,
   scanStreaks,
-  weekCount,
+  periodCount,
   streakUnit,
   type RecentRecord,
   type StreakScan,
 } from '../../lib/streaks.ts';
+import { describeForgotten, forgotYesterday } from '../../lib/yesterday.ts';
 import { habitSignature } from '../../lib/habitMemo.ts';
 import { applySubsetOrder } from '../../lib/habitOrder.ts';
+import { capitalize } from '../../lib/habitPhrase.ts';
+import { MOMENT_LABELS, byMoment } from '../../lib/moments.ts';
+import { useMoments } from '../../hooks/useStoredFlag.ts';
+import { rememberUndo } from '../../hooks/useUndo.ts';
+import { showNotice } from '../../hooks/useNotice.ts';
+import { useYearOffer } from '../../hooks/useYearOffer.ts';
+import { YEAR_OFFER_MIN_DAYS, yearToOffer } from '../../lib/yearRecap.ts';
 import { moveItem } from '../../lib/dragReorder.ts';
 import { useDragReorder } from '../../hooks/useDragReorder.ts';
 import { buildWeeklyRecap, shouldShowWeeklyRecap, type WeeklyRecap } from '../../lib/weeklyRecap.ts';
 import { getDismissedRecapWeek, dismissRecapForWeek } from '../../hooks/useWeeklyRecap.ts';
+import { useDonePlace } from '../../hooks/useDonePlace.ts';
+import { useSettled } from '../../hooks/useSettled.ts';
+import { useYesterdayNudge } from '../../hooks/useYesterdayNudge.ts';
 import { useEarnedBadges } from '../../hooks/useBadges.ts';
 import {
+  hasProgress,
   isDayComplete,
   formatProgress,
   trackingOf,
@@ -84,6 +98,7 @@ import {
   clickableCard,
   pageWidth,
   primaryButton,
+  secondaryButton,
 } from '../ui/kit.tsx';
 import { WIDE, useMediaQuery } from '../../hooks/useMediaQuery.ts';
 import { HabitTableHead, HabitTableRow, TABLE_DAYS } from './HabitTable.tsx';
@@ -110,13 +125,15 @@ interface HomeScreenProps {
    *  habitude qu'on vient de créer resterait sinon cachée par le jour ou le filtre
    *  gardés d'avant. */
   freshStart?: number;
+  /** Bilan de cette année-là. */
+  onOpenYear?: (year: number) => void;
 }
 
 /**
  * Écran « Aujourd'hui » : check-in en un tap. La semaine en haut est aussi une
  * navigation — toucher un jour l'affiche, pour le consulter ou corriger un oubli.
  */
-export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart = 0 }: HomeScreenProps) {
+export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart = 0, onOpenYear }: HomeScreenProps) {
   const today = useToday();
   const todayKey = dayKey(today);
 
@@ -211,7 +228,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
         });
       }
       const done = isDayComplete(habit, byDate.get(selectedKey));
-      const count = weekCount(habit, byDate, selected);
+      const count = periodCount(habit, byDate, selected);
       const pause = done ? undefined : pauseOn(habit, selectedKey);
       m.set(habit.id, {
         done,
@@ -222,9 +239,10 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
         optional: !done && !pause && count !== null && count.done < count.times,
         streak: scan.current,
         record: cache.record,
-        weekLabel: describeWeek(habit, byDate, selected, today),
+        weekLabel: describePeriod(habit, byDate, selected, today),
         miniHeatmap: cache.miniHeatmap,
         week,
+        forgotten: forgotYesterday(stateOf, byDate, today),
         dayLog: byDate.get(selectedKey),
       });
     }
@@ -244,10 +262,12 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
     }
     for (const habit of habits ?? []) {
       const byDate = logsByDate(logsByHabit.get(habit.id) ?? []);
-      const first = firstCountedDay(habit, byDate.keys());
+      const first = firstCountedDay(habit, byDate.values());
       const isExpected = expectedDays(habit, byDate);
       for (const day of days) {
-        const log = byDate.get(day.key);
+        // Une simple note ne rend pas une journée plus longue.
+        const entry = byDate.get(day.key);
+        const log = entry && hasProgress(entry) ? entry : undefined;
         // En pause, l'habitude reste affichée — on doit pouvoir la reprendre.
         if (!log && (day.key < first || !isScheduledDay(day.date, habit))) continue;
         day.listed.push(habit.id);
@@ -285,6 +305,27 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
     [dueHabits, categoryFilter],
   );
 
+  /* Les habitudes faites restent en place, descendent ou s'effacent, au choix. */
+  const [donePlace] = useDonePlace();
+  const settledDone = useSettled(
+    donePlace === 'inPlace'
+      ? ''
+      : (visibleHabits ?? []).filter((h) => meta.get(h.id)?.done).map((h) => h.id).join(' '),
+    `${selectedKey} ${donePlace} ${categoryFilter} ${visibleHabits !== undefined && logs !== undefined}`,
+  );
+  const settledIds = useMemo(() => new Set(settledDone.split(' ')), [settledDone]);
+  /** Jour pour lequel on a demandé à revoir les habitudes masquées. */
+  const [revealedDay, setRevealedDay] = useState<string | null>(null);
+  const revealed = revealedDay === selectedKey;
+  const arranged = useMemo(() => {
+    if (!visibleHabits || donePlace === 'inPlace') return visibleHabits;
+    const left = visibleHabits.filter((h) => !settledIds.has(h.id));
+    if (donePlace === 'hidden' && !revealed) return left;
+    return [...left, ...visibleHabits.filter((h) => settledIds.has(h.id))];
+  }, [visibleHabits, donePlace, settledIds, revealed]);
+  const putAway =
+    donePlace === 'hidden' ? (visibleHabits?.filter((h) => settledIds.has(h.id)).length ?? 0) : 0;
+
   /* ── Réorganisation par glisser-déposer, directement sur la liste ──
    * Le geste vit dans `useDragReorder` (mesure des emplacements, seuils souris /
    * appui long) ; il ne connaît que l'ordre AFFICHÉ. Celui-ci étant un
@@ -294,43 +335,57 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
   const habitsRef = useRef(habits);
   habitsRef.current = habits;
 
-  const visibleIds = useMemo(() => (visibleHabits ?? []).map((h) => h.id), [visibleHabits]);
+  /** Les faites sont affichées à part, pas rangées ailleurs : chaque groupe se réordonne
+   *  entre soi, sinon un glissé enregistrerait leur place du moment. */
+  function saveOrder(nextIds: string[]) {
+    const fullIds = (habitsRef.current ?? []).map((h) => h.id);
+    const left = nextIds.filter((id) => !settledIds.has(id));
+    const done = nextIds.filter((id) => settledIds.has(id));
+    void reorderHabits(applySubsetOrder(applySubsetOrder(fullIds, left), done));
+  }
+
   const {
     onPointerDown: onCardPointerDown,
     drag,
     order: dragOrder,
     isAfterDrag,
     reset: resetDragOrder,
-  } = useDragReorder(visibleIds, (nextIds) => {
-    const fullIds = (habitsRef.current ?? []).map((h) => h.id);
-    void reorderHabits(applySubsetOrder(fullIds, nextIds));
-  });
+  } = useDragReorder(saveOrder);
 
   /** Réorganisation au clavier : le glisser-déposer est inaccessible sans
    *  pointeur, Alt+↑/↓ sur une carte focalisée offre le même résultat. */
-  function moveByKeyboard(e: React.KeyboardEvent, habitId: string) {
+  function moveByKeyboard(e: React.KeyboardEvent, habitId: string, ids: string[]) {
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-    const ids = (displayed ?? []).map((h) => h.id);
     const from = ids.indexOf(habitId);
     const to = from + (e.key === 'ArrowUp' ? -1 : 1);
     if (from === -1 || to < 0 || to >= ids.length) return;
     e.preventDefault();
-    const fullIds = (habitsRef.current ?? []).map((h) => h.id);
-    void reorderHabits(applySubsetOrder(fullIds, moveItem(ids, from, to)));
+    saveOrder(moveItem(ids, from, to));
   }
 
   const displayed = useMemo(() => {
-    if (!visibleHabits || !dragOrder) return visibleHabits;
-    const byId = new Map(visibleHabits.map((h) => [h.id, h]));
-    return dragOrder.flatMap((id) => byId.get(id) ?? []);
-  }, [visibleHabits, dragOrder]);
+    if (!arranged || !dragOrder) return arranged;
+    const byId = new Map(arranged.map((h) => [h.id, h]));
+    const ids = applySubsetOrder(arranged.map((h) => h.id), dragOrder);
+    return ids.flatMap((id) => byId.get(id) ?? []);
+  }, [arranged, dragOrder]);
+
+  /* Une liste par moment de la journée si on l'a demandé, sinon une seule. */
+  const [withMoments] = useMoments();
+  const groups = useMemo(() => {
+    const all = displayed ?? [];
+    const moments = withMoments ? byMoment(all) : [];
+    // Un seul moment : son titre n'apprendrait rien.
+    if (moments.length < 2) return [{ moment: null, habits: all }];
+    return moments;
+  }, [displayed, withMoments]);
 
   // L'ordre local du glissé ne survit pas aux changements de liste — y compris
   // celui provoqué par sa propre persistance (aucun flicker : même ordre).
   // `resetDragOrder` est stable : l'effet ne se rejoue que sur la liste.
   useEffect(() => {
     resetDragOrder();
-  }, [habits, categoryFilter, resetDragOrder]);
+  }, [habits, categoryFilter, settledDone, resetDragOrder]);
 
   const doneCount = selectedDay?.cells.filter((c) => c.done).length ?? 0;
   const total = selectedDay?.cells.length ?? 0;
@@ -349,6 +404,17 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
     [habits, today],
   );
 
+  const nudge = useYesterdayNudge(todayKey);
+  const forgotten = isToday && !nudge.dismissed ? (habits ?? []).filter((h) => meta.get(h.id)?.forgotten) : [];
+
+  /* Le bilan se propose autour du nouvel an, à qui a une année à raconter. */
+  const offerYear = yearToOffer(today);
+  const yearOffer = useYearOffer(offerYear);
+  const daysInYear = useMemo(() => {
+    if (offerYear === null) return 0;
+    return new Set(logs?.filter((l) => l.date.startsWith(`${offerYear}-`)).map((l) => l.date)).size;
+  }, [logs, offerYear]);
+
   const badges = useEarnedBadges();
   const [dismissedWeek, setDismissedWeek] = useState<string | null>(getDismissedRecapWeek);
   const recap = useMemo(
@@ -365,6 +431,10 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
       const key = dayKey(date);
       const done = isDayComplete(habit, logsByHabit.get(habit.id)?.find((l) => l.date === key));
       checkins.toggle(habit.id, date, !done);
+      rememberUndo(() => {
+        checkins.toggle(habit.id, date, done);
+        showNotice({ message: `« ${habit.name} » : c’est annulé.`, seconds: 4 });
+      });
     } else {
       setSheet({ habit, date });
     }
@@ -507,6 +577,21 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
           </button>
         )}
 
+        {!loading && forgotten.length > 0 && (
+          <Notice icon="calendar" onDismiss={nudge.dismiss} dismissLabel="Ne pas remplir hier">
+            {describeForgotten(forgotten.map((h) => h.name))}
+            <button
+              onClick={() => {
+                setCategoryFilter(null);
+                setDaysAgo(1);
+              }}
+              className="block min-h-11 font-semibold underline underline-offset-4"
+            >
+              Remplir hier
+            </button>
+          </Notice>
+        )}
+
         {loading ? (
           <HabitListSkeleton />
         ) : (habits?.length ?? 0) === 0 ? (
@@ -515,30 +600,41 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
           <EmptyState>
             {isToday ? 'Rien de prévu aujourd’hui. Profite.' : 'Rien n’était prévu ce jour-là.'}
           </EmptyState>
-        ) : displayed!.length === 0 ? (
+        ) : visibleHabits!.length === 0 ? (
           <EmptyState>Rien dans cette catégorie ce jour-là.</EmptyState>
+        ) : displayed!.length === 0 ? (
+          <EmptyState>{isToday ? 'Tout est fait, bravo !' : 'Tout était fait.'}</EmptyState>
         ) : (
-          // `auto-rows-fr` égalise les hauteurs, même quand un nom passe sur deux
-          // lignes : le glisser-déposer s'appuie sur des emplacements uniformes.
+          groups.map((group) => {
+          const ids = group.habits.map((h) => h.id);
+          return (
+          <section key={group.moment ?? 'all'} aria-labelledby={group.moment ? `moment-${group.moment}` : undefined}>
+          {group.moment && (
+            <h2 id={`moment-${group.moment}`} className="mb-2 mt-1 text-base font-extrabold tracking-tight text-ink">
+              {MOMENT_LABELS[group.moment]}
+            </h2>
+          )}
+          {/* `auto-rows-fr` égalise les hauteurs, même quand un nom passe sur deux
+              lignes : le glisser-déposer s'appuie sur des emplacements uniformes. */}
           <div
             className={`grid auto-rows-fr ${
               variant === 'detailed' ? 'gap-3 @min-[620px]:grid-cols-2 @min-[1080px]:grid-cols-3' : 'gap-2'
             }${drag ? ' select-none' : ''}`}
           >
-            {displayed!.map((habit) => {
+            {group.habits.map((habit) => {
               const m = meta.get(habit.id)!;
               const isDragged = drag?.id === habit.id;
               return (
                 <div
                   key={habit.id}
-                  onPointerDown={(e) => onCardPointerDown(e, habit.id)}
+                  onPointerDown={(e) => onCardPointerDown(e, habit.id, ids)}
                   onClickCapture={(e) => {
                     if (isAfterDrag()) {
                       e.preventDefault();
                       e.stopPropagation();
                     }
                   }}
-                  onKeyDown={(e) => moveByKeyboard(e, habit.id)}
+                  onKeyDown={(e) => moveByKeyboard(e, habit.id, ids)}
                   aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                   className={`min-w-0 ${
                     isDragged ? 'relative z-10 select-none rounded-card shadow-lift' : ''
@@ -591,6 +687,19 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
               );
             })}
           </div>
+          </section>
+          );
+          })
+        )}
+
+        {!loading && putAway > 0 && (
+          <button
+            onClick={() => setRevealedDay(revealed ? null : selectedKey)}
+            aria-expanded={revealed}
+            className={`${secondaryButton} md:self-start`}
+          >
+            {revealed ? 'Masquer' : 'Afficher'} {putAway === 1 ? 'l’habitude faite' : `les ${putAway} habitudes faites`}
+          </button>
         )}
 
         {asTable && displayed?.[0] && <DayLegend habit={displayed[0]} states={tableStates} />}
@@ -600,6 +709,14 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
             Pour réorganiser :{' '}
             {wide ? 'fais glisser une ligne, ou Alt + ↑/↓ au clavier.' : 'appui long et glisse.'}
           </p>
+        )}
+
+        {!loading && isToday && (
+          <NotTodaySection
+            habits={(habits ?? []).filter((h) => !selectedDay?.listed.includes(h.id))}
+            today={today}
+            onOpen={(habit) => onOpenHabit(habit, logsByHabit.get(habit.id) ?? [])}
+          />
         )}
 
         <ArchivedSection />
@@ -625,6 +742,21 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
               }}
             >
               {recapSentence(recap)}
+            </Notice>
+          )}
+
+          {!loading && isToday && onOpenYear && offerYear !== null && yearOffer.offered && daysInYear >= YEAR_OFFER_MIN_DAYS && (
+            <Notice icon="calendar" dismissLabel="Masquer le bilan de l’année" onDismiss={yearOffer.dismiss}>
+              Ton année {offerYear} tient sur un écran.
+              <button
+                onClick={() => {
+                  yearOffer.dismiss();
+                  onOpenYear(offerYear);
+                }}
+                className="block min-h-11 font-semibold underline underline-offset-4"
+              >
+                Voir mon année
+              </button>
             </Notice>
           )}
 
@@ -817,9 +949,9 @@ function DetailedCard({
               : [formatProgress(habit, meta.dayLog?.value ?? 0), meta.weekLabel].filter(Boolean).join(', ')}
           </div>
         </div>
-        {isBoolean && meta.done && (
+        {isBoolean && (meta.done || meta.dayLog?.note) && (
           <span onClick={(e) => e.stopPropagation()}>
-            <IconButton icon="pen" label={`Ajouter une note : ${habit.name}`} onClick={onOpenNote} />
+            <IconButton icon="pen" label={`${meta.dayLog?.note ? 'Relire la note' : 'Ajouter une note'} : ${habit.name}`} onClick={onOpenNote} />
           </span>
         )}
         {meta.pause?.onResume ? (
@@ -965,6 +1097,57 @@ function FirstHabit({ onCreate }: { onCreate: (template?: HabitTemplate) => void
     </section>
   );
 }
+
+/** Les habitudes que ce jour ne demande pas, sinon introuvables : un rythme de deux
+ *  semaines ne passe pas toujours dans les jours affichés, une habitude terminée jamais. */
+function NotTodaySection({
+  habits,
+  today,
+  onOpen,
+}: {
+  habits: Habit[];
+  today: Date;
+  onOpen: (habit: Habit) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (habits.length === 0) return null;
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex min-h-11 items-center gap-2 self-start text-sm font-semibold text-muted hover:text-ink"
+      >
+        <Icon name="calendar" size={16} />
+        Pas prévues aujourd’hui ({habits.length})
+        <Icon name={open ? 'chevronUp' : 'chevronDown'} size={16} stroke={2} />
+      </button>
+      {open &&
+        habits.map((habit) => {
+          const next = nextTime(today, habit);
+          return (
+            <button
+              key={habit.id}
+              onClick={() => onOpen(habit)}
+              className={`flex items-center gap-3 rounded-card bg-surface px-3.5 py-2.5 text-left ${clickableCard}`}
+            >
+              <HabitTile habit={habit} size={36} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-semibold text-ink">{habit.name}</span>
+                <span className="block text-sm text-muted">
+                  {next
+                    ? `Prochaine fois ${format(next, 'EEEE d MMMM', { locale: fr })}`
+                    : capitalize(habit.endDate ? describeEnd(habit.endDate, dayKey(today)) : 'aucune date prévue')}
+                </span>
+              </span>
+              <Icon name="chevronRight" size={16} stroke={2} className="shrink-0 text-faint" />
+            </button>
+          );
+        })}
+    </div>
+  );
+}
+
 
 function ArchivedSection() {
   const archived = useArchivedHabits();

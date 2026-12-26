@@ -25,6 +25,7 @@ vi.mock('../../hooks/useReminders.ts', () => ({
 import { HabitForm } from './HabitForm.tsx';
 import { leave } from '../../hooks/useUnsavedGuard.ts';
 import { LeaveDialog } from '../ui/LeaveDialog.tsx';
+import { dayKey } from '../../lib/frequency.ts';
 import { HABIT_TEMPLATES } from '../../constants/habitTemplates.ts';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
@@ -463,6 +464,55 @@ describe('HabitForm — la phrase', () => {
     await ouvrir('Rythme');
     await cliquer(screen.getByText('Par semaine'));
     expect((await creer()).frequency).toEqual({ type: 'TIMES_PER_WEEK', times: 3 });
+  });
+
+  it('« tous les 3 jours » s’écrit, et se règle avec sa première date', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Arroser les plantes tous les 3 jours');
+    expect(valeur('Rythme')).toBe('Tous les 3 jours');
+    await ouvrir('Rythme');
+    await cliquer(screen.getByRole('button', { name: 'Augmenter' }));
+    expect(await creer()).toMatchObject({
+      name: 'Arroser les plantes',
+      frequency: { type: 'EVERY_N_DAYS', every: 4, from: dayKey(new Date()) },
+    });
+  });
+
+  it('un intervalle impossible mène à son champ', async () => {
+    const onSubmit = vi.fn();
+    afficher(onSubmit);
+    setInput(champ(), 'Arroser');
+    await ouvrir('Rythme');
+    await cliquer(screen.getByText('Tous les X jours'));
+    setInput(screen.getByLabelText('Tous les combien ?'), '1');
+    await cliquer(screen.getByText('Créer l’habitude'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText('Indique un nombre de jours entre 2 et 90.')).toBeTruthy();
+    expect(document.activeElement?.id).toBe('habit-intervalle');
+  });
+
+  it('une fin se pose et s’enlève dans « Rythme » ; passée, elle est refusée', async () => {
+    const onSubmit = vi.fn();
+    afficher(onSubmit);
+    setInput(champ(), 'Courir 2 fois par mois');
+    await ouvrir('Rythme');
+    setInput(screen.getByLabelText('Dernier jour (facultatif)'), '2020-01-01');
+    await cliquer(screen.getByText('Créer l’habitude'));
+    expect(screen.getByText('Choisis aujourd’hui ou un jour à venir.')).toBeTruthy();
+    setInput(screen.getByLabelText('Dernier jour (facultatif)'), '2099-06-30');
+    expect(valeur('Rythme')).toBe('2 fois par mois, jusqu’au 30 juin 2099');
+    await cliquer(screen.getByText('Créer l’habitude'));
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({
+      frequency: { type: 'TIMES_PER_MONTH', times: 2 }, endDate: '2099-06-30',
+    });
+  });
+
+  it('en édition, « tous les 3 jours » garde son départ', async () => {
+    const onSubmit = vi.fn();
+    const third = { type: 'EVERY_N_DAYS' as const, every: 3, from: '2026-01-05' };
+    render(<HabitForm habit={habit({ frequency: third })} onSubmit={onSubmit} onCancel={vi.fn()} />);
+    await cliquer(screen.getByText('Enregistrer'));
+    expect(onSubmit.mock.calls[0]![0].frequency).toEqual(third);
   });
 
   it('en édition, garde le nombre de fois', async () => {

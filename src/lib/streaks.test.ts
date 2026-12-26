@@ -7,8 +7,8 @@ import {
   missedExpectedDaysBeforeLastLog,
   countCompleteDays,
   expectedDays,
-  describeWeek,
-  weekCount,
+  describePeriod,
+  periodCount,
   FREEZE_BANK_CAP,
   recentRecord,
   describeRecord,
@@ -37,6 +37,65 @@ const log = (date: string, value?: number): HabitLog => ({
   date,
   createdAt: `${date}T08:00:00.000Z`,
   ...(value !== undefined ? { value } : {}),
+});
+
+describe('« 2 fois par mois »', () => {
+  const twice: Habit = { ...daily, frequency: { type: 'TIMES_PER_MONTH', times: 2 } };
+  const day = (key: string) => new Date(`${key}T00:00`);
+
+  it('compte exactement 2 jours attendus par mois, les manqués tombant à la fin', () => {
+    const isExpected = expectedDays(twice, logsByDate([log('2026-02-03')]));
+    const wanted: string[] = [];
+    for (let d = 1; d <= 28; d++) {
+      const key = `2026-02-${String(d).padStart(2, '0')}`;
+      if (isExpected(day(key))) wanted.push(key);
+    }
+    expect(wanted).toEqual(['2026-02-03', '2026-02-28']);
+  });
+
+  it('la série traverse les mois, et ne casse qu’une fois le mois perdu', () => {
+    const logs = ['2026-04-02', '2026-04-28', '2026-05-15', '2026-05-16', '2026-06-01'].map((d) => log(d));
+    expect(getCurrentStreak(twice, logs)).toBe(5); // le 29 juin, il reste un jour après aujourd'hui
+    expect(getCurrentStreak(twice, logs, day('2026-07-01'))).toBe(0);
+    expect(describePeriod(twice, logsByDate(logs), day('2026-06-29'), day('2026-06-29'))).toBe('1 / 2 ce mois-ci');
+    expect(describePeriod(twice, logsByDate(logs), day('2026-05-29'), day('2026-06-29'))).toBe('2 / 2 ce mois-là');
+  });
+
+  it('un mois pris en route, ou touché par une pause, ne réclame rien', () => {
+    const born: Habit = { ...twice, createdAt: '2026-06-10T10:00:00' };
+    expect(expectedDays(born, new Map())(day('2026-06-30'))).toBe(false);
+    expect(expectedDays(born, new Map())(day('2026-07-31'))).toBe(true);
+    const paused: Habit = { ...twice, pauses: [{ from: '2026-03-04', until: '2026-03-05' }] };
+    expect(expectedDays(paused, new Map())(day('2026-03-31'))).toBe(false);
+  });
+});
+
+describe('« tous les 3 jours »', () => {
+  const third: Habit = { ...daily, frequency: { type: 'EVERY_N_DAYS', every: 3, from: '2026-06-01' } };
+
+  it('la série suit ses propres dates, même faite en plus entre deux', () => {
+    const logs = ['2026-06-19', '2026-06-22', '2026-06-23', '2026-06-25', '2026-06-28'].map((d) => log(d));
+    expect(getCurrentStreak(third, logs)).toBe(4);
+    expect(getCurrentStreak(third, logs.filter((l) => l.date !== '2026-06-25'))).toBe(1);
+    expect(describeRecord(third, { done: 4, expected: 5 })).toBe('4 fois sur les 5 dernières prévues');
+  });
+});
+
+describe('date de fin', () => {
+  const ended: Habit = { ...daily, endDate: '2026-06-20' };
+
+  it('rien n’est attendu après elle, la série reste où elle en était', () => {
+    const logs = ['2026-06-18', '2026-06-19', '2026-06-20'].map((d) => log(d));
+    expect(getCurrentStreak(ended, logs)).toBe(3);
+    expect(expectedDays(ended, new Map())(new Date(2026, 5, 20))).toBe(true);
+    expect(expectedDays(ended, new Map())(new Date(2026, 5, 21))).toBe(false);
+  });
+
+  it('une semaine coupée par la fin ne réclame rien', () => {
+    const thrice: Habit = { ...ended, frequency: { type: 'TIMES_PER_WEEK', times: 3 }, endDate: '2026-06-17' };
+    const isExpected = expectedDays(thrice, new Map());
+    expect([15, 16, 17, 18, 19, 20, 21].some((d) => isExpected(new Date(2026, 5, d)))).toBe(false);
+  });
 });
 
 describe('getCurrentStreak (DAILY)', () => {
@@ -289,14 +348,14 @@ describe('« 3 fois par semaine »', () => {
     expect(expectedIn(paused, logs, 15)).toEqual([]);
     expect(streakAt(paused, logs, 24)).toBe(6);
     expect(streakAt(thrice, logs, 24)).toBe(3);
-    expect(describeWeek(paused, logsByDate(logs), at(10), at(24))).toBeNull();
+    expect(describePeriod(paused, logsByDate(logs), at(10), at(24))).toBeNull();
   });
 
   it('compte la semaine, quantités incomplètes exclues', () => {
     const drink: Habit = { ...water, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
     const logs = [log('2026-06-08', 2), log('2026-06-09', 1), log('2026-06-14', 3), log('2026-06-15', 2)];
-    expect(weekCount(drink, logsByDate(logs), at(10))).toEqual({ done: 2, times: 3 });
-    expect(weekCount(daily, logsByDate(logs), at(10))).toBeNull();
+    expect(periodCount(drink, logsByDate(logs), at(10))).toEqual({ done: 2, times: 3, period: 'week' });
+    expect(periodCount(daily, logsByDate(logs), at(10))).toBeNull();
   });
 
   it('une semaine tenue n’est pas une pause pour le badge « Reprise »', () => {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
-import { dismissLastingNotice, dismissNotice, showNotice, useUndoDelete } from './useNotice.ts';
+import { announce, dismissLastingNotice, dismissNotice, showNotice, useUndoDelete } from './useNotice.ts';
 import { NoticeBar } from '../components/ui/NoticeBar.tsx';
 
 const remettre = vi.fn(async (_row: string) => {});
@@ -18,7 +18,7 @@ function Liste() {
 const cliquer = (nom: string) => act(async () => screen.getByRole('button', { name: nom }).click());
 
 afterEach(() => {
-  act(() => dismissNotice());
+  act(() => { dismissNotice(); dismissNotice(); });
   cleanup();
   vi.useRealTimers();
   remettre.mockClear();
@@ -71,5 +71,28 @@ describe('message « Annuler »', () => {
     expect(screen.getByText('Objectif terminé.')).toBeTruthy();
     act(() => vi.advanceTimersByTime(1_500));
     expect(screen.queryByText('Objectif terminé.')).toBeNull();
+  });
+});
+
+describe('annonce d’un badge', () => {
+  it('laisse passer « Annuler », puis s’affiche et s’efface', () => {
+    vi.useFakeTimers();
+    render(<NoticeBar />);
+    act(() => showNotice({ message: 'Supprimée.' }));
+    act(() => announce('Badge gagné.'));
+    expect(screen.getByRole('status').textContent).toContain('Supprimée.');
+    act(() => dismissNotice());
+    expect(screen.getByRole('status').textContent).toContain('Badge gagné.');
+    act(() => vi.advanceTimersByTime(9000));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('un message qui la recouvre la fait seulement patienter', () => {
+    render(<NoticeBar />);
+    act(() => announce('Badge gagné.'));
+    act(() => showNotice({ message: 'Lecture est ajoutée.' }));
+    expect(screen.getByRole('status').textContent).toContain('Lecture est ajoutée.');
+    act(() => dismissNotice());
+    expect(screen.getByRole('status').textContent).toContain('Badge gagné.');
   });
 });

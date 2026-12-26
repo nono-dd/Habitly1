@@ -32,8 +32,9 @@ export interface DragState {
 }
 
 export interface UseDragReorderResult {
-  /** À poser sur chaque carte — qui doit être un enfant DIRECT du conteneur. */
-  onPointerDown: (e: React.PointerEvent, id: string) => void;
+  /** À poser sur chaque carte — qui doit être un enfant DIRECT du conteneur. `among` :
+   *  les cartes de ce conteneur, dans l'ordre affiché ; le glissé n'en sort pas. */
+  onPointerDown: (e: React.PointerEvent, id: string, among: string[]) => void;
   /** Carte en cours de déplacement, `null` au repos. */
   drag: DragState | null;
   /** Ordre local pendant le glissé ; `null` = celui de l'appelant fait foi. */
@@ -45,8 +46,6 @@ export interface UseDragReorderResult {
 }
 
 export function useDragReorder(
-  /** Ordre affiché courant, dans l'ordre du DOM. */
-  ids: string[],
   onReorder: (nextIds: string[]) => void,
 ): UseDragReorderResult {
   const [order, setOrder] = useState<string[] | null>(null);
@@ -54,8 +53,6 @@ export function useDragReorder(
 
   // Lues dans des closures d'événements : toujours la dernière valeur, sans
   // réabonnement à chaque rendu.
-  const idsRef = useRef(ids);
-  idsRef.current = ids;
   const onReorderRef = useRef(onReorder);
   onReorderRef.current = onReorder;
 
@@ -82,7 +79,7 @@ export function useDragReorder(
 
   const isAfterDrag = useCallback(() => gesture.current.justDragged, []);
 
-  const onPointerDown = useCallback((e: React.PointerEvent, id: string) => {
+  const onPointerDown = useCallback((e: React.PointerEvent, id: string, among: string[]) => {
     const g = gesture.current;
     if (g.pressTimer !== null || g.draggingId) return;
 
@@ -104,7 +101,7 @@ export function useDragReorder(
       const r = el.getBoundingClientRect();
       return { x: r.left, y: r.top, w: r.width, h: r.height };
     });
-    const startOrder = [...idsRef.current];
+    const startOrder = [...among];
     const isMouse = e.pointerType === 'mouse';
 
     const cancelPress = () => {

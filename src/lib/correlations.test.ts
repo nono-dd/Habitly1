@@ -148,3 +148,13 @@ it('« 3 fois par semaine » : ses jours sans séance comptent dans le lien', ()
   const [link] = habitCorrelations([a, b], logsFor({ a: together, b: together }), ref, 60);
   expect(link).toMatchObject({ phi: 1, sample: 60 });
 });
+
+it('ne tire aucun lien d’un seul jour sans, ni d’une habitude mensuelle', () => {
+  const b = makeHabit('b');
+  const allButOne = range(60).filter((i) => i !== 5);
+  expect(habitCorrelations([makeHabit('a'), b], logsFor({ a: allButOne, b: allButOne }), ref, 60)).toEqual([]);
+
+  const monthly = makeHabit('a', { frequency: { type: 'TIMES_PER_MONTH', times: 3 } });
+  const together = range(60).filter((i) => i % 10 === 0);
+  expect(habitCorrelations([monthly, b], logsFor({ a: together, b: together }), ref, 60)).toEqual([]);
+});

@@ -20,6 +20,10 @@ const ecrire = vi.hoisted(() => ({
     incoming: { habits: 2, habitLogs: 30, goals: 0 },
     current: { habits: 5, habitLogs: 320, goals: 1 },
   })),
+  restoreSnapshot: vi.fn(async () => ({
+    habits: 1, habitLogs: 2, earnedBadges: 0, goals: 0, milestones: 0, measurements: 0, goalReviews: 0,
+    challenges: 0, profile: null as Profile | null,
+  })),
   importBackup: vi.fn(async () => ({
     habits: 2,
     habitLogs: 30,
@@ -41,7 +45,10 @@ vi.mock('../../hooks/useBackup.ts', () => ({
   importBackup: ecrire.importBackup,
   previewBackup: ecrire.previewBackup,
   getLastBackupAt: () => null,
+  restoreSnapshot: ecrire.restoreSnapshot,
 }));
+const copies = vi.hoisted(() => ({ liste: [] as unknown[] }));
+vi.mock('../../hooks/useSnapshots.ts', () => ({ useSnapshots: () => copies.liste }));
 vi.mock('../../hooks/useStorageHealth.ts', () => ({ useStoragePersisted: () => true }));
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 
@@ -115,6 +122,29 @@ describe('SettingsScreen — export', () => {
   });
 });
 
+describe('SettingsScreen — copies et accueil', () => {
+  it('revient à une copie, après confirmation', async () => {
+    copies.liste = [{ id: '2026-08-11', kind: 'daily', createdAt: '2026-08-11T08:00:00', habits: 1, habitLogs: 2, goals: 0 }];
+    const onImported = vi.fn();
+    render(<SettingsScreen onBack={vi.fn()} onImported={onImported} onOpenPrivate={vi.fn()} />);
+    act(() => screen.getByRole('button', { name: 'Revenir à la copie de mardi 11 août à 08:00' }).click());
+    expect(screen.getByRole('alertdialog').textContent).toContain('1 habitude, 2 check-ins');
+    expect(ecrire.restoreSnapshot).not.toHaveBeenCalled();
+    await act(async () => screen.getByRole('button', { name: 'Revenir' }).click());
+    expect(ecrire.restoreSnapshot).toHaveBeenCalledWith('2026-08-11', null);
+    expect(onImported.mock.calls[0]![1]).toMatch(/^Copie remise en place : 1 habitude/);
+    copies.liste = [];
+  });
+
+  it('retient la place des habitudes faites', () => {
+    afficher();
+    expect(screen.getByRole('button', { name: 'En place' })).toHaveProperty('ariaPressed', 'true');
+    act(() => screen.getByRole('button', { name: 'En bas' }).click());
+    expect(localStorage.getItem('habit-tracker:donePlace')).toBe('bottom');
+    act(() => screen.getByRole('button', { name: 'En place' }).click());
+  });
+});
+
 describe('SettingsScreen — import', () => {
   it('demande confirmation puis restaure via importBackup', async () => {
     const onImported = vi.fn();
@@ -130,14 +160,14 @@ describe('SettingsScreen — import', () => {
     const question = screen.getByRole('alertdialog').textContent;
     expect(question).toContain('« sauvegarde.json », du 3 août 2026, contient 2 habitudes, 30 check-ins et 0 objectif.');
     expect(question).toContain('5 habitudes, 320 check-ins et 1 objectif');
-    expect(question).toContain('encore exporté aucune sauvegarde');
+    expect(question).toContain('Une copie de tes données actuelles sera gardée');
     expect(ecrire.importBackup).not.toHaveBeenCalled();
 
     await act(async () => {
       screen.getByText('Remplacer').click();
     });
 
-    expect(ecrire.importBackup).toHaveBeenCalledWith(file);
+    expect(ecrire.importBackup).toHaveBeenCalledWith(file, null);
     expect(onImported).toHaveBeenCalledTimes(1);
     // Mock par défaut : `profile: null` (cf. tête de fichier) — le cas d'un
     // fichier v1/v2/v3, ou d'un profil trop malformé pour être restauré.

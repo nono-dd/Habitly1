@@ -9,13 +9,14 @@ import { useToday } from '../../hooks/useToday.ts';
 import { completionRates, weeklyCompletion, dailyCompletionRatio, weekdayCompletionRates, globalTrend } from '../../lib/stats.ts';
 import { habitCorrelations, CORRELATION_WINDOW_DAYS } from '../../lib/correlations.ts';
 import { pauseOn } from '../../lib/pauses.ts';
-import { scanStreaks } from '../../lib/streaks.ts';
+import { isOver, scanStreaks } from '../../lib/streaks.ts';
 import { buildMonthCalendar, type MonthDayCell } from '../../lib/heatmap.ts';
 import { formatNumber, formatPct, isDayComplete, plural } from '../../lib/tracking.ts';
-import { WEEKDAYS_ORDERED, WEEKDAY_INITIALS, dayKey } from '../../lib/frequency.ts';
+import { WEEKDAYS_ORDERED, WEEKDAY_INITIALS, dayKey, quotaOf } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { Waiting } from '../ui/Waiting.tsx';
-import { HabitTile, IconButton, PageHeader, ProgressBar, Segmented, pageWidth } from '../ui/kit.tsx';
+import { dayShade } from './shade.ts';
+import { HabitTile, IconButton, PageHeader, ProgressBar, Segmented, clickableCard, pageWidth } from '../ui/kit.tsx';
 
 /** Fenêtres d'analyse proposées (jours). */
 const PERIODS = [7, 30, 90] as const;
@@ -25,7 +26,7 @@ const PERIOD_OPTIONS = PERIODS.map((p) => ({ value: p, label: `${p} j` }));
 /** Écran Stats : vue d'ensemble sur période au choix, complétion par habitude
  *  (avec tendance), corrélations entre habitudes, heatmap mensuel, meilleurs/
  *  pires jours de la semaine, barres hebdomadaires. */
-export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) {
+export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: () => void; onOpenYear: () => void }) {
   const habits = useActiveHabits();
   const logs = useAllLogs();
 
@@ -188,7 +189,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
                     <div className="mb-1.5 flex items-baseline gap-2 text-sm">
                       <span className="min-w-0 flex-1 font-semibold text-ink">{r.habit.name}</span>
                       <span className="min-w-11 shrink-0 text-right font-extrabold text-ink">
-                        {r.pct === null ? <span className="font-medium text-muted">{pauseOn(r.habit, dayKey(ref)) ? 'En pause' : 'À venir'}</span> : formatPct(r.pct)}
+                        {r.pct === null ? <span className="font-medium text-muted">{isOver(ref, r.habit) ? 'Terminée' : pauseOn(r.habit, dayKey(ref)) ? 'En pause' : 'À venir'}</span> : formatPct(r.pct)}
                       </span>
                     </div>
                     <ProgressBar pct={r.pct ?? 0} color={r.habit.color} />
@@ -251,7 +252,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
                   key={ratio}
                   aria-hidden="true"
                   className="h-3.5 w-3.5 rounded-mark"
-                  style={{ background: monthShade(ratio) }}
+                  style={{ background: dayShade(ratio) }}
                 />
               ))}
               <span className="ml-1">Tout tenu</span>
@@ -263,7 +264,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
         <div className="flex flex-col gap-3 md:col-span-full md:grid md:grid-cols-2 md:gap-4 xl:col-span-1 xl:grid-cols-1">
         <Card
           title="Par jour de la semaine"
-          {...(habits?.some((h) => h.frequency.type === 'TIMES_PER_WEEK')
+          {...(habits?.some((h) => quotaOf(h.frequency))
             ? { hint: 'En %, seulement les habitudes à jours fixes' }
             : { hint: 'En % de ce qui était prévu' })}
         >
@@ -319,6 +320,14 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
             )}
           </Card>
         )}
+
+        <button
+          onClick={onOpenYear}
+          className={`flex min-h-14 items-center justify-between gap-3 rounded-card bg-surface px-4 text-left text-base font-bold text-ink md:col-span-full sm:px-5 ${clickableCard}`}
+        >
+          Voir ton année {ref.getFullYear()}
+          <Icon name="chevronRight" size={20} stroke={2} className="shrink-0 text-faint" />
+        </button>
 
         {/* « Activité » a quitté la barre du bas, faute de place à 320 px (cf.
             layout/tabs.ts) : sur petit écran, on y entre d'ici. */}
@@ -412,7 +421,7 @@ function MonthCell({ day }: { day: MonthDayCell }) {
       className={`flex aspect-square items-center justify-center rounded-cell text-xs font-medium ${
         ratio >= 50 ? 'text-frame' : 'text-ink'
       } ${day.isToday ? 'ring-2 ring-ink ring-offset-2 ring-offset-surface' : ''}`}
-      style={{ background: monthShade(ratio) }}
+      style={{ background: dayShade(ratio) }}
     >
       {day.date.getDate()}
     </span>
@@ -422,11 +431,3 @@ function MonthCell({ day }: { day: MonthDayCell }) {
 /** « lundi », « mardi »… (le 4 janvier 1970 était un dimanche). */
 const dayName = (weekday: Weekday) => format(new Date(1970, 0, 4 + weekday), 'EEEE', { locale: fr });
 
-const monthShade = (ratio: number) =>
-  `color-mix(in srgb, var(--color-ink) ${inkShare(ratio)}%, var(--color-surface-2))`;
-
-/** Part d'encre d'une case. Le palier à 50 % saute les gris moyens, sur lesquels
- *  ni le texte clair ni le texte foncé ne se lit. */
-function inkShare(ratio: number): number {
-  return ratio >= 50 ? 62 + (ratio - 50) * 0.76 : ratio * 0.4;
-}

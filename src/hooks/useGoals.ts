@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { Goal, GoalStatus, Milestone } from '../db/types.ts';
-import { sortGoalsByPriority } from '../lib/goals.ts';
+import { linkedHabitId, sortGoalsByPriority } from '../lib/goals.ts';
 
 /**
  * Accès aux objectifs. Toute la persistance passe par ici : les composants
@@ -29,6 +29,17 @@ export function useActiveGoals(): Goal[] | undefined {
  */
 export function useGoal(id: string): Goal | undefined {
   return useLiveQuery(() => db.goals.get(id), [id]);
+}
+
+/** Objectifs actifs que cette habitude fait avancer. */
+export function useGoalsOfHabit(habitId: string): Goal[] | undefined {
+  return useLiveQuery(
+    async () =>
+      sortGoalsByPriority(
+        await db.goals.where('status').equals('active').filter((g) => linkedHabitId(g) === habitId).toArray(),
+      ),
+    [habitId],
+  );
 }
 
 /** Objectifs terminés ou abandonnés. */

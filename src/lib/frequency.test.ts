@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isHabitDueOn, dayKey, describeFrequency, msUntilNextDay, nextDueDate } from './frequency.ts';
+import { isHabitDueOn, dayKey, describeEnd, describeFrequency, msUntilNextDay, nextDueDate } from './frequency.ts';
 import type { Frequency } from '../db/types.ts';
 
 // 2026-06-29 est un lundi (getDay → 1).
@@ -55,6 +55,31 @@ describe('describeFrequency', () => {
     expect(describeFrequency({ type: 'SPECIFIC_DAYS', days: [0, 1, 5] })).toBe(
       'Lun · Ven · Dim',
     );
+  });
+});
+
+describe('tous les N jours', () => {
+  const freq = { type: 'EVERY_N_DAYS' as const, every: 10, from: '2027-03-20' };
+
+  it('tombe juste malgré le changement d’heure, et jamais avant son départ', () => {
+    // Heure d'été le 28 mars 2027.
+    expect(isHabitDueOn(freq, new Date(2027, 2, 30))).toBe(true);
+    expect(isHabitDueOn(freq, new Date(2027, 2, 29))).toBe(false);
+    expect(isHabitDueOn(freq, new Date(2027, 2, 10))).toBe(false);
+  });
+
+  it('trouve la date suivante, au-delà d’une semaine', () => {
+    expect(dayKey(nextDueDate(freq, new Date(2027, 2, 21))!)).toBe('2027-03-30');
+    expect(dayKey(nextDueDate(freq, new Date(2027, 0, 1))!)).toBe('2027-03-20');
+  });
+
+  it('se dit simplement', () => {
+    expect(describeFrequency(freq)).toBe('Tous les 10 jours');
+    expect(describeFrequency({ ...freq, every: 14 })).toBe('Toutes les 2 semaines');
+    expect(describeFrequency({ ...freq, every: 7 })).toBe('Toutes les semaines');
+    expect(describeFrequency({ type: 'TIMES_PER_MONTH', times: 1 })).toBe('1 fois par mois');
+    expect(describeEnd('2027-06-30', '2027-06-30')).toBe('jusqu’au 30 juin');
+    expect(describeEnd('2026-06-30', '2027-06-30')).toBe('terminée le 30 juin 2026');
   });
 });
 

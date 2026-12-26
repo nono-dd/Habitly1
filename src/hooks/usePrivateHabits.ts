@@ -3,7 +3,13 @@ import Dexie from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import { timerElapsedMs, trackingOf } from '../lib/tracking.ts';
-import { nextFrequencyHistory, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
+import {
+  nextFrequencyHistory,
+  pausesAfterResuming,
+  targetToFreeze,
+  trackingChanged,
+} from '../lib/habitHistory.ts';
+import { isOver } from '../lib/streaks.ts';
 import type {
   Habit,
   StoredPrivateHabit,
@@ -22,11 +28,13 @@ import { useVault } from './useVault.tsx';
  * que l'heure et le rythme d'un rappel (cf. `StoredPrivateHabit.reminder`).
  */
 
-/** Ce qu'un rappel laisse en clair, et rien de plus ; `undefined` sans rappel. */
+/** Ce qu'un rappel laisse en clair, et rien de plus ; `undefined` sans rappel. La date
+ *  de fin n'en fait pas partie : une fois passée, c'est la prochaine ouverture de la
+ *  section qui retire le rappel (cf. `syncClearReminders`). */
 function clearReminder(
-  payload: Pick<PrivateHabitPayload, 'reminderTime' | 'frequency'>,
+  payload: Pick<PrivateHabitPayload, 'reminderTime' | 'frequency' | 'endDate'>,
 ): StoredPrivateHabit['reminder'] {
-  return payload.reminderTime
+  return payload.reminderTime && !isOver(new Date(), payload)
     ? { time: payload.reminderTime, frequency: payload.frequency }
     : undefined;
 }
@@ -157,7 +165,13 @@ export async function updatePrivateHabit(
       changes.frequency,
       new Date(),
     );
-    const next = { ...current, ...changes, ...(frequencyHistory ? { frequencyHistory } : {}) };
+    const pauses = 'endDate' in changes ? pausesAfterResuming(current, changes.endDate, new Date()) : undefined;
+    const next = {
+      ...current,
+      ...changes,
+      ...(frequencyHistory ? { frequencyHistory } : {}),
+      ...(pauses ? { pauses } : {}),
+    };
     const { iv, cipher } = await Dexie.waitFor(encryptJson(key, next));
     // `undefined` explicite : Dexie retire la clé quand le rappel est désactivé.
     await db.privateHabits.update(id, { iv, cipher, reminder: clearReminder(next) });

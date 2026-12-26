@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { format, parseISO } from 'date-fns';
+import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import type { HabitDraft } from '../../hooks/useHabits.ts';
 import {
@@ -28,10 +30,11 @@ import { useToday } from '../../hooks/useToday.ts';
 import { useBackLayer } from '../../hooks/useBackButton.ts';
 import { leave } from '../../hooks/useUnsavedGuard.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
-import { exportPrivateBackup } from '../../hooks/usePrivateBackup.ts';
-import { describeWeek, getCurrentStreak } from '../../lib/streaks.ts';
+import { exportPrivateBackup, getLastPrivateBackupAt } from '../../hooks/usePrivateBackup.ts';
+import { describePeriod, getCurrentStreak, isOver } from '../../lib/streaks.ts';
 import { isDayComplete, trackingOf, logsByDate } from '../../lib/tracking.ts';
-import { dayKey } from '../../lib/frequency.ts';
+import { dayKey, describeEnd } from '../../lib/frequency.ts';
+import { capitalize } from '../../lib/habitPhrase.ts';
 import { Icon } from '../ui/Icon.tsx';
 import {
   BackHeader,
@@ -80,6 +83,8 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
   const today = useToday();
   const todayKey = dayKey(today);
   const exportAction = useAsyncAction();
+  // Relue à chaque rendu, donc aussi quand l'export se termine.
+  const lastExport = getLastPrivateBackupAt();
 
   const logsByHabit = useMemo(() => {
     const m = new Map<string, HabitLog[]>();
@@ -128,6 +133,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
       <HabitForm
         {...(editing ? { habit: editing, onArchive: handleArchive } : {})}
         reminderNotice="Il dira seulement « Rappel », sans le nom. Son heure et son rythme ne sont pas chiffrés."
+        endNotice="Après ce jour, le rappel s’arrête quand tu rouvres cette section."
         onSubmit={handleSubmit}
         onCancel={closeFormSafely}
       />
@@ -166,13 +172,18 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
                   habit={habit}
                   done={isDayComplete(habit, todayLog)}
                   streak={getCurrentStreak(habit, hl, today)}
-                  weekLabel={describeWeek(habit, byDate, today, today)}
+                  weekLabel={
+                    isOver(today, habit)
+                      ? capitalize(describeEnd(habit.endDate!, todayKey))
+                      : describePeriod(habit, byDate, today, today)
+                  }
                   log={todayLog}
                   onToggle={() => {
                     if (!key) return;
                     if (opensSheet) setSheetHabit(habit);
                     else void togglePrivateCheckin(key, habit.id, today);
                   }}
+                  keepNote
                   onOpenNote={() => setSheetHabit(habit)}
                   onOpen={() => {
                     setEditing(habit);
@@ -220,6 +231,11 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
           {exportAction.error && (
             <p className="mt-3 text-sm text-danger">{exportAction.error}</p>
           )}
+          <p className="mt-3 text-sm text-muted">
+            {lastExport
+              ? `Dernier export : ${format(parseISO(lastExport), 'do MMMM yyyy', { locale: fr })}`
+              : 'Aucun export pour l’instant. C’est la seule copie possible de cette section.'}
+          </p>
         </div>
       </div>
 

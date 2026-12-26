@@ -7,6 +7,7 @@ import { useActiveHabits } from '../../hooks/useHabits.ts';
 import { useFormCheck, type Problems } from '../../hooks/useFormCheck.ts';
 import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { dayKey } from '../../lib/frequency.ts';
+import { feedFactor } from '../../lib/goals.ts';
 import { parseGoalPhrase, type GoalFound, type GoalPhrase } from '../../lib/goalPhrase.ts';
 import { formatNumber } from '../../lib/tracking.ts';
 import {
@@ -103,6 +104,9 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
   const [manual, setManual] = useState<Manual>({});
   const [steps, setSteps] = useState(() => [newStep(), newStep()]);
   const [habitId, setHabitId] = useState(goal?.tracking.type === 'QUALITATIVE' ? goal.tracking.habitId : '');
+  const [feederId, setFeederId] = useState(
+    (goal?.tracking.type === 'QUANTITATIVE' && goal.tracking.habitId) || '',
+  );
   const [description, setDescription] = useState(goal?.description ?? '');
   const [category, setCategory] = useState(goal?.category ?? '');
   const [startDate, setStartDate] = useState(goal?.startDate ?? dayKey(now));
@@ -143,6 +147,9 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
     if (u && !units.some((m) => m.unit === u)) units.push({ unit: u });
 
   const habit = habits?.find((h) => h.id === habitId);
+  /** Habitudes qui comptent la même chose : leurs quantités peuvent s'ajouter seules. */
+  const feeders = (habits ?? []).filter((h) => feedFactor(h, unit) !== null);
+  const feeder = feeders.find((h) => h.id === feederId);
   const filledSteps = steps
     .map((s) => sanitizeText(s.label, HABIT_NAME_MAX_LENGTH))
     .filter((label) => label.length > 0);
@@ -150,7 +157,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
   /** Tout ce qui serait perdu en quittant, comparé à l'ouverture : revenir à la valeur de
    *  départ, c'est n'avoir rien changé. */
   const entered = JSON.stringify([
-    text.trim(), targetDate, mode, start, target, unit, filledSteps, habitId,
+    text.trim(), targetDate, mode, start, target, unit, filledSteps, habitId, feederId,
     description.trim(), category.trim(), startDate, priority,
   ]);
   const [atOpening] = useState(entered);
@@ -240,9 +247,18 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
   const handleSubmit = () => form.submit(save);
 
   async function save() {
+    // Archivée, l'habitude déjà liée n'est plus proposée : la retirer d'office effacerait
+    // ce qu'elle a apporté.
+    const archivedFeeder = saved?.habitId === feederId && !habits?.some((h) => h.id === feederId);
+    const feed =
+      feeder?.tracking.type === 'QUANTITY'
+        ? { habitId: feeder.id, habitUnit: feeder.tracking.unit }
+        : saved?.habitId && archivedFeeder
+          ? { habitId: saved.habitId, ...(saved.habitUnit ? { habitUnit: saved.habitUnit } : {}) }
+          : {};
     const tracking: GoalTracking =
       mode === 'QUANTITATIVE'
-        ? { type: mode, unit: unit.trim(), startValue: startValue!, targetValue: targetValue! }
+        ? { type: mode, unit: unit.trim(), startValue: startValue!, targetValue: targetValue!, ...feed }
         : mode === 'QUALITATIVE'
           ? { type: mode, habitId }
           : { type: mode };
@@ -275,7 +291,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
 
   const measure =
     mode === 'QUANTITATIVE'
-      ? `De ${formatNumber(startValue ?? 0)} à ${formatNumber(targetValue ?? 0)} ${unit.trim()}`
+      ? `De ${formatNumber(startValue ?? 0)} à ${formatNumber(targetValue ?? 0)} ${unit.trim()}${feeder ? `, avec ${feeder.name}` : ''}`
       : mode === 'QUALITATIVE'
         ? (habit?.name ?? 'Une habitude')
         : !goal && filledSteps.length > 0
@@ -482,6 +498,26 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
                         onChange={(next) => set({ target: next })}
                         unit={unitName(unit.trim())}
                       />
+                    </Field>
+                  </div>
+                )}
+
+                {isNumber && feeders.length > 0 && (
+                  <div className="mt-4">
+                    <Field label="Avancer avec une habitude" optional htmlFor="objectif-source">
+                      <HabitPicker
+                        id="objectif-source"
+                        habits={feeders}
+                        value={feeder?.id ?? ''}
+                        onChange={setFeederId}
+                        none="Non, je note moi-même"
+                      />
+                      {feeder && (
+                        <p className="mt-2 text-sm text-muted">
+                          Ce que tu notes sur « {feeder.name} » s’ajoutera ici, à partir du{' '}
+                          {startDate ? format(parseISO(startDate), 'd MMMM', { locale: fr }) : 'début'}.
+                        </p>
+                      )}
                     </Field>
                   </div>
                 )}

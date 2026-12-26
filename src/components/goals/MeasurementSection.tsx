@@ -41,10 +41,13 @@ export function MeasurementSection({
   goalId,
   unit,
   measurements,
+  fed = false,
 }: {
   goalId: string;
   unit: string;
   measurements: Measurement[];
+  /** Une habitude ajoute déjà ses quantités : le relevé ne sert qu'à recaler le total. */
+  fed?: boolean;
 }) {
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
@@ -69,7 +72,14 @@ export function MeasurementSection({
 
   return (
     <div className="rounded-card bg-surface p-4">
-      <h2 className="mb-3 text-lg font-extrabold tracking-tight text-ink">Ajouter un relevé</h2>
+      <h2 className="mb-3 text-lg font-extrabold tracking-tight text-ink">
+        {fed ? 'Recaler le total' : 'Ajouter un relevé'}
+      </h2>
+      {fed && (
+        <p className="-mt-2 mb-3 text-sm text-muted">
+          Facultatif. Ce total vaut pour toute la journée : l’habitude s’y ajoute à partir de demain.
+        </p>
+      )}
       <form
         noValidate
         className="flex flex-col gap-4"
@@ -78,7 +88,7 @@ export function MeasurementSection({
           void form.submit(handleAdd);
         }}
       >
-        <Field label="Valeur" htmlFor="nouveau-releve" error={form.error('nouveau-releve')}>
+        <Field label={fed ? 'Total à ce jour' : 'Valeur'} htmlFor="nouveau-releve" error={form.error('nouveau-releve')}>
           <NumberInput {...form.field('nouveau-releve')} value={value} onChange={setValue} unit={unit} />
         </Field>
         <Field label="Note" optional htmlFor="nouveau-releve-note">

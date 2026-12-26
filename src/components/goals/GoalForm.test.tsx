@@ -354,3 +354,30 @@ function setInput(el: HTMLElement, value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+
+describe('GoalForm — avancer avec une habitude', () => {
+  const lecture = habit({ id: 'h2', name: 'Lecture', tracking: { type: 'QUANTITY', unit: 'page', target: 20, inputMode: 'manual' } });
+
+  it('proposé seulement si une habitude compte la même chose, et facultatif', async () => {
+    etat.habits = [habit(), lecture];
+    const onSubmit = creer();
+    setInput(screen.getByLabelText(PHRASE), 'Lire 3000 pages');
+    await ouvrir('Mesure');
+    expect(screen.getByText('Avancer avec une habitude')).toBeTruthy();
+    await cliquer(screen.getByRole('button', { name: /^Avancer avec une habitude/ }));
+    await cliquer(screen.getByRole('button', { name: /Lecture/ }));
+    expect(screen.getByText(/s’ajoutera ici, à partir du 12 août/)).toBeTruthy();
+    await envoyer();
+    expect(onSubmit.mock.calls[0]![0].tracking).toEqual({
+      type: 'QUANTITATIVE', unit: 'pages', startValue: 0, targetValue: 3000, habitId: 'h2', habitUnit: 'page',
+    });
+  });
+
+  it('sans habitude comparable, la question ne se pose pas', async () => {
+    etat.habits = [habit()];
+    creer();
+    setInput(screen.getByLabelText(PHRASE), 'Lire 3000 pages');
+    await ouvrir('Mesure');
+    expect(screen.queryByText('Avancer avec une habitude')).toBeNull();
+  });
+});

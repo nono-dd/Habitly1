@@ -52,7 +52,13 @@ interface Plan {
   missed?: number[];
   /** Avancement d'aujourd'hui. Sans lui, rien n'est encore fait. */
   today?: number;
+  /** Jours non faits dont la raison est notée. */
+  absences?: [back: number, note: string][];
   hour: number;
+  /** Un jour prévu tous les tant de jours, aujourd'hui compris. */
+  every?: number;
+  /** Terminée depuis tant de jours. */
+  endedSince?: number;
   over?: Partial<Habit>;
   notes?: string[];
 }
@@ -74,21 +80,38 @@ const PLANS: Plan[] = [
     over: { reminderTime: '07:30' },
     notes: ['Esprit agité au début, plus calme à la fin.', 'Dehors, sur le balcon.', 'La meilleure séance de la semaine.'],
   },
-  { template: 'routine-matin', age: 96, rate: 0.83, streak: 8, today: 2, hour: 7 },
+  { template: 'routine-matin', age: 96, rate: 0.83, streak: 8, today: 2, hour: 7, over: { reminderTime: '07:00' } },
   {
     template: 'course', age: 170, rate: 0.9, hour: 18,
     over: { frequency: { type: 'TIMES_PER_WEEK', times: 3 } },
     notes: ['Sous la pluie, mais content d’y être allé.', 'Nouveau parcours le long du canal.', 'Jambes lourdes.'],
   },
   { template: 'musique', age: 120, rate: 0.78, hour: 19, notes: ['Le refrain passe enfin sans erreur.'] },
-  { template: 'sans-ecran', age: 88, rate: 0.7, missed: [1, 2, 3], hour: 22 },
+  { template: 'sans-ecran', age: 88, rate: 0.7, missed: [1, 2, 3], hour: 22, absences: [[3, 'Film avec des amis, rentré tard.']] },
   { template: 'proches', age: 140, rate: 0.85, hour: 17, notes: ['Une heure au téléphone, ça fait du bien.'] },
   { template: 'depenses', age: 110, rate: 0.88, hour: 20 },
+  {
+    template: 'rangement', age: 75, rate: 0.9, streak: 6, hour: 13, every: 3,
+    over: { name: 'Arroser les plantes', icon: 'droplet', tracking: { type: 'BOOLEAN' }, reminderTime: '13:00' },
+  },
+  {
+    template: 'inbox-zero', age: 130, rate: 0.9, hour: 10,
+    over: {
+      name: 'Grand ménage', icon: 'home', category: 'Maison', tracking: { type: 'BOOLEAN' },
+      frequency: { type: 'TIMES_PER_MONTH', times: 2 },
+    },
+  },
+  {
+    template: 'vitamines', age: 70, rate: 0.93, hour: 8, endedSince: 12,
+    over: { name: 'Cure de vitamine D' },
+  },
   { template: 'douche-froide', age: 175, rate: 0.55, hour: 8, over: { archived: true } },
 ];
 
 /** Jours de course : le rythme « 3 fois par semaine » laisse libre, une vie réelle beaucoup moins. */
 const RUN_DAYS = [2, 4, 0];
+/** Même chose pour « 2 fois par mois ». */
+const MONTH_DAYS = [6, 20];
 
 export function buildDemo(now: Date): BackupFile {
   const today = startOfDay(now);
@@ -104,9 +127,10 @@ export function buildDemo(now: Date): BackupFile {
 
   PLANS.forEach((plan, index) => {
     const random = dice(index + 1);
-    const { id: templateId, name, icon, color, frequency, tracking, category } = HABIT_TEMPLATES.find(
+    const { id: templateId, name, icon, color, frequency, category, tracking: usual } = HABIT_TEMPLATES.find(
       (t) => t.id === plan.template,
     )!;
+    const tracking = plan.over?.tracking ?? usual;
     const habit: Habit = {
       id: `demo-${templateId}`,
       name,
@@ -120,6 +144,10 @@ export function buildDemo(now: Date): BackupFile {
       order: index,
       activeTimerStartedAt: null,
       ...(templateId === 'depenses' ? { pauses: [{ from: dayKey(ago(4)), until: dayKey(addDays(today, 9)) }] } : {}),
+      ...(plan.every
+        ? { frequency: { type: 'EVERY_N_DAYS', every: plan.every, from: dayKey(ago(plan.every * Math.floor(plan.age / plan.every))) } }
+        : {}),
+      ...(plan.endedSince ? { endDate: dayKey(ago(plan.endedSince)) } : {}),
       ...plan.over,
     };
     habits.push(habit);
@@ -143,7 +171,11 @@ export function buildDemo(now: Date): BackupFile {
     for (let back = plan.age; back >= lastDay; back--) {
       const day = ago(back);
       const planned =
-        habit.frequency.type === 'TIMES_PER_WEEK' ? RUN_DAYS.includes(day.getDay()) : isScheduledDay(day, habit);
+        habit.frequency.type === 'TIMES_PER_WEEK'
+          ? RUN_DAYS.includes(day.getDay())
+          : habit.frequency.type === 'TIMES_PER_MONTH'
+            ? MONTH_DAYS.includes(day.getDate())
+            : isScheduledDay(day, habit);
       // Tirés avant tout choix : changer un réglage ne rebat pas les autres jours.
       const luck = random();
       const amount = random();
@@ -163,7 +195,23 @@ export function buildDemo(now: Date): BackupFile {
       }
     }
     if (plan.today !== undefined) log(today, plan.today);
+    plan.absences?.forEach(([back, note]) => {
+      const day = dayKey(ago(back));
+      const entry = habitLogs.find((l) => l.habitId === habit.id && l.date === day);
+      if (entry) return;
+      habitLogs.push({
+        id: `${habit.id}-${day}`,
+        habitId: habit.id,
+        date: day,
+        createdAt: at(ago(back), 21),
+        value: 0,
+        target: Math.max(1, target),
+        note,
+      });
+    });
   });
+  // Les badges se rejouent dans l'ordre des jours.
+  habitLogs.sort((a, b) => a.habitId.localeCompare(b.habitId) || a.date.localeCompare(b.date));
 
   const logsOf = (habitId: string) => habitLogs.filter((l) => l.habitId === habitId);
   const habitById = (id: string) => habits.find((h) => h.id === id)!;
@@ -268,6 +316,13 @@ function goals(
       category: 'Esprit',
       priority: 'medium',
       tracking: { type: 'QUALITATIVE', habitId: 'demo-meditation' },
+    }),
+    goal('pages', -90, 75, {
+      title: 'Lire 4 000 pages',
+      description: '',
+      category: 'Apprentissage',
+      priority: 'medium',
+      tracking: { type: 'QUANTITATIVE', unit: 'pages', startValue: 0, targetValue: 4000, habitId: 'demo-lecture', habitUnit: 'pages' },
     }),
     goal('ecran', -56, 34, {
       title: 'Moins de temps sur mon téléphone',

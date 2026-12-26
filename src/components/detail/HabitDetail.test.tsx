@@ -137,9 +137,20 @@ describe('HabitDetail — accès à la saisie du jour', () => {
     expect(screen.getByText('0 / 2 étapes')).toBeTruthy();
   });
 
-  it('une habitude BOOLEAN n’en a pas (rien à saisir)', () => {
+  it('une habitude BOOLEAN se coche d’ici, sans attendre la base', () => {
+    ecrire.toggleCheckin.mockClear();
     afficher([]);
-    expect(screen.queryByRole('button', { name: /^Aujourd’hui/ })).toBeNull();
+    const carte = screen.getByRole('button', { name: /^Aujourd’hui/ });
+    expect(carte.textContent).toBe('Aujourd’huiPas encore faitCocher');
+    fireEvent.click(carte);
+    expect(ecrire.toggleCheckin).toHaveBeenCalledWith('h1', AUJOURD_HUI);
+    expect(carte.textContent).toBe('Aujourd’huiFaitDécocher');
+  });
+
+  it('un jour qui ne porte qu’une note n’est pas fait', () => {
+    afficher([{ ...log('2026-08-12'), value: 0, target: 1, note: 'Malade' }]);
+    expect(screen.getByRole('button', { name: /^Aujourd’hui.*Cocher$/ })).toBeTruthy();
+    expect(screen.getByText('Malade')).toBeTruthy();
   });
 });
 

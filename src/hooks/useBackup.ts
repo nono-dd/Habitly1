@@ -1,6 +1,8 @@
 import { db } from '../db/db.ts';
-import { buildBackup, parseBackup, type BackupFile } from '../lib/backup.ts';
+import { parseBackup, type BackupFile } from '../lib/backup.ts';
 import type { Profile } from '../lib/profile.ts';
+import { BACKUP_TABLES, readAll } from './backupTables.ts';
+import { saveSnapshot } from './useSnapshots.ts';
 
 /**
  * Export / import de toutes les données. Seule couche qui lit/écrit `db` pour la
@@ -49,28 +51,7 @@ export function getFirstSeenAt(): string {
  *  objectifs (avec étapes, relevés et révisions), défis mensuels et le profil
  *  (fourni par l'appelant, cf. note de tête de fichier). */
 export async function exportBackup(profile: Profile | null): Promise<void> {
-  const [habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges] =
-    await Promise.all([
-      db.habits.toArray(),
-      db.habitLogs.toArray(),
-      db.earnedBadges.toArray(),
-      db.goals.toArray(),
-      db.milestones.toArray(),
-      db.measurements.toArray(),
-      db.goalReviews.toArray(),
-      db.challenges.toArray(),
-    ]);
-  const backup = buildBackup(
-    habits,
-    habitLogs,
-    earnedBadges,
-    goals,
-    milestones,
-    measurements,
-    goalReviews,
-    challenges,
-    profile,
-  );
+  const backup = await readAll(profile);
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -81,10 +62,10 @@ export async function exportBackup(profile: Profile | null): Promise<void> {
   localStorage.setItem(LAST_BACKUP_KEY, backup.exportedAt);
 }
 
-async function readBackup(file: File): Promise<BackupFile> {
+function readBackup(text: string): BackupFile {
   let json: unknown;
   try {
-    json = JSON.parse(await file.text());
+    json = JSON.parse(text);
   } catch {
     throw new Error('Fichier JSON invalide.');
   }
@@ -104,7 +85,7 @@ export interface BackupCounts {
 export async function previewBackup(
   file: File,
 ): Promise<{ exportedAt: string; incoming: BackupCounts; current: BackupCounts }> {
-  const data = await readBackup(file);
+  const data = readBackup(await file.text());
   const [habits, habitLogs, goals] = await Promise.all([
     db.habits.count(),
     db.habitLogs.count(),
@@ -121,34 +102,35 @@ export async function previewBackup(
  * Importe un fichier de sauvegarde : REMPLACE toutes les données actuelles (pas de
  * fusion — un outil de restauration mono-utilisateur, pas une synchronisation).
  * La confirmation destructive est à la charge de l'appelant (UI).
+ *
+ * @param current profil en place, à garder avec la copie d'avant.
  */
-export async function importBackup(file: File): Promise<ImportSummary> {
+export async function importBackup(file: File, current: Profile | null = null): Promise<ImportSummary> {
+  return replaceAll(readBackup(await file.text()), current);
+}
+
+/** Revient à une copie gardée dans l'app (cf. useSnapshots). */
+export async function restoreSnapshot(id: string, current: Profile | null): Promise<ImportSummary> {
+  const snapshot = await db.snapshots.get(id);
+  if (!snapshot) throw new Error('Cette copie n’existe plus.');
+  return replaceAll(readBackup(snapshot.data), current);
+}
+
+/** Remplace tout, en gardant d'abord une copie de ce qui s'en va : l'un ne se fait pas
+ *  sans l'autre. */
+async function replaceAll(backup: BackupFile, current: Profile | null): Promise<ImportSummary> {
   const { habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges, profile } =
-    await readBackup(file);
+    backup;
 
   await db.transaction(
     'rw',
-    [
-      db.habits,
-      db.habitLogs,
-      db.earnedBadges,
-      db.goals,
-      db.milestones,
-      db.measurements,
-      db.goalReviews,
-      db.challenges,
-    ],
+    [...BACKUP_TABLES, db.snapshots],
     async () => {
-      await Promise.all([
-        db.habits.clear(),
-        db.habitLogs.clear(),
-        db.earnedBadges.clear(),
-        db.goals.clear(),
-        db.milestones.clear(),
-        db.measurements.clear(),
-        db.goalReviews.clear(),
-        db.challenges.clear(),
-      ]);
+      const before = await readAll(current);
+      if (before.habits.length > 0 || before.goals.length > 0) {
+        await saveSnapshot('before', before.exportedAt, before);
+      }
+      await Promise.all(BACKUP_TABLES.map((table) => table.clear()));
       await Promise.all([
         db.habits.bulkAdd(habits),
         db.habitLogs.bulkAdd(habitLogs),

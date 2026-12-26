@@ -26,12 +26,12 @@ export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string)
   // `| 0` en tronquait les décimales, et 1 L se confondait avec 1,5 L.
   let empreinte = 0;
   for (const log of logs) {
-    const t = `${log.date}:${log.value ?? 0}:${log.target ?? ''};`;
+    const t = `${log.date}:${log.value ?? ''}:${log.target ?? ''};`;
     for (let i = 0; i < t.length; i++) empreinte = (empreinte * 31 + t.charCodeAt(i)) | 0;
   }
 
-  // Champs de l'habitude dont dépendent séries et grille : la fréquence et les
-  // pauses décident des jours attendus, le suivi de ce qu'est un jour « complet », `createdAt`
+  // Champs de l'habitude dont dépendent séries et grille : la fréquence, les
+  // pauses et la fin décident des jours attendus, le suivi de ce qu'est un jour « complet », `createdAt`
   // et la couleur du rendu de la grille.
   return [
     todayKey,
@@ -42,6 +42,7 @@ export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string)
     JSON.stringify(habit.frequency),
     JSON.stringify(habit.frequencyHistory ?? null),
     JSON.stringify(habit.pauses ?? null),
+    habit.endDate ?? '',
     JSON.stringify(habit.tracking ?? null),
   ].join('|');
 }

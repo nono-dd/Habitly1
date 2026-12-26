@@ -2,8 +2,7 @@ import { useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
-import { dueReminders, duePrivateReminders, reminderKey, pruneNotifiedKeys } from '../lib/reminders.ts';
-import { currentWeekKey } from '../lib/weeklyRecap.ts';
+import { dueReminders, duePrivateReminders, reminderKey, reminderWindowStart, pruneNotifiedKeys } from '../lib/reminders.ts';
 import { useLogsSince } from './useHabitLogs.ts';
 import { useToday } from './useToday.ts';
 
@@ -40,18 +39,18 @@ export function useReminders(): void {
   const habits = useLiveQuery(() => db.habits.toArray(), []);
   // Ce hook est monté sur TOUS les écrans, et `useLiveQuery` rejoue sa requête à
   // chaque écriture : s'abonner à toute la table ferait relire l'historique
-  // complet à chaque check-in. La semaine en cours suffit à `dueReminders`.
+  // complet à chaque check-in. Le mois en cours suffit à `dueReminders`.
   const today = useToday();
-  const weekKey = currentWeekKey(today);
-  const logs = useLogsSince(weekKey);
+  const since = reminderWindowStart(today);
+  const logs = useLogsSince(since);
   // Section privée : lue telle que stockée, sans la clé (cf. `duePrivateReminders`).
   const privateHabits = useLiveQuery(
     () => db.privateHabits.filter((h) => h.reminder !== undefined).toArray(),
     [],
   );
   const privateLogs = useLiveQuery(
-    () => db.privateHabitLogs.where('date').aboveOrEqual(weekKey).toArray(),
-    [weekKey],
+    () => db.privateHabitLogs.where('date').aboveOrEqual(since).toArray(),
+    [since],
   );
 
   useEffect(() => {

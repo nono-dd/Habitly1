@@ -14,11 +14,17 @@ export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
  * - TIMES_PER_WEEK : `times` fois (1 à 6) du lundi au dimanche, peu importe les
  *   jours. La série compte des séances tenues, comme pour SPECIFIC_DAYS (cf.
  *   `expectedDays`) : même effort, même série, mêmes badges.
+ * - TIMES_PER_MONTH : la même chose, du premier au dernier jour du mois.
+ * - EVERY_N_DAYS : un jour prévu tous les `every` jours, comptés depuis `from`
+ *   (yyyy-MM-dd). Les dates sont fixes : faire l'habitude en retard ne décale pas
+ *   la suite, sinon le passé changerait à chaque check-in.
  */
 export type Frequency =
   | { type: 'DAILY' }
   | { type: 'SPECIFIC_DAYS'; days: Weekday[] }
-  | { type: 'TIMES_PER_WEEK'; times: number };
+  | { type: 'TIMES_PER_WEEK'; times: number }
+  | { type: 'TIMES_PER_MONTH'; times: number }
+  | { type: 'EVERY_N_DAYS'; every: number; from: string };
 
 /**
  * Mode de suivi d'une habitude :
@@ -80,6 +86,9 @@ export interface Habit {
   frequencyHistory?: PastFrequency[];
   /** Jours passés et pauses, triés et sans chevauchement. */
   pauses?: Pause[];
+  /** Dernier jour prévu (yyyy-MM-dd), compris. Après lui rien n'est attendu, mais
+   *  l'historique reste. Absent = sans fin. Même logique d'effacement que `category`. */
+  endDate?: string | undefined;
   tracking: TrackingType;
   /** ISO 8601 (`new Date().toISOString()`). */
   createdAt: string;
@@ -135,7 +144,9 @@ export interface HabitLog {
   /** Avancement chiffré du jour. `QUANTITY` : valeur cumulée — chaque nouvelle
    *  saisie s'ajoute à l'existante (pas de remplacement), l'unicité (une ligne
    *  par jour) est préservée, seul le total évolue. `CHECKLIST` : nombre
-   *  d'étapes cochées, tenu en miroir de `checkedItems` (cf. ce champ). */
+   *  d'étapes cochées, tenu en miroir de `checkedItems` (cf. ce champ).
+   *  `0` sur une habitude `BOOLEAN` : le jour n'est PAS fait, il ne porte qu'une
+   *  note (cf. `withNote`). */
   value?: number;
   /** Étapes cochées ce jour-là (ids de `ChecklistItem`), habitudes `CHECKLIST`
    *  uniquement. `value` en est le simple compte, écrit dans la même
@@ -184,7 +195,17 @@ export type GoalPriority = 'low' | 'medium' | 'high';
 export type GoalStatus = 'active' | 'completed' | 'abandoned';
 
 export type GoalTracking =
-  | { type: 'QUANTITATIVE'; unit: string; startValue: number; targetValue: number }
+  /** Avec `habitId`, les quantités notées sur cette habitude s'ajoutent d'elles-mêmes aux
+   *  relevés (cf. `goalReadings`). */
+  | {
+      type: 'QUANTITATIVE';
+      unit: string;
+      startValue: number;
+      targetValue: number;
+      habitId?: string;
+      /** Son unité au moment du lien : la seule trace qui reste si on la supprime. */
+      habitUnit?: string;
+    }
   | { type: 'QUALITATIVE'; habitId: string }
   | { type: 'MILESTONES' };
 
@@ -257,6 +278,21 @@ export interface Challenge {
   targetDays: number;
   /** ISO 8601. */
   createdAt: string;
+}
+
+/** Copie de toutes les données, gardée dans l'app (cf. useSnapshots). */
+export interface Snapshot {
+  /** Jour (yyyy-MM-dd) pour une copie quotidienne, instant ISO sinon : le tri des ids
+   *  d'une même sorte est donc celui du temps. */
+  id: string;
+  /** `before` : prise juste avant un remplacement des données. */
+  kind: 'daily' | 'before';
+  createdAt: string;
+  habits: number;
+  habitLogs: number;
+  goals: number;
+  /** `BackupFile` en JSON. */
+  data: string;
 }
 
 /**

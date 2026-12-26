@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
-import { correctQuantity, currentTarget, emptyDayWithNote, trackingOf } from '../lib/tracking.ts';
+import { checked, correctQuantity, currentTarget, hasProgress, trackingOf, unchecked, withNote } from '../lib/tracking.ts';
 import { awardForHabit } from './useBadges.ts';
 
 /**
@@ -88,9 +88,32 @@ export function groupLogDates(logs: HabitLog[]): Map<string, Map<string, HabitLo
   return byHabit;
 }
 
+/** Coche ou décoche un jour « fait / pas fait », dans la transaction de l'appelant.
+ *  Rend `true` si le jour vient d'être validé. */
+export async function setChecked(
+  existing: HabitLog | undefined,
+  habitId: string,
+  date: string,
+  done: boolean,
+): Promise<boolean> {
+  if (done) {
+    if (existing && hasProgress(existing)) return false;
+    await db.habitLogs.put({
+      ...(existing ? checked(existing) : { id: crypto.randomUUID(), habitId, date }),
+      createdAt: new Date().toISOString(),
+    } as HabitLog);
+    return true;
+  }
+  if (!existing) return false;
+  const left = unchecked(existing);
+  if (left) await db.habitLogs.put(left);
+  else await db.habitLogs.delete(existing.id);
+  return false;
+}
+
 /**
  * Bascule le check-in d'une habitude pour un jour (validation/annulation en un tap).
- * Crée le log s'il n'existe pas, le supprime sinon. À la création, évalue les
+ * Crée le log s'il n'existe pas, le supprime sinon ; la note du jour, elle, reste. À la validation, évalue les
  * badges « habitude » (append-only) dans la foulée.
  */
 export async function toggleCheckin(habitId: string, date: Date): Promise<void> {
@@ -101,17 +124,7 @@ export async function toggleCheckin(habitId: string, date: Date): Promise<void> 
       .equals([habitId, key])
       .first();
 
-    if (existing) {
-      await db.habitLogs.delete(existing.id);
-      return false;
-    }
-    await db.habitLogs.add({
-      id: crypto.randomUUID(),
-      habitId,
-      date: key,
-      createdAt: new Date().toISOString(),
-    });
-    return true;
+    return setChecked(existing, habitId, key, !existing || !hasProgress(existing));
   });
 
   // Les badges ne sont jamais retirés : on n'évalue qu'à la validation.
@@ -254,29 +267,22 @@ export async function toggleChecklistItem(
   await awardForHabit(habitId);
 }
 
-/**
- * Ajoute/édite la note du jour sans toucher à `value`. Sans check-in ce jour-là, une
- * habitude chiffrée ou à étapes en reçoit un à zéro pour porter la note (comme dans
- * `correctQuantity`) ; pour « fait / pas fait » ce serait valider le jour : rien n'est
- * écrit.
- */
+/** Ajoute/édite la note d'un jour, fait ou non, sans rien changer à ce qu'il compte
+ *  (cf. `withNote`). */
 export async function setNote(habitId: string, date: Date, note: string): Promise<void> {
   const key = dayKey(date);
   await db.transaction('rw', [db.habits, db.habitLogs], async () => {
     const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
-    if (existing) {
-      await db.habitLogs.update(existing.id, { note });
-      return;
-    }
     const habit = await db.habits.get(habitId);
-    const empty = emptyDayWithNote(habit && trackingOf(habit), note);
-    if (!empty) return;
-    await db.habitLogs.add({
-      ...empty,
-      id: crypto.randomUUID(),
-      habitId,
-      date: key,
-      createdAt: new Date().toISOString(),
-    });
+    const next = withNote(existing, note, habit && trackingOf(habit));
+    if (next) {
+      await db.habitLogs.put({
+        id: crypto.randomUUID(),
+        habitId,
+        date: key,
+        createdAt: new Date().toISOString(),
+        ...next,
+      });
+    } else if (existing) await db.habitLogs.delete(existing.id);
   });
 }

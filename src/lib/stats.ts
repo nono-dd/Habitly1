@@ -2,7 +2,7 @@ import { startOfDay, subDays, addDays, startOfWeek, getDay } from 'date-fns';
 import type { Habit, HabitLog, Weekday } from '../db/types.ts';
 import { expectedDays, firstCountedDay, frequencyOn } from './streaks.ts';
 import { isDayComplete } from './tracking.ts';
-import { dayKey, WEEKDAY_LABELS, WEEKDAYS_ORDERED } from './frequency.ts';
+import { dayKey, quotaOf, WEEKDAY_LABELS, WEEKDAYS_ORDERED } from './frequency.ts';
 
 /**
  * PHASE 2 — agrégations pour l'écran Stats. Pur, testable.
@@ -10,9 +10,9 @@ import { dayKey, WEEKDAY_LABELS, WEEKDAYS_ORDERED } from './frequency.ts';
  */
 
 /** Ce qu'il faut pour juger les jours d'une habitude, préparé une seule fois. */
-function judge(habit: Habit, byDate: Map<string, HabitLog> | undefined) {
+export function judge(habit: Habit, byDate: Map<string, HabitLog> | undefined) {
   // Les jours d'avant la création ne comptent pas (cf. firstCountedDay).
-  const first = firstCountedDay(habit, byDate?.keys());
+  const first = firstCountedDay(habit, byDate?.values());
   const isExpected = expectedDays(habit, byDate);
   return {
     habit,
@@ -189,8 +189,8 @@ export interface WeekdayRate {
 /**
  * Taux de complétion agrégé par jour de semaine (lun→dim), toutes habitudes
  * confondues, sur les `days` derniers jours (défaut 30, aligné sur
- * `completionRates`). « N fois par semaine » en est exclu : ses manques tombent
- * toujours en fin de semaine, le dimanche passerait à tort pour un mauvais jour.
+ * `completionRates`). « N fois par semaine » ou « par mois » en est exclu : ses manques
+ * tombent toujours en fin de période, le dimanche passerait à tort pour un mauvais jour.
  */
 export function weekdayCompletionRates(
   habits: Habit[],
@@ -208,7 +208,7 @@ export function weekdayCompletionRates(
     const key = dayKey(d);
     const bucket = buckets.get(getDay(d) as Weekday)!;
     for (const j of judged) {
-      if (frequencyOn(d, j.habit).type === 'TIMES_PER_WEEK' || !j.expected(d, key)) continue;
+      if (quotaOf(frequencyOn(d, j.habit)) || !j.expected(d, key)) continue;
       bucket.expected++;
       if (j.done(key)) bucket.done++;
     }

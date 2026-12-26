@@ -41,6 +41,8 @@ export interface HabitMeta {
   /** Derniers jours (du plus ancien à aujourd'hui), cliquables pour corriger un
    *  oubli sans quitter l'accueil. Sept au téléphone, trois semaines au-delà. */
   week: WeekDayCell[];
+  /** Hier semble oublié (cf. lib/yesterday). */
+  forgotten: boolean;
   /** Check-in du jour AFFICHÉ (aujourd'hui, ou le jour choisi dans la semaine). */
   dayLog: HabitLog | undefined;
 }

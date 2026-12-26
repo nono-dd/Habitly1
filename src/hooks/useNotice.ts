@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createStore } from '../lib/store.ts';
+import { forgetUndo, rememberUndo } from './useUndo.ts';
 
 /**
  * Message en bas de l'app après une action, avec de quoi revenir dessus. Un seul à
@@ -13,11 +14,44 @@ export interface Notice {
   seconds?: number;
   /** Seul retour possible sur une suppression : une simple confirmation ne l'efface pas. */
   keep?: boolean;
+  /** Posé par `showNotice` : ce que Ctrl+Z défait. */
+  undo?: () => unknown;
+  /** Bonne nouvelle (un badge) : elle laisse passer les autres messages, puis revient. */
+  news?: boolean;
 }
 
 const notice = createStore<Notice | null>(null);
+/** Nouvelle qui attend que le message affiché s'en aille. */
+let waiting: Notice | null = null;
 
-export const showNotice = (next: Notice): void => notice.set(next);
+export function showNotice(next: Notice): void {
+  const shown = notice.get();
+  if (shown?.news && !next.news) waiting = shown;
+  if (next.action?.label === 'Annuler') {
+    const { run } = next.action;
+    // Le même geste qu'au clic, pour Ctrl+Z.
+    next.undo = () => {
+      dismissNotice(next);
+      return run();
+    };
+    rememberUndo(next.undo);
+  }
+  notice.set(next);
+}
+
+/** Annonce une nouvelle sans effacer un « Annuler » ou une confirmation en cours. */
+export function announce(message: string): void {
+  const next: Notice = { message, seconds: 8, news: true };
+  const shown = notice.get();
+  if (shown && !shown.news) waiting = next;
+  else notice.set(next);
+}
+
+function close(): void {
+  const next = waiting;
+  waiting = null;
+  notice.set(next);
+}
 
 /** Confirme un enregistrement. Court : il n'y a rien à faire, seulement à savoir. */
 export function confirmSaved(message: string): void {
@@ -26,12 +60,13 @@ export function confirmSaved(message: string): void {
 
 /** Sans argument, retire le message affiché ; avec, seulement si c'est celui-là. */
 export function dismissNotice(shown?: Notice): void {
-  if (!shown || notice.get() === shown) notice.set(null);
+  forgetUndo(shown?.undo ?? notice.get()?.undo);
+  if (!shown || notice.get() === shown) close();
 }
 
 /** Changement d'écran : un message sans durée ne valait que pour le précédent. */
 export function dismissLastingNotice(): void {
-  if (notice.get()?.seconds === undefined) notice.set(null);
+  if (notice.get() && notice.get()?.seconds === undefined) close();
 }
 
 export const useNotice = (): Notice | null => useSyncExternalStore(notice.subscribe, notice.get);

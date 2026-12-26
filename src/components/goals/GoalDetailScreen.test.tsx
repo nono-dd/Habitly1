@@ -25,7 +25,7 @@ const etat = vi.hoisted(() => ({
   measurements: [] as unknown[],
 }));
 
-vi.mock('../../hooks/useHabits.ts', () => ({ useActiveHabits: () => etat.habits }));
+vi.mock('../../hooks/useHabits.ts', () => ({ useAllHabits: () => etat.habits }));
 vi.mock('../../hooks/useHabitLogs.ts', () => ({ useLogsOfHabit: () => etat.logs }));
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 const ecrire = vi.hoisted(() => ({
@@ -300,5 +300,33 @@ describe('GoalDetailScreen — faire le point', () => {
     await cliquer('Enregistrer');
     expect(ecrire.addReview).toHaveBeenCalledExactlyOnceWith('g2', 'Ça avance', '2026-08-12');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('GoalDetailScreen — objectif nourri par une habitude', () => {
+  const lecture = habit({ name: 'Lecture', tracking: { type: 'QUANTITY', unit: 'pages', target: 20, inputMode: 'manual' } });
+  const lire: Goal = {
+    ...goal,
+    tracking: { type: 'QUANTITATIVE', unit: 'pages', startValue: 0, targetValue: 100, habitId: 'h1' },
+  };
+  const montrer = (h: Habit) => {
+    etat.habits = [h];
+    etat.logs = [{ ...log('2026-08-10'), value: 30 }, { ...log('2026-08-11'), value: 20 }];
+    const onOpenHabit = vi.fn();
+    render(<GoalDetailScreen goal={lire} onBack={vi.fn()} onEdit={vi.fn()} onOpenHabit={onOpenHabit} />);
+    return onOpenHabit;
+  };
+
+  it('additionne ses quantités, et l’ouvre d’un geste', () => {
+    const onOpenHabit = montrer(lecture);
+    expect(screen.getByText(/^50\s?%$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Lecture/ }));
+    expect(onOpenHabit).toHaveBeenCalledWith(lecture, etat.logs);
+  });
+
+  it('dit pourquoi rien ne s’ajoute quand l’unité a changé', () => {
+    montrer(habit({ name: 'Lecture', tracking: { type: 'QUANTITY', unit: 'min', target: 20, inputMode: 'manual' } }));
+    expect(screen.getByText(/^0\s?%$/)).toBeTruthy();
+    expect(screen.getByText(/ne se compte plus en/)).toBeTruthy();
   });
 });

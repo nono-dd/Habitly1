@@ -7,11 +7,13 @@ import {
   countCompleteDays,
 } from '../lib/streaks.ts';
 import {
+  describeNewBadges,
   evaluateBadges,
   HABIT_BADGES,
   GLOBAL_BADGES,
   type BadgeContext,
 } from '../lib/badges.ts';
+import { announce } from './useNotice.ts';
 
 /**
  * Persistance & évaluation des badges. Seule couche qui écrit dans `earnedBadges`.
@@ -26,7 +28,7 @@ export function useEarnedBadges(): EarnedBadge[] | undefined {
 
 /**
  * Évalue les badges « habitude » après un check-in. À appeler juste après
- * l'insertion d'un HabitLog. Renvoie les ids nouvellement débloqués.
+ * l'insertion d'un HabitLog. Un badge gagné s'annonce, une fois. Renvoie les ids nouvellement débloqués.
  */
 export async function awardForHabit(habitId: string): Promise<string[]> {
   const habit = await db.habits.get(habitId);
@@ -53,6 +55,7 @@ export async function awardForHabit(habitId: string): Promise<string[]> {
         earnedAt: new Date().toISOString(),
       })),
     );
+    announce(describeNewBadges(newly, habit.name));
   }
   return newly;
 }
@@ -82,6 +85,7 @@ export async function awardGlobal(): Promise<string[]> {
         earnedAt: new Date().toISOString(),
       })),
     );
+    announce(describeNewBadges(newly));
   }
   return newly;
 }

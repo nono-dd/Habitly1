@@ -3,7 +3,7 @@ import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { LineChart, Line, XAxis, YAxis, ReferenceLine, ResponsiveContainer, CartesianGrid } from 'recharts';
 import type { Goal, GoalPriority, GoalStatus, Milestone, Habit, HabitLog, Measurement } from '../../db/types.ts';
-import { useActiveHabits } from '../../hooks/useHabits.ts';
+import { useAllHabits } from '../../hooks/useHabits.ts';
 import { useLogsOfHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import {
@@ -26,6 +26,9 @@ import {
   goalFacts,
   goalForecast,
   goalProgress,
+  goalReadings,
+  feedFactor,
+  linkedHabitId,
   daysRemaining,
   nextMilestone,
   qualitativeWeeklySeries,
@@ -33,6 +36,7 @@ import {
 } from '../../lib/goals.ts';
 import { describeRecord, getCurrentStreak, recentRecord, streakUnit } from '../../lib/streaks.ts';
 import { formatNumber, formatPct, plural, unitFor } from '../../lib/tracking.ts';
+import { unitName } from '../../constants/measures.ts';
 import { HABIT_NAME_MAX_LENGTH } from '../../lib/validation.ts';
 import { Icon } from '../ui/Icon.tsx';
 import {
@@ -51,8 +55,12 @@ import { MeasurementSection } from './MeasurementSection.tsx';
 
 interface GoalDetailScreenProps {
   goal: Goal;
+  /** Écran d'où l'on vient, pour le fil d'Ariane. */
+  parent?: string;
   onBack: () => void;
   onEdit: (goal: Goal) => void;
+  /** Ouvre l'habitude liée, avec son historique déjà lu. */
+  onOpenHabit?: (habit: Habit, logs: HabitLog[]) => void;
 }
 
 const PRIORITY_LABEL: Record<GoalPriority, string> = { low: 'basse', medium: 'moyenne', high: 'haute' };
@@ -61,36 +69,42 @@ const STATUS_LABEL: Record<GoalStatus, string> = { active: 'Actif', completed: '
 const longDate = (day: string) => format(parseISO(day), 'do MMMM yyyy', { locale: fr });
 
 /** Fiche + tableau de bord fusionnés (périmètre v1). */
-export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailScreenProps) {
+export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack, onEdit, onOpenHabit }: GoalDetailScreenProps) {
   // Relit depuis Dexie (réactif) plutôt que de se fier au prop : une révision
   // (cf. GoalReviewSheet) peut changer targetDate sans passer par le formulaire
   // d'édition qui, seul, mettrait à jour l'état optimiste porté par App.tsx.
   const goal = useGoal(goalProp.id) ?? goalProp;
   const today = useToday();
-  const habits = useActiveHabits();
+  const habits = useAllHabits();
   const milestones = useMilestonesForGoal(goal.id);
   const measurements = useMeasurementsForGoal(goal.id);
   const reviews = useReviewsForGoal(goal.id);
   const [reviewOpen, setReviewOpen] = useState(false);
 
   const tracking = goal.tracking;
-  const linkedHabit = tracking.type === 'QUALITATIVE' ? habits?.find((h) => h.id === tracking.habitId) : undefined;
+  const habitId = linkedHabitId(goal);
+  const known = habitId ? habits?.find((h) => h.id === habitId) : undefined;
+  // Archivée, une habitude n'a plus de régularité à juger ; ses quantités, elles, restent.
+  const linkedHabit = tracking.type === 'QUALITATIVE' && known?.archived ? undefined : known;
   /* Seule l'habitude liée est tracée ici : la lire par son index plutôt que de
      relire tout l'historique de toutes les habitudes pour n'en garder qu'une. */
-  const habitLogs = useLogsOfHabit(tracking.type === 'QUALITATIVE' ? tracking.habitId : undefined) ?? [];
+  const habitLogs = useLogsOfHabit(habitId) ?? [];
+  // Sans l'habitude, on ne sait pas encore dans quelle unité lire son historique.
+  const loading = habitId !== undefined && habits === undefined;
 
   const context = {
     milestones: milestones ?? [],
     measurements: measurements ?? [],
     habit: linkedHabit,
-    habitLogs,
+    habitLogs: loading ? [] : habitLogs,
     today,
   };
+  const readings = goalReadings(goal, context);
   const pct = goalProgress(goal, context);
   const facts = goalFacts(goal, context);
   const forecast =
     goal.status === 'active' && tracking.type === 'QUANTITATIVE'
-      ? goalForecast(tracking, measurements ?? [], today)
+      ? goalForecast(tracking, readings, today)
       : null;
   const remaining = daysRemaining(goal, today);
   const overdue = remaining < 0 && goal.status === 'active';
@@ -104,7 +118,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
 
   return (
     <div>
-      <BackHeader title="Objectif" parent="Objectifs" onBack={onBack}>
+      <BackHeader title="Objectif" parent={parent} onBack={onBack}>
         <IconButton icon="pen" label="Modifier" labelled className="text-muted hover:text-ink md:bg-surface-2 md:text-ink" onClick={() => onEdit(goal)} />
       </BackHeader>
 
@@ -162,47 +176,61 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
             )}
             {goal.status === 'active' && <p>Échéance : {longDate(goal.targetDate)}</p>}
             {/* La date promise et celle que les relevés laissent prévoir sont deux choses. */}
-            {forecast && <p>Au rythme de tes relevés : {describeForecast(forecast)}</p>}
+            {forecast && <p>{habitId ? 'À ce rythme' : 'Au rythme de tes relevés'} : {describeForecast(forecast)}</p>}
           </div>
         </section>
 
         <div className="flex min-w-0 flex-col gap-3 md:gap-4 xl:col-start-2 xl:row-span-2 xl:row-start-1">
         {goal.tracking.type === 'QUANTITATIVE' && (
-          <QuantitativeChart tracking={goal.tracking} measurements={measurements ?? []} />
+          <QuantitativeChart tracking={goal.tracking} measurements={readings} />
         )}
-        {linkedHabit && <QualitativeChart goal={goal} habit={linkedHabit} logs={habitLogs} today={today} />}
+        {linkedHabit && tracking.type === 'QUALITATIVE' && <QualitativeChart goal={goal} habit={linkedHabit} logs={habitLogs} today={today} />}
 
         {goal.tracking.type === 'MILESTONES' && <MilestonesSection goalId={goal.id} milestones={milestones ?? []} />}
 
-        {goal.tracking.type === 'QUANTITATIVE' && (
-          <MeasurementSection
-            goalId={goal.id}
-            unit={goal.tracking.unit}
-            measurements={measurements ?? []}
-          />
-        )}
-
-        {goal.tracking.type === 'QUALITATIVE' && (
+        {habitId && (
           <div className="rounded-card bg-surface p-4">
             <h2 className={cardTitle}>Habitude liée</h2>
             {linkedHabit ? (
-              <div className="mt-3 flex items-center gap-3">
+              <button
+                onClick={() => onOpenHabit?.(linkedHabit, habitLogs)}
+                className="mt-2 flex min-h-14 w-full items-center gap-3 text-left hover:opacity-80"
+              >
                 <HabitTile habit={linkedHabit} />
-                <div className="min-w-0">
-                  <div className="text-base font-semibold text-ink">{linkedHabit.name}</div>
-                  <div className="mt-0.5 text-sm text-muted">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-semibold text-ink">{linkedHabit.name}</span>
+                  <span className="mt-0.5 block text-sm text-muted">
                     {streak > 0
                       ? `Série actuelle : ${streak} ${streakUnit(linkedHabit, streak)}`
                       : record
                         ? describeRecord(linkedHabit, record)
                         : 'Pas encore de série'}
-                  </div>
-                </div>
-              </div>
+                  </span>
+                </span>
+                <Icon name="chevronRight" size={20} stroke={2} className="shrink-0 text-faint" />
+              </button>
             ) : (
-              <p className="mt-2 text-sm text-muted">Habitude indisponible (archivée).</p>
+              <p className="mt-2 text-sm text-muted">
+                {known ? 'Habitude indisponible (archivée).' : habits ? 'Habitude supprimée.' : ''}
+              </p>
+            )}
+            {tracking.type === 'QUANTITATIVE' && linkedHabit && (
+              <p className="mt-2 text-sm text-muted">
+                {feedFactor(linkedHabit, tracking.unit) === null
+                  ? `Elle ne se compte plus en ${unitName(tracking.unit)} : ses quantités ne s’ajoutent plus ici.`
+                  : 'Chaque quantité notée s’ajoute ici toute seule.'}
+              </p>
             )}
           </div>
+        )}
+
+        {goal.tracking.type === 'QUANTITATIVE' && (
+          <MeasurementSection
+            fed={habitId !== undefined}
+            goalId={goal.id}
+            unit={goal.tracking.unit}
+            measurements={measurements ?? []}
+          />
         )}
 
         <div className="rounded-card bg-surface p-4">
@@ -335,7 +363,7 @@ function QuantitativeChart({
                   ...tick,
                 }}
               />
-              <Line isAnimationActive={false} type="monotone" dataKey="value" stroke="var(--color-ink)" strokeWidth={3} dot={{ r: 3 }} />
+              <Line isAnimationActive={false} type="monotone" dataKey="value" stroke="var(--color-ink)" strokeWidth={3} dot={data.length > 40 ? false : { r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
         )}

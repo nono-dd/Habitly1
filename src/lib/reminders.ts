@@ -1,8 +1,9 @@
 import { format } from 'date-fns';
 import type { Habit, HabitLog, StoredPrivateHabit, StoredPrivateHabitLog } from '../db/types.ts';
-import { isHabitDueOn, dayKey } from './frequency.ts';
+import { startOfMonth, startOfWeek } from 'date-fns';
+import { dayKey } from './frequency.ts';
 import { pauseOn } from './pauses.ts';
-import { weekCount } from './streaks.ts';
+import { isScheduledDay, periodCount } from './streaks.ts';
 import { isDayComplete, logsByDate } from './tracking.ts';
 
 /**
@@ -13,6 +14,14 @@ import { isDayComplete, logsByDate } from './tracking.ts';
  * « l'heure est passée ET pas encore fait ET pas encore notifié aujourd'hui ».
  */
 
+/** Premier jour utile aux rappels : le début du mois, ou de la semaine si elle a
+ *  commencé avant lui. */
+export function reminderWindowStart(now: Date): string {
+  const week = dayKey(startOfWeek(now, { weekStartsOn: 1 }));
+  const month = dayKey(startOfMonth(now));
+  return week < month ? week : month;
+}
+
 /** Clé d'unicité d'une notification : une seule par habitude et par jour. */
 export function reminderKey(habitId: string, date: Date): string {
   return `${habitId}@${dayKey(date)}`;
@@ -21,8 +30,8 @@ export function reminderKey(habitId: string, date: Date): string {
 /**
  * Habitudes à notifier maintenant : rappel configuré, heure atteinte, habitude
  * attendue aujourd'hui (donc pas en pause), pas encore complète aujourd'hui, pas déjà notifiée.
- * « N fois par semaine » se rappelle chaque jour, puis se tait une fois la semaine
- * tenue : `logsByHabit` doit donc couvrir la semaine en cours.
+ * « N fois par semaine » (ou par mois) se rappelle chaque jour, puis se tait une fois le
+ * compte atteint : `logsByHabit` doit donc remonter à `reminderWindowStart`.
  */
 export function dueReminders(
   habits: Habit[],
@@ -36,11 +45,11 @@ export function dueReminders(
   return habits.filter((habit) => {
     if (!habit.reminderTime || habit.archived) return false;
     if (habit.reminderTime > hhmm) return false; // « HH:mm » se compare lexicalement
-    if (!isHabitDueOn(habit.frequency, now) || pauseOn(habit, today)) return false;
+    if (!isScheduledDay(now, habit) || pauseOn(habit, today)) return false;
     if (alreadyNotified.has(reminderKey(habit.id, now))) return false;
     const byDate = logsByDate(logsByHabit.get(habit.id) ?? []);
-    const week = weekCount(habit, byDate, now);
-    if (week && week.done >= week.times) return false;
+    const period = periodCount(habit, byDate, now);
+    if (period && period.done >= period.times) return false;
     return !isDayComplete(habit, byDate.get(today));
   });
 }
@@ -55,7 +64,7 @@ export function pruneNotifiedKeys(keys: string[], now: Date): string[] {
  * Un rappel privé est-il à donner ? Jugé SANS la clé, sur ce que la section laisse
  * en clair : l'heure, le rythme et les dates de check-in. Le contenu d'un check-in
  * étant illisible, en avoir un suffit à se taire, même s'il est resté sous
- * l'objectif du jour.
+ * l'objectif du jour ou ne porte qu'une note.
  *
  * Rend des identifiants, jamais de quoi nommer l'habitude.
  */

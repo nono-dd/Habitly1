@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HabitLog } from '../db/types.ts';
 import { toggleCheckin } from './useHabitLogs.ts';
 import { dayKey } from '../lib/frequency.ts';
+import { hasProgress } from '../lib/tracking.ts';
 import { pendingKey, NO_PENDING, type PendingCheckins } from '../lib/optimisticCheckins.ts';
 
 /**
@@ -78,7 +79,7 @@ export function useOptimisticCheckins(logs: HabitLog[] | undefined): {
   // d'être. Les clés dont une écriture est encore en vol sont laissées en place.
   useEffect(() => {
     if (logs === undefined || pending.size === 0) return;
-    const inDb = new Set(logs.map((l) => pendingKey(l.habitId, l.date)));
+    const inDb = new Set(logs.filter(hasProgress).map((l) => pendingKey(l.habitId, l.date)));
     setPending((prev) => {
       const next = new Map(prev);
       for (const [key, p] of prev) {

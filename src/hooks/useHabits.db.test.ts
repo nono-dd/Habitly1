@@ -271,6 +271,17 @@ describe('updateHabit — modifier une habitude ne réécrit pas son passé', ()
     expect(await serie()).toBe(0);
   });
 
+  it('reprendre une habitude terminée : les jours d’arrêt ne deviennent pas des oublis', async () => {
+    await db.habits.update('h1', { tracking: { type: 'BOOLEAN' }, endDate: dayKey(subDays(DEPART, 10)) });
+    for (const i of [12, 11, 10]) await toggleCheckin('h1', subDays(DEPART, i));
+    expect(await serie()).toBe(3);
+
+    const reprise = await updateHabit('h1', { endDate: undefined });
+    expect(reprise?.endDate).toBeUndefined();
+    expect(reprise?.pauses).toEqual([{ from: dayKey(subDays(DEPART, 9)), until: dayKey(DEPART) }]);
+    expect(await serie()).toBe(3);
+  });
+
   it('renommer n’ajoute aucun historique', async () => {
     const h = await updateHabit('h1', { name: 'Autre', frequency: { type: 'DAILY' } });
     expect('frequencyHistory' in h!).toBe(false);

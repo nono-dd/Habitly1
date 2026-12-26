@@ -26,6 +26,11 @@ export interface HabitPhrase {
   days?: Weekday[];
   /** « 3 fois par semaine », sans jour précis (1 à 6). Jamais avec `days`. */
   times?: number;
+  /** « 2 fois par mois » (1 à 10). */
+  monthly?: number;
+  /** « tous les 3 jours », en jours. Avec un seul jour dans `days` quand la phrase le
+   *  dit : « toutes les 2 semaines le lundi ». */
+  every?: number;
   goal?: PhraseGoal;
   /** « HH:mm », comme `Habit.reminderTime`. */
   reminderTime?: string;
@@ -76,17 +81,22 @@ const DAY_LIST = `${DAY}(?:(?:\\s*[,/]\\s*|\\s+et\\s+|\\s+)(?:les?\\s+)?${DAY})*
 
 export const re = (source: string) => new RegExp(START + source + END, 'iu');
 
-/** « 3 fois par semaine », « 3x/semaine », « deux séances par semaine ». */
-const TIMES_A_WEEK = '(?:fois|x|jours?|séances?)\\s*(?:par|/|chaque|la)\\s*semaine';
+/** « 3 fois par semaine », « 3x/semaine », « deux séances par mois ». */
+const TIMES_A = '(?:fois|x|jours?|séances?)\\s*(?:par|/|chaque|la)\\s*';
+const ONCE = '(?:(?:une|1) fois\\s+)?';
 
 const RE = {
-  times: re(`(${NUMBER})\\s*${TIMES_A_WEEK}`),
-  timesRange: re(`(?:${NUMBER})\\s*(?:à|ou|-)\\s*(?:${NUMBER})\\s*${TIMES_A_WEEK}`),
+  times: re(`(${NUMBER})\\s*${TIMES_A}semaine`),
+  monthly: re(`(${NUMBER})\\s*${TIMES_A}mois`),
+  timesRange: re(`(?:${NUMBER})\\s*(?:à|ou|-)\\s*(?:${NUMBER})\\s*${TIMES_A}(?:semaine|mois)`),
+  everyDays: re(`${ONCE}tous les\\s+(${NUMBER})\\s+jours`),
+  everyWeeks: re(`${ONCE}toutes les\\s+(${NUMBER})\\s+semaines`),
+  dayInN: re('(?:un|1) jour sur (deux|trois|quatre|[2-9])'),
+  eachWeek: re(`${ONCE}(?:chaque semaine|toutes les semaines)`),
+  eachMonth: re(`${ONCE}(?:chaque mois|tous les mois)`),
   unsupported: [
     re(`(?:${NUMBER})\\s*(?:${UNIT}|x|séances?|jours?|minutes?|mins?|heures?|h)\\s+(?:par|chaque)\\s+(?:semaine|mois|an)`),
-    re(`tous les\\s+(?:${NUMBER})\\s+(?:jours|semaines|mois)`),
-    re('(?:un|1) jour sur (?:deux|trois|2|3)'),
-    re('(?:chaque|toutes les) (?:semaines?|mois)|tous les mois'),
+    re(`tou(?:te)?s les\\s+(?:${NUMBER})\\s+(?:jours|semaines|mois|ans)`),
   ],
   time: re(`(?:rappel(?:le-moi)?\\s+)?(?:à|a|vers)\\s+(?:(\\d{1,2})\\s*(?:h|heures?|:)\\s*(\\d{2})?|(${Object.keys(NUMBER_WORDS).join('|')})\\s+heures?|(midi|minuit))`),
   except: re(`(?:tous les jours|chaque jour)?\\s*sauf\\s+(?:(?:les?|en)\\s+)?(${DAY_LIST}|week-?\\s?ends?)`),
@@ -184,23 +194,34 @@ export function parseHabitPhrase(phrase: string, ignored: readonly string[] = []
 
   const result: Omit<HabitPhrase, 'name' | 'found'> = {};
 
-  /* ── Rythme de la semaine ── lu avant l'objectif : « 3 fois par semaine » ne
+  /* ── Nombre de fois, ou intervalle ── lu avant l'objectif : « 3 fois par semaine » ne
      doit surtout pas devenir « 3 fois par jour ». */
   const range = RE.timesRange.exec(rest);
-  const weekly = range ? null : RE.times.exec(rest);
-  const times = weekly ? toNumber(weekly[1]!) : 0;
+  type Rhythm = Pick<HabitPhrase, 'days' | 'times' | 'monthly' | 'every'>;
+  const whole = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
   /** Rythme rendu au nom, mis de côté pour que rien d'autre n'y pioche. */
   let kept = '';
-  if (range) {
-    result.unsupported = range[0].trim();
-  } else if (weekly && Number.isInteger(times) && times >= 1 && times <= 7) {
-    if (take('days', RE.times)) {
-      if (times === 7) result.days = EVERY_DAY;
-      else result.times = times;
-    } else {
-      kept = weekly[0].trim();
+  let rhythmRead = false;
+  function readRhythm(pattern: RegExp, meaning: (n: number) => Rhythm | false) {
+    const m = rhythmRead ? null : pattern.exec(rest);
+    const rhythm = m && meaning(m[1] ? toNumber(m[1]) : 1);
+    if (!m || !rhythm) return;
+    rhythmRead = true;
+    if (take('days', pattern)) Object.assign(result, rhythm);
+    else {
+      kept = m[0].trim();
       rest = rest.replace(kept, KEPT);
     }
+  }
+  if (range) {
+    result.unsupported = range[0].trim();
+  } else {
+    readRhythm(RE.times, (n) => whole(n, 1, 7) && (n === 7 ? { days: EVERY_DAY } : { times: n }));
+    readRhythm(RE.monthly, (n) => whole(n, 1, 10) && { monthly: n });
+    // « Tous les quinze jours » se dit pour toutes les deux semaines.
+    readRhythm(RE.everyDays, (n) => whole(n, 2, 90) && { every: n === 15 ? 14 : n });
+    readRhythm(RE.everyWeeks, (n) => whole(n, 2, 12) && { every: n * 7 });
+    readRhythm(RE.dayInN, (n) => ({ every: n }));
   }
 
   // Un rythme qu'on ne sait pas suivre bloque aussi l'objectif.
@@ -210,6 +231,12 @@ export function parseHabitPhrase(phrase: string, ignored: readonly string[] = []
       result.unsupported = m[0].trim();
       break;
     }
+  }
+
+  // Après le tri ci-dessus : « 20 km chaque semaine » n'est pas une fois par semaine.
+  if (!result.unsupported) {
+    readRhythm(RE.eachWeek, () => ({ times: 1 }));
+    readRhythm(RE.eachMonth, () => ({ monthly: 1 }));
   }
 
   /* ── Rappel ── (« de 7h à 8h » est une plage, pas une heure de rappel) */
@@ -249,10 +276,11 @@ export function parseHabitPhrase(phrase: string, ignored: readonly string[] = []
       result.days = daysIn(m[1]!);
     }
   }
-  if (result.times && result.days) {
+  if ((result.times || result.monthly || result.every) && result.days) {
     // « 3 fois par semaine : lundi, mercredi, vendredi » : les jours en disent plus.
     if (result.days.length === result.times) delete result.times;
-    else {
+    // « Toutes les 2 semaines le lundi » : le jour dit quand commencer.
+    else if (!(result.every && result.every % 7 === 0 && result.days.length === 1)) {
       // Les deux se contredisent : les jours restent lisibles dans le nom.
       delete result.days;
       rest = beforeDays.rest;

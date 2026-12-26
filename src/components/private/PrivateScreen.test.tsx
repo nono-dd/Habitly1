@@ -39,7 +39,10 @@ vi.mock('../../hooks/usePrivateHabitLogs.ts', () => ({
   setPrivateNote: vi.fn(),
   stopPrivateTimer: vi.fn(),
 }));
-vi.mock('../../hooks/usePrivateBackup.ts', () => ({ exportPrivateBackup: vi.fn() }));
+vi.mock('../../hooks/usePrivateBackup.ts', () => ({
+  exportPrivateBackup: vi.fn(),
+  getLastPrivateBackupAt: () => null,
+}));
 vi.mock('../../hooks/useVault.tsx', () => ({ useVault: () => ({ lock: vi.fn(), key: {} }) }));
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 // Le journal a ses propres dépendances (entrées chiffrées) et n'est pas le sujet.

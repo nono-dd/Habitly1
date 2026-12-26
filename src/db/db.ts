@@ -12,6 +12,7 @@ import type {
   Measurement,
   GoalReview,
   Challenge,
+  Snapshot,
 } from './types.ts';
 
 /**
@@ -46,6 +47,7 @@ export const db = new Dexie('habit-tracker') as Dexie & {
   measurements: EntityTable<Measurement, 'id'>;
   goalReviews: EntityTable<GoalReview, 'id'>;
   challenges: EntityTable<Challenge, 'id'>;
+  snapshots: EntityTable<Snapshot, 'id'>;
 };
 
 db.version(1).stores({
@@ -74,4 +76,9 @@ db.version(3).stores({
 // Défis mensuels : `month` (yyyy-MM) indexé pour trier/filtrer par mois.
 db.version(4).stores({
   challenges: 'id, habitId, month',
+});
+
+// Copies automatiques (cf. hooks/useSnapshots).
+db.version(5).stores({
+  snapshots: 'id, kind',
 });

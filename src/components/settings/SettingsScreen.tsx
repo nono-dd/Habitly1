@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { exportBackup, importBackup, previewBackup, getLastBackupAt, type BackupCounts } from '../../hooks/useBackup.ts';
+import {
+  exportBackup,
+  importBackup,
+  previewBackup,
+  restoreSnapshot,
+  getLastBackupAt,
+  type BackupCounts,
+  type ImportSummary,
+} from '../../hooks/useBackup.ts';
+import { useSnapshots } from '../../hooks/useSnapshots.ts';
+import type { Snapshot } from '../../db/types.ts';
 import { useProfile } from '../../hooks/useProfile.ts';
 import { computeAge, type Profile } from '../../lib/profile.ts';
 import {
@@ -14,6 +24,9 @@ import {
 } from '../../lib/validation.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { plural } from '../../lib/tracking.ts';
+import { useDonePlace, type DonePlace } from '../../hooks/useDonePlace.ts';
+import { useMoments, useShortcutsEnabled } from '../../hooks/useStoredFlag.ts';
+import { TABS } from '../layout/tabs.ts';
 import { useTheme, type Theme } from '../../hooks/useTheme.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
@@ -40,6 +53,28 @@ const THEMES: { value: Theme; label: string }[] = [
   { value: 'dark', label: 'Sombre' },
 ];
 
+const DONE_PLACES: { value: DonePlace; label: string }[] = [
+  { value: 'inPlace', label: 'En place' },
+  { value: 'bottom', label: 'En bas' },
+  { value: 'hidden', label: 'Masquées' },
+];
+
+const LIST_ORDERS = [
+  { value: 'one', label: 'Une seule liste' },
+  { value: 'moments', label: 'Par moment' },
+];
+
+const ON_OFF = [
+  { value: 'on', label: 'Activés' },
+  { value: 'off', label: 'Coupés' },
+];
+
+const SHORTCUTS: [keys: string, what: string][] = [
+  ['N', 'Nouvelle habitude, ou nouvel objectif'],
+  [`1 à ${TABS.length}`, 'Changer d’onglet'],
+  ['Ctrl + Z', 'Annuler la dernière action'],
+];
+
 /** Le nom est facultatif : vide est valide, le reste suit la règle des prénoms. */
 const isValidLastName = (name: string) => name.trim() === '' || isValidPersonName(name);
 
@@ -48,19 +83,18 @@ const longDay = (iso: string) => format(new Date(iso), 'do MMMM yyyy', { locale:
 const describeCounts = ({ habits, habitLogs, goals }: BackupCounts) =>
   `${plural(habits, 'habitude')}, ${plural(habitLogs, 'check-in')} et ${plural(goals, 'objectif')}`;
 
-/** Ce qui arrive, ce qui part, et s'il existe un filet. */
+/** « samedi 26 décembre à 08:12 », le jour en toutes lettres : c'est lui qu'on cherche. */
+const momentOf = (iso: string) => format(new Date(iso), "EEEE d MMMM 'à' HH:mm", { locale: fr });
+
+/** Ce qui arrive, ce qui part, et le filet. */
 function importMessage(
   name: string,
   { exportedAt, incoming, current }: Awaited<ReturnType<typeof previewBackup>>,
-  lastBackupAt: string | null,
 ): string {
   return (
     `« ${name} »${Number.isNaN(Date.parse(exportedAt)) ? '' : `, du ${longDay(exportedAt)},`} contient ${describeCounts(incoming)}. ` +
     `Il remplacera tout ce qui est ici : ${describeCounts(current)}, avec badges et défis. ` +
-    `C’est irréversible. ` +
-    (lastBackupAt
-      ? `Ta dernière sauvegarde date du ${longDay(lastBackupAt)}.`
-      : 'Tu n’as encore exporté aucune sauvegarde de ces données.')
+    'Une copie de tes données actuelles sera gardée dans « Copies automatiques ».'
   );
 }
 
@@ -99,8 +133,14 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
   const [birthDate, setBirthDate] = useState(profile?.birthDate ?? '');
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(getLastBackupAt);
   const [theme, setTheme] = useTheme();
+  const [donePlace, setDonePlace] = useDonePlace();
+  const [moments, setMoments] = useMoments();
+  const [shortcuts, setShortcuts] = useShortcutsEnabled();
   const storagePersisted = useStoragePersisted();
   const exportAction = useAsyncAction();
+  const snapshots = useSnapshots();
+  /** Copie choisie, en attente de confirmation. */
+  const [toRestore, setToRestore] = useState<Snapshot | null>(null);
   /** Confirmation fugace du profil. Pas de spinner ici : l'enregistrement est
    *  synchrone (localStorage) — un indicateur d'attente serait un mensonge. */
   const [profileSaved, setProfileSaved] = useState(false);
@@ -163,11 +203,12 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
     }
   }
 
-  async function runImport(file: File) {
+  async function runImport(replace: () => Promise<ImportSummary>, done: string) {
     setPendingImport(null);
+    setToRestore(null);
     setImportState({ status: 'busy' });
     try {
-      const summary = await importBackup(file);
+      const summary = await replace();
       // Le profil importé remonte à `App` plutôt que d'être persisté ici : cet
       // écran est démonté dans la foulée (`onImported` fait changer d'écran),
       // donc appeler NOTRE `saveProfile` mettrait à jour un état qui disparaît
@@ -175,7 +216,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
       // `useProfile()` au niveau de `App`, qu'eux seuls peuvent rafraîchir.
       onImported(
         summary.profile,
-        `Sauvegarde restaurée : ${plural(summary.habits, 'habitude')}, ${plural(summary.habitLogs, 'check-in')}, ${plural(summary.earnedBadges, 'badge')}, ${plural(summary.goals, 'objectif')}.`,
+        `${done} : ${plural(summary.habits, 'habitude')}, ${plural(summary.habitLogs, 'check-in')}, ${plural(summary.earnedBadges, 'badge')}, ${plural(summary.goals, 'objectif')}.`,
       );
     } catch (err) {
       setImportState({
@@ -257,6 +298,46 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           <Segmented className="mt-3" options={THEMES} value={theme} onChange={setTheme} />
         </section>
 
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <h2 className={titleClass}>Habitudes faites</h2>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
+            Où elles vont sur l’accueil, une fois cochées.
+          </p>
+          <Segmented className="mt-3" options={DONE_PLACES} value={donePlace} onChange={setDonePlace} />
+        </section>
+
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <h2 className={titleClass}>Liste du jour</h2>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
+            Par moment : matin, après-midi et soir, d’après l’heure du rappel.
+          </p>
+          <Segmented
+            className="mt-3"
+            options={LIST_ORDERS}
+            value={moments ? 'moments' : 'one'}
+            onChange={(v) => setMoments(v === 'moments')}
+          />
+        </section>
+
+        {/* Sans clavier, rien à régler. */}
+        <section className="hidden rounded-card bg-surface p-4 sm:p-5 md:block">
+          <h2 className={titleClass}>Raccourcis clavier</h2>
+          <dl className="mt-3 flex flex-col gap-2 text-sm">
+            {SHORTCUTS.map(([keys, what]) => (
+              <div key={keys} className="flex items-baseline justify-between gap-4">
+                <dt className="text-muted">{what}</dt>
+                <dd className="shrink-0 font-semibold text-ink">{keys}</dd>
+              </div>
+            ))}
+          </dl>
+          <Segmented
+            className="mt-4"
+            options={ON_OFF}
+            value={shortcuts ? 'on' : 'off'}
+            onChange={(v) => setShortcuts(v === 'on')}
+          />
+        </section>
+
         <button
           onClick={onOpenPrivate}
           className={`flex min-h-14 items-center justify-between rounded-card bg-surface px-4 text-left text-base font-bold text-ink sm:px-5 ${clickableCard}`}
@@ -297,7 +378,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           <h2 className={titleClass}>Importer une sauvegarde</h2>
           <p className="mt-1 text-sm leading-relaxed text-muted">
             Remplace toutes tes données actuelles par celles d'un fichier exporté
-            précédemment. Cette action ne peut pas être annulée.
+            précédemment. Une copie de tes données actuelles est gardée avant.
           </p>
           <button
             onClick={() => fileInput.current?.click()}
@@ -318,15 +399,58 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           {pendingImport && (
             <ConfirmDialog
               title="Remplacer toutes tes données ?"
-              message={importMessage(pendingImport.file.name, pendingImport.preview, lastBackupAt)}
+              message={importMessage(pendingImport.file.name, pendingImport.preview)}
               confirmLabel="Remplacer"
               destructive
-              onConfirm={() => void runImport(pendingImport.file)}
+              onConfirm={() => void runImport(() => importBackup(pendingImport.file, profile), 'Sauvegarde restaurée')}
               onCancel={() => setPendingImport(null)}
             />
           )}
           {importState.status === 'error' && (
             <p className="mt-3 text-sm text-danger">{importState.message}</p>
+          )}
+        </section>
+
+        <section className="rounded-card bg-surface p-4 sm:p-5">
+          <h2 className={titleClass}>Copies automatiques</h2>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
+            Une copie par jour où tu ouvres l’app, sept au plus, et une avant chaque remplacement. Elles
+            rattrapent une erreur. Si le navigateur efface tes données, elles partent aussi : exporte
+            régulièrement. « Notes » n’y est pas comprise.
+          </p>
+          {snapshots && snapshots.length === 0 && (
+            <p className="mt-3 text-sm text-muted">La première se fera toute seule, dès ta première habitude.</p>
+          )}
+          <ul className="mt-2">
+            {(snapshots ?? []).map((s, i) => (
+              <li key={s.id} className={`flex items-center gap-3 py-2 ${i > 0 ? 'border-t border-line' : ''}`}>
+                <div className="min-w-0 flex-1">
+                  <div className="text-base font-semibold text-ink first-letter:uppercase">{momentOf(s.createdAt)}</div>
+                  <div className="text-sm text-muted">
+                    {s.kind === 'before' && 'Avant un remplacement. '}
+                    {describeCounts(s)}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setToRestore(s)}
+                  disabled={importState.status === 'busy'}
+                  aria-label={`Revenir à la copie de ${momentOf(s.createdAt)}`}
+                  className="min-h-11 shrink-0 rounded-chip bg-surface-2 px-3.5 text-sm font-semibold text-ink"
+                >
+                  Revenir
+                </button>
+              </li>
+            ))}
+          </ul>
+          {toRestore && (
+            <ConfirmDialog
+              title="Revenir à cette copie ?"
+              message={`Elle date de ${momentOf(toRestore.createdAt)} et contient ${describeCounts(toRestore)}. Tout ce qui a été noté depuis s’en ira, mais une copie de tes données actuelles sera gardée ici.`}
+              confirmLabel="Revenir"
+              destructive
+              onConfirm={() => void runImport(() => restoreSnapshot(toRestore.id, profile), 'Copie remise en place')}
+              onCancel={() => setToRestore(null)}
+            />
           )}
         </section>
 

@@ -7,7 +7,7 @@ import { useAllChallenges } from '../../hooks/useChallenges.ts';
 import { useAllHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogsByHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
-import { goalFacts, goalProgress, daysRemaining } from '../../lib/goals.ts';
+import { goalFacts, goalProgress, daysRemaining, linkedHabitId } from '../../lib/goals.ts';
 import { formatPct, plural } from '../../lib/tracking.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { EmptyState, PageHeader, ProgressBar, clickableCard, pageWidth, primaryButton } from '../ui/kit.tsx';
@@ -54,7 +54,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
     return m;
   }, [measurements]);
 
-  const habitsById = useMemo(() => new Map((habits ?? []).filter((h) => !h.archived).map((h) => [h.id, h])), [habits]);
+  const habitsById = useMemo(() => new Map((habits ?? []).map((h) => [h.id, h])), [habits]);
   const logsByHabit = useMemo(() => groupLogsByHabit(logs), [logs]);
 
   // Tout ou rien : ce qui arriverait d'abord descendrait quand le reste se glisse au-dessus.
@@ -82,8 +82,11 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
         ) : (
           <div className="grid gap-3 md:grid-cols-2 md:gap-4 2xl:grid-cols-3">
             {goals.map((goal) => {
-              const habit = goal.tracking.type === 'QUALITATIVE' ? habitsById.get(goal.tracking.habitId) : undefined;
-              const habitLogs = habit ? logsByHabit.get(habit.id) ?? [] : [];
+              const habitId = linkedHabitId(goal);
+              const linked = habitId ? habitsById.get(habitId) : undefined;
+              // Archivée, une habitude n'a plus de régularité à juger ; ses quantités, elles, restent.
+              const habit = goal.tracking.type === 'QUALITATIVE' && linked?.archived ? undefined : linked;
+              const habitLogs = (habitId && logsByHabit.get(habitId)) || [];
               const context = {
                 milestones: milestonesByGoal.get(goal.id) ?? [],
                 measurements: measurementsByGoal.get(goal.id) ?? [],

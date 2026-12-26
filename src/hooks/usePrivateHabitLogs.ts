@@ -11,12 +11,15 @@ import type {
 } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
 import {
+  checked,
   correctQuantity,
   currentTarget,
-  emptyDayWithNote,
+  hasProgress,
   timerResult,
   timerState,
   trackingOf,
+  unchecked,
+  withNote,
 } from '../lib/tracking.ts';
 import { encryptJson, decryptJson } from '../lib/vaultCrypto.ts';
 import { useVault } from './useVault.tsx';
@@ -100,13 +103,15 @@ async function trackingOfPrivate(key: CryptoKey, habitId: string): Promise<Track
 }
 
 export async function togglePrivateCheckin(key: CryptoKey, habitId: string, date: Date): Promise<void> {
-  const payload: PrivateHabitLogPayload = { createdAt: new Date().toISOString() };
-  const { iv, cipher } = await encryptJson(key, payload);
   await db.transaction('rw', db.privateHabitLogs, async () => {
-    // Suppression de TOUTES les lignes du jour : un doublon hérité rendrait sinon
-    // le jour impossible à décocher.
-    if ((await dayRows(habitId, date).delete()) > 0) return;
-    await db.privateHabitLogs.add({ id: crypto.randomUUID(), habitId, date: dayKey(date), iv, cipher });
+    // Un doublon hérité rendrait le jour impossible à décocher.
+    const [, ...twins] = await dayRows(habitId, date).primaryKeys();
+    await db.privateHabitLogs.bulkDelete(twins);
+    await rewriteLog(key, habitId, date, (current) =>
+      current && hasProgress(current)
+        ? unchecked(current)
+        : { ...(current && checked(current)), createdAt: new Date().toISOString() },
+    );
   });
 }
 
@@ -187,9 +192,8 @@ export async function togglePrivateChecklistItem(
 export async function setPrivateNote(key: CryptoKey, habitId: string, date: Date, note: string): Promise<void> {
   const tracking = await trackingOfPrivate(key, habitId);
   await rewriteLog(key, habitId, date, (current) => {
-    if (current) return { ...current, note };
-    const empty = emptyDayWithNote(tracking, note);
-    return empty ? { ...empty, createdAt: new Date().toISOString() } : undefined;
+    const next = withNote(current, note, tracking);
+    return next && { createdAt: new Date().toISOString(), ...next };
   });
 }
 

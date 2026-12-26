@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import type { Habit, HabitLog } from '../../db/types.ts';
+import type { Goal, Habit, HabitLog } from '../../db/types.ts';
 import {
   useLogsOfHabit,
   addQuantityValue,
@@ -24,9 +24,11 @@ import {
   setDay,
   useHabit,
 } from '../../hooks/useHabits.ts';
-import { describeWeek, getHabitStats, recentRecord } from '../../lib/streaks.ts';
-import { formatProgress, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
-import { describeFrequency, dayKey } from '../../lib/frequency.ts';
+import { countsTimes, describePeriod, getHabitStats, isScheduledDay, nextTime, recentRecord } from '../../lib/streaks.ts';
+import { formatProgress, isDayComplete, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
+import { showNotice } from '../../hooks/useNotice.ts';
+import { rememberUndo } from '../../hooks/useUndo.ts';
+import { describeEnd, describeFrequency, dayKey } from '../../lib/frequency.ts';
 import { buildYearHeatmap } from '../../lib/heatmap.ts';
 import { tint, INTENSITY_ALPHA } from '../../lib/color.ts';
 import { dayStates } from '../../lib/dayState.ts';
@@ -37,6 +39,8 @@ import { IconButton, clickableCard, pageWidth, secondaryButton } from '../ui/kit
 import { DayLegend } from '../habits/DayLegend.tsx';
 import { PauseSheet } from '../habits/PauseSheet.tsx';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
+import { HabitGoals } from './HabitGoals.tsx';
+import { HabitNotes } from './HabitNotes.tsx';
 import { HeatGrid } from './HeatGrid.tsx';
 
 const YEAR_WEEKS = 53;
@@ -50,6 +54,10 @@ interface HabitDetailProps {
   knownLogs?: HabitLog[] | undefined;
   onBack: () => void;
   onEdit: (habit: Habit) => void;
+  /** Ouvre un objectif que cette habitude fait avancer. */
+  onOpenGoal?: (goal: Goal) => void;
+  /** Écran d'où l'on vient, pour le fil d'Ariane. */
+  parent?: string;
 }
 
 /** Même historique, relu : inutile de redessiner toute la fiche. */
@@ -60,7 +68,7 @@ function sameLogs(a: HabitLog[], b: HabitLog[]): boolean {
 }
 
 /** Écran Détail (Phase 2) : séries, complétions, grille des jours, valeur/note du jour. */
-export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitDetailProps) {
+export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit, onOpenGoal, parent = 'Aujourd’hui' }: HabitDetailProps) {
   // `opened` date de l'ouverture : une pause posée ici ne s'y verrait pas.
   const live = useHabit(opened.id);
   // Relue à l'identique, on garde l'objet reçu : un autre ferait tout recalculer pour rien.
@@ -106,7 +114,7 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
       logs,
       stats,
       record: stats.current === 0 ? recentRecord(habit, logs, today) : null,
-      weekLabel: describeWeek(habit, logsByDate(logs), today, today),
+      weekLabel: describePeriod(habit, logsByDate(logs), today, today),
       todayLog: logs.find((l) => l.date === todayKey),
     };
   }, [allLogs, habit, today, todayKey]);
@@ -116,6 +124,19 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
   );
 
   const pause = pauseOn(habit, todayKey);
+  const doneToday = isDayComplete(habit, todayLog);
+  // Ces dates-là ne se devinent pas ; un jour de la semaine, si.
+  const due = isScheduledDay(today, habit) && !doneToday;
+  const next = habit.frequency.type === 'EVERY_N_DAYS' && !due ? nextTime(today, habit) : null;
+  const rhythm = [
+    describeFrequency(habit.frequency),
+    weekLabel,
+    next && `prochaine fois ${format(next, 'EEEE d MMMM', { locale: fr })}`,
+    habit.endDate && describeEnd(habit.endDate, todayKey),
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const isBoolean = tracking.type === 'BOOLEAN';
   const states = useMemo(
     () => new Set(heatmap.weeks.flatMap((w) => w.days.map((c) => c.state))),
     [heatmap],
@@ -124,13 +145,14 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
   /** Tap sur un jour de la grille : aujourd'hui se coche d'un geste, tout autre jour
    *  ouvre la feuille (saisie, ou choix entre fait, passé et manqué). */
   function handleCellTap(date: string) {
-    if (tracking.type === 'BOOLEAN' && date === todayKey) {
-      // BOOLEAN : la seule présence d'un log fait la complétion. `logs` porte déjà
-      // les taps en attente, deux taps rapides s'enchaînent donc correctement.
-      checkins.toggle(habit.id, parseISO(date), !logs.some((l) => l.date === date));
-    } else {
-      setSheetFor(date);
-    }
+    // `logs` porte déjà les taps en attente : deux taps rapides s'enchaînent.
+    if (isBoolean && date === todayKey) {
+      checkins.toggle(habit.id, today, !doneToday);
+      rememberUndo(() => {
+        checkins.toggle(habit.id, today, doneToday);
+        showNotice({ message: `« ${habit.name} » : c’est annulé.`, seconds: 4 });
+      });
+    } else setSheetFor(date);
   }
 
   return (
@@ -141,7 +163,7 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
         <header className={`${pageWidth} flex items-center justify-between !px-2.5 py-2.5 md:min-h-[72px] md:!pl-5 md:!pr-7 xl:!pr-8 2xl:!pl-7 2xl:!pr-10`}>
           <div className="flex items-center gap-1.5">
             <IconButton icon="chevronLeft" label="Retour" onClick={onBack} className="text-on-color" />
-            <span aria-hidden="true" className="hidden text-base font-medium md:block">Aujourd’hui</span>
+            <span aria-hidden="true" className="hidden text-base font-medium md:block">{parent}</span>
           </div>
           <IconButton
             icon="pen"
@@ -159,7 +181,7 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
             <div className="min-w-0">
               <h1 className="text-3xl font-extrabold leading-tight tracking-tight xl:text-4xl">{habit.name}</h1>
               <div className="mt-1 text-base font-medium">
-                {[describeFrequency(habit.frequency), weekLabel].filter(Boolean).join(', ')}
+                {rhythm}
               </div>
             </div>
           </div>
@@ -170,7 +192,7 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
               <Stat
                 value={record.done}
                 of={record.expected}
-                label={weekLabel ? 'Dernières fois prévues' : 'Derniers jours prévus'}
+                label={countsTimes(habit) ? 'Dernières fois prévues' : 'Derniers jours prévus'}
                 main
               />
             ) : (
@@ -190,38 +212,45 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
           </p>
         )}
 
-        {/* Quantité, chrono ou étapes : la saisie du jour se fait aussi d'ici. */}
-        {tracking.type !== 'BOOLEAN' && (
-          <button
-            onClick={() => setSheetFor(todayKey)}
-            className={`relative isolate flex min-h-[72px] w-full items-center justify-between gap-3 overflow-hidden rounded-card bg-surface px-4 py-3 text-left ${clickableCard}`}
-          >
-            <span
-              aria-hidden="true"
-              className="absolute inset-y-0 left-0 -z-10 transition-[width] duration-300"
-              style={{
-                width: `${progressPct(tracking, todayLog?.value)}%`,
-                background: `color-mix(in srgb, ${habit.color} 32%, var(--color-surface))`,
-              }}
-            />
-            <span className="text-ink">
-              <span className="block text-sm">Aujourd’hui</span>
-              <span className="block text-xl font-extrabold tracking-tight">
-                {formatProgress(habit, todayLog?.value ?? 0)}
-              </span>
+        {/* La journée se remplit aussi d'ici, d'un geste ou par la feuille de saisie. */}
+        <button
+          onClick={() => handleCellTap(todayKey)}
+          className={`relative isolate flex min-h-[72px] w-full items-center justify-between gap-3 overflow-hidden rounded-card bg-surface px-4 py-3 text-left ${clickableCard}`}
+        >
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-0 left-0 -z-10 transition-[width] duration-300"
+            style={{
+              width: `${isBoolean ? (doneToday ? 100 : 0) : progressPct(tracking, todayLog?.value)}%`,
+              background: `color-mix(in srgb, ${habit.color} 32%, var(--color-surface))`,
+            }}
+          />
+          <span className="text-ink">
+            <span className="block text-sm">Aujourd’hui</span>
+            <span className="block text-xl font-extrabold tracking-tight">
+              {!isBoolean
+                ? formatProgress(habit, todayLog?.value ?? 0)
+                : doneToday
+                  ? 'Fait'
+                  : pause
+                    ? 'En pause'
+                    : isScheduledDay(today, habit)
+                      ? 'Pas encore fait'
+                      : 'Rien de prévu'}
             </span>
-            <span className="flex min-h-11 items-center rounded-chip bg-ink px-4 text-sm font-semibold text-frame">
-              {todayLog ? 'Modifier' : 'Saisir'}
-            </span>
-          </button>
-        )}
+          </span>
+          <span className="flex min-h-11 items-center gap-2 rounded-chip bg-ink px-4 text-sm font-semibold text-frame">
+            {isBoolean && !doneToday && <Icon name="check" size={16} stroke={2.6} />}
+            {isBoolean ? (doneToday ? 'Décocher' : 'Cocher') : todayLog?.value ? 'Modifier' : 'Saisir'}
+          </span>
+        </button>
 
         {stats.freezes > 0 && (
           <div className="flex items-center gap-3 rounded-card bg-surface px-4 py-3.5">
             <Icon name="snowflake" size={20} stroke={1.9} className="shrink-0 text-ink" />
             <span className="text-sm leading-snug text-muted">
               {stats.freezes === 1 ? '1 gel en réserve' : `${stats.freezes} gels en réserve`} :{' '}
-              {weekLabel ? 'une fois manquée' : 'un jour manqué'} ne casse pas ta série.
+              {countsTimes(habit) ? 'une fois manquée' : 'un jour manqué'} ne casse pas ta série.
             </span>
           </div>
         )}
@@ -246,13 +275,6 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
             {pause ? 'Reprendre' : 'Mettre en pause'}
           </button>
         </div>
-
-        {todayLog?.note && (
-          <div className="rounded-card bg-surface p-4">
-            <h2 className="text-sm font-semibold text-muted">Note du jour</h2>
-            <p className="mt-1 text-base text-ink">{todayLog.note}</p>
-          </div>
-        )}
 
         {/* L'année, en pleine largeur : sur grand écran elle passe en premier. */}
         <div className="min-w-0 rounded-card bg-surface p-4 sm:p-5 md:order-first md:col-span-full xl:p-6">
@@ -289,6 +311,10 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitD
             )}
           </div>
         </div>
+
+        {onOpenGoal && <HabitGoals habit={habit} logs={logs} today={today} onOpen={onOpenGoal} />}
+
+        <HabitNotes logs={logs} today={today} onOpenDay={setSheetFor} />
       </div>
       )}
 

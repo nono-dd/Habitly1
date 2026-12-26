@@ -8,7 +8,7 @@ import {
   useTransition,
   type ReactNode,
 } from 'react';
-import { format, isSameDay } from 'date-fns';
+import { differenceInCalendarDays, format, isSameDay } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog, Goal } from './db/types.ts';
 import type { Profile } from './lib/profile.ts';
@@ -21,7 +21,9 @@ import {
   deleteHabit,
   type HabitDraft,
 } from './hooks/useHabits.ts';
-import { nextDueDate } from './lib/frequency.ts';
+import { useDailySnapshot } from './hooks/useSnapshots.ts';
+import { useToday } from './hooks/useToday.ts';
+import { dayKey, nextDueDate } from './lib/frequency.ts';
 import { changeGoalStatus } from './hooks/goalStatus.ts';
 import { createGoal, updateGoal, type GoalDraft } from './hooks/useGoals.ts';
 import { HomeScreen } from './components/checkin/HomeScreen.tsx';
@@ -32,11 +34,13 @@ import { GoalsScreen } from './components/goals/GoalsScreen.tsx';
 import { BottomNav } from './components/layout/BottomNav.tsx';
 import { SideNav } from './components/layout/SideNav.tsx';
 import { prepareWhenIdle, preparedScreen } from './components/preparedScreen.ts';
-import type { TabbedScreen } from './components/layout/tabs.ts';
+import { TABS, type TabbedScreen } from './components/layout/tabs.ts';
 import { OnboardingScreen } from './components/onboarding/OnboardingScreen.tsx';
 import { useProfile } from './hooks/useProfile.ts';
 import { useBackButton } from './hooks/useBackButton.ts';
 import { useReminders } from './hooks/useReminders.ts';
+import { useShortcuts } from './hooks/useShortcuts.ts';
+import { useShortcutsEnabled } from './hooks/useStoredFlag.ts';
 import { useTimerAutoStop } from './hooks/useTimerAutoStop.ts';
 import { useWriteErrors } from './hooks/useWriteErrors.ts';
 import { confirmSaved, dismissLastingNotice, showNotice } from './hooks/useNotice.ts';
@@ -61,6 +65,7 @@ import { Waiting } from './components/ui/Waiting.tsx';
  * sont préparés un par un quand l'appareil ne fait rien (cf. `prepareWhenIdle`). */
 const StatsScreen = preparedScreen(() => import('./components/stats/StatsScreen.tsx').then((m) => m.StatsScreen));
 const GoalDetailScreen = preparedScreen(() => import('./components/goals/GoalDetailScreen.tsx').then((m) => m.GoalDetailScreen));
+const YearScreen = preparedScreen(() => import('./components/stats/YearScreen.tsx').then((m) => m.YearScreen));
 const HabitForm = preparedScreen(() => import('./components/habits/HabitForm.tsx').then((m) => m.HabitForm));
 const GoalForm = preparedScreen(() => import('./components/goals/GoalForm.tsx').then((m) => m.GoalForm));
 const SettingsScreen = preparedScreen(() => import('./components/settings/SettingsScreen.tsx').then((m) => m.SettingsScreen));
@@ -68,7 +73,7 @@ const PrivateGate = preparedScreen(() => import('./components/private/PrivateGat
 const PrivateScreen = preparedScreen(() => import('./components/private/PrivateScreen.tsx').then((m) => m.PrivateScreen));
 
 /** Du plus au moins attendu : c'est l'ordre de préparation. */
-const LATER = [HabitForm, GoalForm, GoalDetailScreen, StatsScreen, SettingsScreen, PrivateGate, PrivateScreen];
+const LATER = [HabitForm, GoalForm, GoalDetailScreen, StatsScreen, YearScreen, SettingsScreen, PrivateGate, PrivateScreen];
 
 /** Écrans gardés en mémoire une fois ouverts : on les retrouve comme on les a laissés. */
 type KeptScreen = 'home' | 'goals';
@@ -79,6 +84,7 @@ type Screen =
   | 'form'
   | 'settings'
   | 'private'
+  | 'year'
   | 'goalDetail'
   | 'goalForm';
 
@@ -162,6 +168,17 @@ export default function App() {
   const [detailLogs, setDetailLogs] = useState<HabitLog[]>();
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [goalDetail, setGoalDetail] = useState<Goal | null>(null);
+  /* Une habitude et l'objectif qu'elle fait avancer s'ouvrent l'un depuis l'autre. Le
+     retour ramène d'où l'on vient, un seul cran : faire des allers-retours n'empile rien. */
+  const [habitFromGoal, setHabitFromGoal] = useState(false);
+  const [goalFromHabit, setGoalFromHabit] = useState(false);
+
+  /** Année proposée par l'accueil ; sans elle, le bilan s'ouvre depuis les stats. */
+  const [offeredYear, setOfferedYear] = useState<number>();
+  const openYear = (year?: number) => go(() => {
+    setOfferedYear(year);
+    setScreen('year');
+  });
 
   /** Remonte d'un niveau. Sert au bouton retour du navigateur/Android ET aux
    *  boutons « retour »/« annuler » de l'UI — une seule carte des parents. */
@@ -175,16 +192,24 @@ export default function App() {
         setScreen(editingGoal ? 'goalDetail' : 'goals');
         setEditingGoal(null);
         break;
+      case 'year':
+        setScreen(offeredYear === undefined ? 'stats' : 'home');
+        break;
       case 'private':
         setScreen('settings');
         break;
       case 'goalDetail':
-        setScreen('goals');
+        setScreen(goalFromHabit ? 'detail' : 'goals');
+        setGoalFromHabit(false);
+        break;
+      case 'detail':
+        setScreen(habitFromGoal ? 'goalDetail' : 'home');
+        setHabitFromGoal(false);
         break;
       case 'home':
         break; // à la racine : le navigateur reprend la main (quitter l'app)
       default:
-        setScreen('home'); // detail, settings et les onglets remontent à l'accueil
+        setScreen('home'); // settings et les onglets remontent à l'accueil
     }
   });
 
@@ -193,10 +218,14 @@ export default function App() {
     switch (screen) {
       case 'home':
         return 0;
+      case 'detail':
+        return habitFromGoal ? 3 : 1;
       case 'form':
-        return editing ? 2 : 1;
+        return editing ? (habitFromGoal ? 4 : 2) : 1;
       case 'goalForm':
         return editingGoal ? 3 : 2;
+      case 'year':
+        return offeredYear === undefined ? 2 : 1;
       case 'private':
       case 'goalDetail':
         return 2;
@@ -222,6 +251,7 @@ export default function App() {
   // Actifs sur tous les écrans : rappels d'habitudes et arrêt auto des chronos.
   useReminders();
   useTimerAutoStop();
+  useDailySnapshot(profile, dayKey(useToday()));
 
   useEffect(() => prepareWhenIdle(LATER, () => setReady(true)), []);
 
@@ -247,7 +277,24 @@ export default function App() {
   const openDetail = (habit: Habit, logs: HabitLog[]) => go(() => {
     setDetail(habit);
     setDetailLogs(logs);
+    setHabitFromGoal(false);
+    setGoalFromHabit(false);
     setScreen('detail');
+  });
+
+  const openHabitOfGoal = (habit: Habit, logs: HabitLog[]) => go(() => {
+    setDetail(habit);
+    setDetailLogs(logs);
+    setHabitFromGoal(!goalFromHabit);
+    setGoalFromHabit(false);
+    setScreen('detail');
+  });
+
+  const openGoalOfHabit = (goal: Goal) => go(() => {
+    setGoalDetail(goal);
+    setGoalFromHabit(!habitFromGoal);
+    setHabitFromGoal(false);
+    setScreen('goalDetail');
   });
 
   const openCreate = (suggested?: HabitTemplate) => go(() => {
@@ -283,7 +330,7 @@ export default function App() {
       showNotice({
         message:
           `« ${draft.name} » est ajoutée.` +
-          (later ? ` Premier jour : ${format(next, 'EEEE', { locale: fr })}.` : ''),
+          (later ? ` Première fois ${format(next, differenceInCalendarDays(next, today) < 7 ? 'EEEE' : 'EEEE d MMMM', { locale: fr })}.` : ''),
         action: { label: 'Une autre', description: 'En créer une autre', run: () => openCreate() },
       });
       go(goHomeAfresh);
@@ -336,6 +383,7 @@ export default function App() {
 
   const openGoalDetail = (goal: Goal) => go(() => {
     setGoalDetail(goal);
+    setGoalFromHabit(false);
     setScreen('goalDetail');
   });
 
@@ -382,6 +430,13 @@ export default function App() {
     });
   }
 
+  const createHere = () => leave(() => (screen === 'goals' ? openGoalCreate() : openCreate()));
+  const [shortcuts] = useShortcutsEnabled();
+  useShortcuts(shortcuts && profile !== null, {
+    onCreate: createHere,
+    onTab: (index) => leave(() => show(TABS[index]!.id)),
+  });
+
   const showTabbed =
     screen === 'home' || screen === 'stats' || screen === 'goals' || screen === 'badges' || screen === 'activity';
 
@@ -409,7 +464,7 @@ export default function App() {
         <SideNav
           current={showTabbed ? (screen as TabbedScreen) : null}
           onNavigate={(s) => leave(() => show(s))}
-          onCreate={() => leave(() => (screen === 'goals' ? openGoalCreate() : openCreate()))}
+          onCreate={createHere}
           onOpenSettings={() => leave(() => show('settings'))}
           settingsActive={screen === 'settings'}
           firstName={profile.firstName}
@@ -439,6 +494,7 @@ export default function App() {
                   onOpenSettings={() => show('settings')}
                   onCreate={openCreate}
                   freshStart={freshStart}
+                  onOpenYear={openYear}
                 />
               </Kept>
               <Kept screen="goals" current={screen}>
@@ -450,7 +506,15 @@ export default function App() {
                   changement d'onglet — sinon l'erreur survivrait à la navigation. */}
               <ErrorBoundary key={screen} variant="ecran">
                 {screen === 'detail' && detail && (
-                  <HabitDetail habit={detail} knownLogs={detailLogs} onBack={goBack} onEdit={openEdit} />
+                  <HabitDetail
+                    key={detail.id}
+                    habit={detail}
+                    knownLogs={detailLogs}
+                    parent={habitFromGoal ? 'Objectif' : 'Aujourd’hui'}
+                    onBack={goBack}
+                    onEdit={openEdit}
+                    onOpenGoal={openGoalOfHabit}
+                  />
                 )}
 
                 {screen === 'form' && (
@@ -466,7 +530,14 @@ export default function App() {
                   />
                 )}
 
-                {screen === 'stats' && <StatsScreen onOpenActivity={() => show('activity')} />}
+                {screen === 'stats' && <StatsScreen onOpenActivity={() => show('activity')} onOpenYear={() => openYear()} />}
+                {screen === 'year' && (
+                  <YearScreen
+                    startYear={offeredYear}
+                    parent={offeredYear === undefined ? 'Stats' : 'Aujourd’hui'}
+                    onBack={goBack}
+                  />
+                )}
                 {screen === 'badges' && <BadgesScreen />}
                 {screen === 'activity' && <ActivityScreen />}
 
@@ -486,7 +557,10 @@ export default function App() {
 
                 {screen === 'goalDetail' && goalDetail && (
                   <GoalDetailScreen
+                    key={goalDetail.id}
                     goal={goalDetail}
+                    parent={goalFromHabit ? 'Habitude' : 'Objectifs'}
+                    onOpenHabit={(habit, logs) => leave(() => openHabitOfGoal(habit, logs))}
                     onBack={goBackSafely}
                     onEdit={(goal) => leave(() => openGoalEdit(goal))}
                   />

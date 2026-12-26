@@ -96,6 +96,22 @@ export function evaluateBadges(
   return newly;
 }
 
+/**
+ * « Badge gagné avec Lecture : série de 7 jours. » Remplir un oubli peut en débloquer
+ * plusieurs d'un coup : on nomme le plus haut de chaque sorte, on compte les autres.
+ */
+export function describeNewBadges(ids: readonly string[], habitName?: string): string {
+  const defs = ids.flatMap((id) => badgeById(id) ?? []);
+  const named = defs
+    .filter((d, i) => !defs.slice(i + 1).some((later) => later.group === d.group && d.group !== 'Spéciaux'))
+    .slice(0, 2)
+    .map((d) => d.sub.charAt(0).toLowerCase() + d.sub.slice(1));
+  const others = defs.length - named.length;
+  if (others > 0) named.push(plural(others, 'autre'));
+  const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} et ${named.at(-1)}` : named[0];
+  return `${defs.length > 1 ? `${defs.length} badges gagnés` : 'Badge gagné'}${habitName ? ` avec ${habitName}` : ''} : ${list}.`;
+}
+
 export function badgeById(id: string): BadgeDef | undefined {
   return BADGE_CATALOG.find((b) => b.id === id);
 }

@@ -84,9 +84,9 @@ describe('QuickEntrySheet — BOOLEAN', () => {
     expect(screen.getByText('Note enregistrée.')).toBeTruthy();
   });
 
-  it('ne propose pas de note un jour non fait : elle ne s’enregistrerait nulle part', () => {
+  it('propose la note même un jour non fait : c’est là qu’on a une raison à donner', () => {
     render(<QuickEntrySheet habit={habit()} todayLog={undefined} actions={actions()} onClose={vi.fn()} />);
-    expect(screen.queryByLabelText(NOTE)).toBeNull();
+    expect(screen.getByLabelText(NOTE)).toBeTruthy();
   });
 });
 

@@ -49,7 +49,7 @@ function weekTotals(
   for (const habit of habits) {
     // Une habitude née en cours de semaine ne « manque » pas les jours d'avant.
     const byDate = byHabitAndDate.get(habit.id);
-    const first = firstCountedDay(habit, byDate?.keys());
+    const first = firstCountedDay(habit, byDate?.values());
     const isExpected = expectedDays(habit, byDate);
     let expected = 0;
     let done = 0;
