@@ -11,11 +11,18 @@ export interface Notice {
   /** Durée d'affichage. Sans elle, le message reste jusqu'à ce qu'on le ferme ou
    *  qu'on quitte l'écran : à réserver aux actions sans autre retour possible. */
   seconds?: number;
+  /** Seul retour possible sur une suppression : une simple confirmation ne l'efface pas. */
+  keep?: boolean;
 }
 
 const notice = createStore<Notice | null>(null);
 
 export const showNotice = (next: Notice): void => notice.set(next);
+
+/** Confirme un enregistrement. Court : il n'y a rien à faire, seulement à savoir. */
+export function confirmSaved(message: string): void {
+  if (!notice.get()?.keep) showNotice({ message, seconds: 6 });
+}
 
 /** Sans argument, retire le message affiché ; avec, seulement si c'est celui-là. */
 export function dismissNotice(shown?: Notice): void {
@@ -57,6 +64,7 @@ export function useUndoDelete<T>(
     const rows = last.current && last.current.notice === notice.get() ? [...last.current.rows, row] : [row];
     const next: Notice = {
       message: message(rows.length),
+      keep: true,
       action: {
         label: 'Annuler',
         run: async () => {

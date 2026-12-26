@@ -90,6 +90,9 @@ export function useOptimisticCheckins(logs: HabitLog[] | undefined): {
     });
   }, [logs, pending]);
 
+  // Écran mis de côté : la base fera foi au retour, un tap ancien n'a plus à la masquer.
+  useEffect(() => () => setPending(NO_PENDING), []);
+
   const dismissError = useCallback(() => setError(null), []);
 
   return { pending, error, dismissError, toggle };

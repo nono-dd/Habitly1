@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { act } from 'react';
 import type { Goal, Habit } from '../../db/types.ts';
 import type { GoalDraft } from '../../hooks/useGoals.ts';
@@ -236,6 +236,8 @@ describe('GoalForm — ce qui manque', () => {
     expect(screen.getByRole('alert').textContent).toBe('Choisis l’habitude à suivre.');
 
     await cliquer(screen.getByRole('button', { name: 'Méditation' }));
+    // Repliée sur le choix, qui garde le focus et se rouvre d'un geste.
+    expect(document.activeElement?.textContent).toBe('MéditationChanger');
     await envoyer();
     expect(onSubmit.mock.calls[0]![0].tracking).toEqual({ type: 'QUALITATIVE', habitId: 'h1' });
   });
@@ -250,6 +252,22 @@ describe('GoalForm — premières étapes', () => {
     expect(ligne('Mesure')).toBe('1 étape');
     await envoyer();
     expect(onSubmit.mock.calls[0]![1]).toEqual(['Courir 10 km']);
+  });
+
+  it('Entrée passe à l’étape suivante, puis valide sur une ligne vide', async () => {
+    const onSubmit = creer();
+    setInput(screen.getByLabelText(PHRASE), 'Courir un semi-marathon');
+    await ouvrir('Mesure');
+    const entree = () => act(async () => void fireEvent.keyDown(document.activeElement!, { key: 'Enter' }));
+    screen.getByLabelText('Étape 1').focus();
+    for (const [i, nom] of ['5 km', '10 km', '15 km'].entries()) {
+      expect(document.activeElement).toBe(screen.getByLabelText(`Étape ${i + 1}`));
+      setInput(document.activeElement as HTMLElement, nom);
+      await entree();
+    }
+    expect(onSubmit).not.toHaveBeenCalled();
+    await entree();
+    expect(onSubmit.mock.calls[0]![1]).toEqual(['5 km', '10 km', '15 km']);
   });
 
   it('ne partent pas si l’objectif se mesure autrement', async () => {
@@ -294,7 +312,7 @@ describe('GoalForm — édition', () => {
     );
   });
 
-  it('propose « Abandonner » et l’appelle après confirmation', async () => {
+  it('« Abandonner » agit aussitôt : le message qui suit permet d’annuler', async () => {
     etat.habits = [];
     const onAbandon = vi.fn();
     render(<GoalForm goal={goal} onSubmit={vi.fn()} onAbandon={onAbandon} onCancel={vi.fn()} />);
@@ -304,11 +322,7 @@ describe('GoalForm — édition', () => {
     await act(async () => {
       screen.getByText('Abandonner l’objectif').click();
     });
-    expect(screen.getByRole('alertdialog')).toBeTruthy();
-
-    await act(async () => {
-      screen.getByText('Abandonner').click();
-    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(onAbandon).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useBackLayer } from '../../hooks/useBackButton.ts';
+import { useClosingEffect } from '../../hooks/useClosingEffect.ts';
 
 interface SheetProps {
   /** `id` de l'élément qui nomme la feuille. */
@@ -25,11 +26,13 @@ const FOCUSABLE = 'button:not(:disabled), input, select, textarea';
  * demandé (`autoFocus`), sinon à la feuille elle-même.
  */
 export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, children }: SheetProps) {
+  const overlay = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   // Lu pendant le PREMIER rendu : `autoFocus` déplace le focus avant tout effet.
   const opener = useRef(document.activeElement as HTMLElement | null);
 
   useBackLayer(onClose);
+  useClosingEffect(overlay);
 
   useEffect(() => {
     const previous = opener.current;
@@ -62,6 +65,7 @@ export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, child
   // `fixed`, et la feuille s'arrêterait au-dessus de la barre de navigation.
   return createPortal(
     <div
+      ref={overlay}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-8"
       onClick={onClose}
     >

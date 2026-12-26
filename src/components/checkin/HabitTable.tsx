@@ -149,6 +149,7 @@ function DayCell({ habit, day }: { habit: Habit; day: HabitMeta['week'][number] 
           }}
         />
       )}
+      {day.state === 'done' && <Icon name="check" size={16} stroke={3} className="text-on-color" />}
       {day.state === 'frozen' && <Icon name="snowflake" size={14} stroke={2} className="relative" />}
     </span>
   );

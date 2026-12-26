@@ -25,14 +25,18 @@ function setInput(el: HTMLElement, value: string) {
 afterEach(cleanup);
 
 describe('OnboardingScreen', () => {
-  it('le bouton reste désactivé tant que le prénom est invalide', () => {
-    render(<OnboardingScreen onDone={vi.fn()} />);
+  it('dit ce qui manque au clic, sans jamais griser le bouton', async () => {
+    const onDone = vi.fn();
+    render(<OnboardingScreen onDone={onDone} />);
     const submit = screen.getByText('C\'est parti');
-    expect(submit).toHaveProperty('disabled', true);
+    await act(async () => submit.click());
+    expect(screen.getByRole('alert').textContent).toBe('Écris ton prénom pour commencer.');
+    expect(document.activeElement).toBe(screen.getByLabelText('Ton prénom'));
 
-    setInput(screen.getByPlaceholderText('ex. Alex'), 'Al3x'); // chiffre interdit
-    expect(submit).toHaveProperty('disabled', true);
-    expect(screen.getByText('Lettres uniquement (tirets et apostrophes acceptés).')).toBeTruthy();
+    setInput(screen.getByLabelText('Ton prénom'), 'Al3x'); // chiffre interdit
+    expect(screen.getByRole('alert').textContent).toBe('Lettres uniquement (tirets et apostrophes acceptés).');
+    await act(async () => submit.click());
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it('le prénom suffit pour commencer', async () => {
@@ -42,8 +46,6 @@ describe('OnboardingScreen', () => {
     setInput(screen.getByPlaceholderText('ex. Alex'), '  Alex  ');
 
     const submit = screen.getByText('C\'est parti');
-    expect(submit).toHaveProperty('disabled', false);
-
     await act(async () => {
       submit.click();
     });

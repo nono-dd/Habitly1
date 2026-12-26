@@ -11,15 +11,21 @@ import {
   trackingOf,
   unitFor,
 } from '../../lib/tracking.ts';
+import { unitName } from '../../constants/measures.ts';
 import { parseQuantity, MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 import { armTimerSound, playTimerDone } from '../../lib/sound.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { tryBeginTimerStop, endTimerStop } from '../../hooks/useTimerAutoStop.ts';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { confirmSaved } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
+import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { DayChoicePicker, type DayStatus } from './DayChoice.tsx';
 import { Icon } from '../ui/Icon.tsx';
+import { NumberInput } from '../ui/NumberInput.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import {
+  Field,
   HabitTile,
   IconButton,
   ProgressBar,
@@ -133,8 +139,18 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   }, [reached]);
   // Bornée par lib/validation. Corriger accepte 0 : « finalement, rien fait ».
   const amountNum = parseQuantity(amount, { allowZero: correcting });
-  const amountValid = amountNum !== null;
+  const form = useFormCheck({
+    'saisie-quantite':
+      amount.trim() === ''
+        ? 'Écris un nombre.'
+        : amountNum === null &&
+          `Indique un nombre ${correcting ? 'entre 0 et' : 'plus grand que 0, jusqu’à'} ${formatNumber(MAX_QUANTITY_VALUE)}.`,
+  });
   const currentValue = todayLog?.value ?? 0;
+  /** Ce que le champ contient à l'ouverture de la correction. */
+  const totalText = currentValue > 0 ? String(currentValue).replace('.', ',') : '';
+  // Un nombre tapé mais pas ajouté ne compte pas : le dire avant de le perdre.
+  useUnsavedGuard(amount.trim() !== (correcting ? totalText : ''));
   /* `todayLog` est recalculé à chaque rendu depuis la requête live des logs
      (contrairement à `habit`, instantané figé — cf. plus haut) : cocher une
      étape se reflète donc ici sans état local optimiste. */
@@ -150,19 +166,23 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
 
   /** La fermeture différée de fin de chrono peut suivre une fermeture à la main. */
   const closed = useRef(false);
-  /** Fermer enregistre la note : rien, ici, ne prévient qu'elle attendrait un bouton. */
+  /** Fermer enregistre la note : dans cette feuille, chaque geste compte aussitôt. */
   function close() {
     if (closed.current) return;
     closed.current = true;
-    if (canWriteNote && noteToSave !== undefined) void actions.setNote(noteToSave);
+    if (canWriteNote && noteToSave !== undefined) {
+      void Promise.resolve(actions.setNote(noteToSave)).then(() =>
+        confirmSaved(noteToSave ? 'Note enregistrée.' : 'Note effacée.'),
+      );
+    }
     onClose();
   }
+  const closeSafely = () => leave(close);
   const closeRef = useRef(close);
   closeRef.current = close;
 
   async function handleAddManual() {
-    if (amountNum === null) return;
-    await actions.addQuantityValue(amountNum, noteToSave);
+    await actions.addQuantityValue(amountNum!, noteToSave);
     onClose();
   }
 
@@ -173,19 +193,20 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   }
 
   function startCorrection() {
-    setAmount(currentValue > 0 ? String(currentValue).replace('.', ',') : '');
+    setAmount(totalText);
     setCorrecting(true);
+    form.forget();
   }
 
   function cancelCorrection() {
     setAmount('');
     setCorrecting(false);
+    form.forget();
   }
 
   /** La feuille reste ouverte : le nouveau total confirme la correction. */
   async function handleCorrect() {
-    if (amountNum === null) return;
-    await actions.setQuantityValue(amountNum, noteToSave);
+    await actions.setQuantityValue(amountNum!, noteToSave);
     cancelCorrection();
   }
 
@@ -223,19 +244,13 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
     onClose();
   }
 
-  async function handleSaveNoteOnly() {
-    await actions.setNote(note.trim());
-    onClose();
-  }
-
   const isTimer = tracking.type === 'QUANTITY' && tracking.inputMode === 'timer';
   /* Le chrono ne vaut que pour aujourd'hui : un jour passé se saisit en minutes. */
   const showTimer = isTimer && isToday;
   const target = targetOf(tracking, todayLog);
-  const canSaveNote = tracking.type !== 'QUANTITY' || noteChanged;
 
   return (
-    <Sheet labelledBy="saisie-titre" onClose={close}>
+    <Sheet labelledBy="saisie-titre" onClose={closeSafely}>
       <div className="mb-5 flex items-center gap-3">
         <HabitTile habit={habit} />
         <div className="min-w-0 flex-1">
@@ -244,7 +259,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
           </h2>
           <div className="mt-0.5 text-sm text-muted first-letter:uppercase">{dayLabel}</div>
         </div>
-        <IconButton icon="x" label="Fermer" onClick={close} />
+        <IconButton icon="x" label="Fermer" onClick={closeSafely} />
       </div>
 
       {tracking.type === 'CHECKLIST' && (
@@ -359,32 +374,35 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
 
           {(!showTimer || correcting) && (
             <form
-              className="mt-2 flex gap-2"
+              noValidate
+              className="mt-4"
               onSubmit={(e) => {
                 e.preventDefault();
-                void (correcting ? handleCorrect() : handleAddManual());
+                void form.submit(correcting ? handleCorrect : handleAddManual);
               }}
             >
-              <input
-                key={correcting ? 'corriger' : 'ajouter'}
-                autoFocus={correcting}
-                onFocus={(e) => e.currentTarget.select()}
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder={`${correcting ? 'Nouveau total' : 'Ajouter'} (${tracking.unit})`}
-                aria-label={`${correcting ? 'Nouveau total' : 'Quantité à ajouter'} (${tracking.unit})`}
-                className={`${inputClass} flex-1`}
-              />
-              <button type="submit" disabled={!amountValid} className={primaryButton}>
-                {correcting ? 'Corriger' : 'Ajouter'}
-              </button>
+              <Field
+                label={correcting ? 'Nouveau total' : 'Autre quantité'}
+                htmlFor="saisie-quantite"
+                error={form.error('saisie-quantite')}
+              >
+                <div className="flex gap-2">
+                  <NumberInput
+                    {...form.field('saisie-quantite')}
+                    key={correcting ? 'corriger' : 'ajouter'}
+                    autoFocus={correcting}
+                    onFocus={(e) => e.currentTarget.select()}
+                    value={amount}
+                    onChange={setAmount}
+                    unit={unitName(tracking.unit)}
+                    className="flex-1"
+                  />
+                  <button type="submit" className={primaryButton}>
+                    {correcting ? 'Corriger' : 'Ajouter'}
+                  </button>
+                </div>
+              </Field>
             </form>
-          )}
-          {amount.trim() !== '' && !amountValid && (
-            <p className="mt-2 text-sm text-danger">
-              Nombre entre 0 et {MAX_QUANTITY_VALUE.toLocaleString('fr-FR')} attendu.
-            </p>
           )}
 
           {!running && !paused && !finished && (correcting || currentValue > 0 || showTimer) && (
@@ -405,21 +423,19 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
       {day && <DayChoicePicker habit={habit} day={day} />}
 
       {canWriteNote && (
-        <textarea
-          value={note}
-          onChange={(e) => setNoteText(e.target.value)}
-          placeholder="Ajouter une note (optionnel)"
-          aria-label="Note du jour"
-          rows={2}
-          className={`${inputClass} resize-none`}
-        />
-      )}
-      {/* Une quantité emporte la note avec elle ; ce bouton ne sert alors qu'à
-          une note modifiée après coup. */}
-      {canWriteNote && canSaveNote && (
-        <button onClick={() => void handleSaveNoteOnly()} className={`${primaryButton} mt-3 w-full`}>
-          Enregistrer la note
-        </button>
+        <Field label="Note du jour" optional htmlFor="saisie-note">
+          <textarea
+            id="saisie-note"
+            aria-describedby="saisie-note-aide"
+            value={note}
+            onChange={(e) => setNoteText(e.target.value)}
+            rows={2}
+            className={`${inputClass} resize-none`}
+          />
+          <p id="saisie-note-aide" className="mt-1 text-sm text-muted">
+            Elle s’enregistre quand tu fermes.
+          </p>
+        </Field>
       )}
     </Sheet>
   );

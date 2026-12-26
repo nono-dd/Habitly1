@@ -23,6 +23,7 @@ import {
   togglePrivateChecklistItem,
 } from '../../hooks/usePrivateHabitLogs.ts';
 import { useVault } from '../../hooks/useVault.tsx';
+import { confirmSaved, showNotice } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { useBackLayer } from '../../hooks/useBackButton.ts';
 import { leave } from '../../hooks/useUnsavedGuard.ts';
@@ -43,6 +44,7 @@ import {
   secondaryButton,
 } from '../ui/kit.tsx';
 import { Spinner } from '../ui/Spinner.tsx';
+import { Waiting } from '../ui/Waiting.tsx';
 import { HabitForm } from '../habits/HabitForm.tsx';
 import { PaintedRow } from '../habits/HabitRow.tsx';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
@@ -93,13 +95,21 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
     if (!key) return;
     if (editing) await updatePrivateHabit(key, editing.id, draft);
     else await createPrivateHabit(key, draft);
+    // Sans le nom : ce message peut rester affiché une fois sorti d'ici.
+    confirmSaved(editing ? 'Modifications enregistrées.' : 'Habitude ajoutée.');
     setShowForm(false);
     setEditing(null);
   }
 
   async function handleArchive() {
     if (!editing) return;
-    await archivePrivateHabit(editing.id);
+    const { id } = editing;
+    await archivePrivateHabit(id);
+    showNotice({
+      message: 'Habitude archivée. Son historique est gardé.',
+      action: { label: 'Annuler', run: () => unarchivePrivateHabit(id) },
+      seconds: 10,
+    });
     setShowForm(false);
     setEditing(null);
   }
@@ -137,7 +147,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
       {view === 'habits' ? (
         <div className={`${pageWidth} flex flex-col gap-2 pb-8 pt-4`}>
           {habits === undefined ? (
-            <p className="py-10 text-center text-base text-muted">Chargement…</p>
+            <Waiting />
           ) : habits.length === 0 ? (
             <EmptyState>Aucune habitude ici pour l'instant.</EmptyState>
           ) : (

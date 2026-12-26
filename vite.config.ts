@@ -11,7 +11,9 @@ import { VitePWA } from 'vite-plugin-pwa';
 // (5173/4173) pour permettre plusieurs instances en parallèle.
 const envPort = Number(process.env.PORT) || undefined;
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // Chaque mode réécrit ce cache : partagé, la démonstration casserait un `npm run dev` ouvert.
+  ...(mode === 'demo' ? { cacheDir: 'node_modules/.vite-demo' } : {}),
   server: { port: envPort },
   preview: { port: envPort },
   test: {
@@ -67,4 +69,4 @@ export default defineConfig({
       },
     }),
   ],
-});
+}));

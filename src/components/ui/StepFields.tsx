@@ -1,5 +1,7 @@
+import { flushSync } from 'react-dom';
 import type { ChecklistItem } from '../../db/types.ts';
 import { HABIT_NAME_MAX_LENGTH } from '../../lib/validation.ts';
+import { focusField } from './a11y.ts';
 import { Icon } from './Icon.tsx';
 import { inputClass, secondaryButton } from './kit.tsx';
 
@@ -16,10 +18,24 @@ export function StepFields({
   /** Le champ n° 1 a pour id `<idPrefix>-1` : c'est lui qu'on vise en cas d'oubli. */
   idPrefix: string;
 }) {
+  /** Entrée passe à l'étape suivante, au besoin en l'ajoutant ; sur une ligne vide, elle
+   *  laisse le formulaire se valider. */
+  function handleEnter(e: React.KeyboardEvent, index: number) {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || !items[index]?.label.trim()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (index === items.length - 1) flushSync(onAdd);
+    focusField(`${idPrefix}-${index + 2}`);
+  }
+
   return (
     <>
       {items.map((item, index) => (
         <div key={item.id} className="flex items-center gap-2">
+          <label htmlFor={`${idPrefix}-${index + 1}`} className="w-5 shrink-0 text-center text-sm font-semibold text-muted">
+            <span className="sr-only">Étape </span>
+            {index + 1}
+          </label>
           <input
             id={`${idPrefix}-${index + 1}`}
             value={item.label}
@@ -27,8 +43,7 @@ export function StepFields({
             onChange={(e) =>
               onChange(items.map((it) => (it.id === item.id ? { ...it, label: e.target.value } : it)))
             }
-            placeholder={`Étape ${index + 1}`}
-            aria-label={`Étape ${index + 1}`}
+            onKeyDown={(e) => handleEnter(e, index)}
             className={`${inputClass} flex-1`}
           />
           <button

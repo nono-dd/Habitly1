@@ -73,9 +73,9 @@ describe('SettingsScreen — profil', () => {
     setInput(screen.getByLabelText('Prénom'), 'Al3x');
 
     expect(ecrire.saveProfile).not.toHaveBeenCalled();
-    expect(
-      screen.getByText('Prénom requis, lettres uniquement : une saisie invalide n\'est pas enregistrée.'),
-    ).toBeTruthy();
+    // Sous SON champ, et relié à lui.
+    expect(screen.getByRole('alert').id).toBe('profil-prenom-erreur');
+    expect(screen.getByLabelText('Prénom').getAttribute('aria-describedby')).toBe('profil-prenom-erreur');
   });
 
   it.each([
@@ -85,10 +85,10 @@ describe('SettingsScreen — profil', () => {
     afficher();
     setInput(screen.getByLabelText('Prénom'), 'Alex');
     ecrire.saveProfile.mockClear();
-    setInput(screen.getByLabelText('Date de naissance (facultative)'), date);
+    setInput(screen.getByLabelText('Date de naissance (facultatif)'), date);
 
     expect(ecrire.saveProfile).not.toHaveBeenCalled();
-    expect(screen.getByText(/120 ans maximum/)).toBeTruthy();
+    expect(screen.getByText(/120 ans au plus/)).toBeTruthy();
   });
 
   it('enregistre le profil nettoyé ; le nom est facultatif', async () => {
@@ -96,7 +96,7 @@ describe('SettingsScreen — profil', () => {
     setInput(screen.getByLabelText('Prénom'), '  Alex  ');
     expect(ecrire.saveProfile).toHaveBeenLastCalledWith({ firstName: 'Alex', lastName: '' });
 
-    setInput(screen.getByLabelText('Nom'), 'Durand');
+    setInput(screen.getByLabelText('Nom (facultatif)'), 'Durand');
     expect(ecrire.saveProfile).toHaveBeenLastCalledWith({ firstName: 'Alex', lastName: 'Durand' });
   });
 });

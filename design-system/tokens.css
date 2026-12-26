@@ -70,6 +70,8 @@
   --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   --animate-pop: pop 0.18s cubic-bezier(0.2, 0, 0, 1);
   --animate-sheet: sheet 0.24s cubic-bezier(0.2, 0, 0, 1) both;
+  /* Un « Chargement… » ne paraît qu'après une seconde (cf. ui/Waiting). */
+  --animate-wait: wait 0.2s 1s both;
 }
 
 /* Toutes neutralisées sous `prefers-reduced-motion` (cf. base.css). */
@@ -90,6 +92,12 @@
   100% {
     transform: none;
     opacity: 1;
+  }
+}
+
+@keyframes wait {
+  0% {
+    opacity: 0;
   }
 }
 

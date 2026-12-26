@@ -7,6 +7,7 @@ import { useEarnedBadges } from '../../hooks/useBadges.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { buildActivityFeed, type ActivityItem } from '../../lib/activity.ts';
 import { dayKey } from '../../lib/frequency.ts';
+import { Waiting } from '../ui/Waiting.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { PageHeader, Segmented, pageWidth, secondaryButton } from '../ui/kit.tsx';
 
@@ -80,7 +81,7 @@ export function ActivityScreen() {
 
       <div className={`${pageWidth} pb-8 pt-5 md:pt-6`}>
         {!groups ? (
-          <p className="py-10 text-center text-base text-muted">Chargement…</p>
+          <Waiting />
         ) : groups.length === 0 ? (
           <p className="py-16 text-center text-base text-muted">
             {filter === 'badge'

@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import type { Challenge, Habit, HabitLog } from '../../db/types.ts';
-import { useAllChallenges, createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
-import { useActiveHabits, useAllHabits } from '../../hooks/useHabits.ts';
+import { createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
+import { useActiveHabits } from '../../hooks/useHabits.ts';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { confirmSaved } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import {
@@ -13,15 +15,18 @@ import {
   type ChallengeStatus,
 } from '../../lib/challenges.ts';
 import { plural } from '../../lib/tracking.ts';
+import { parseQuantity } from '../../lib/validation.ts';
+import { HabitPicker } from '../ui/HabitPicker.tsx';
 import { Icon } from '../ui/Icon.tsx';
+import { NumberInput } from '../ui/NumberInput.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import {
   Field,
   HabitTile,
   IconButton,
   ProgressBar,
+  SheetActions,
   inputClass,
-  primaryButton,
   secondaryButton,
 } from '../ui/kit.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
@@ -44,6 +49,9 @@ const STATUS_LABEL: Record<ChallengeStatus, string> = {
 };
 
 interface ChallengeSectionProps {
+  challenges: Challenge[];
+  /** Toutes, archivées comprises : un défi survit à l'archivage. */
+  habits: Habit[];
   /** Logs groupés par habitude, fournis par `GoalsScreen`. Cette section vit
    *  toujours DANS cet écran, qui lit déjà tous les logs : les relire ici ferait
    *  deux abonnements à la table entière, donc deux relectures complètes de
@@ -51,17 +59,13 @@ interface ChallengeSectionProps {
   logsByHabit: Map<string, HabitLog[]>;
 }
 
-export function ChallengeSection({ logsByHabit }: ChallengeSectionProps) {
-  const challenges = useAllChallenges();
-  const allHabits = useAllHabits();
+export function ChallengeSection({ challenges, habits, logsByHabit }: ChallengeSectionProps) {
   const today = useToday();
   const [formOpen, setFormOpen] = useState(false);
 
-  const habitsById = useMemo(() => new Map((allHabits ?? []).map((h) => [h.id, h])), [allHabits]);
+  const habitsById = useMemo(() => new Map(habits.map((h) => [h.id, h])), [habits]);
 
-  const sorted = useMemo(() => sortChallenges(challenges ?? [], today), [challenges, today]);
-
-  if (challenges === undefined) return null;
+  const sorted = useMemo(() => sortChallenges(challenges, today), [challenges, today]);
 
   return (
     <section className="mt-6 flex flex-col gap-3 xl:mt-0">
@@ -144,7 +148,7 @@ function ChallengeCard({
           {progress.done} / {plural(progress.target, 'jour')}
         </span>
         <span className="flex gap-x-3">
-          {progress.status === 'ongoing' && <span>{progress.daysLeft} j {progress.daysLeft < 2 ? 'restant' : 'restants'}</span>}
+          {progress.status === 'ongoing' && <span>{plural(progress.daysLeft, 'jour')} {progress.daysLeft < 2 ? 'restant' : 'restants'}</span>}
           <span className={`font-semibold ${STATUS_CLASS[progress.status]}`}>
             {STATUS_LABEL[progress.status]}
           </span>
@@ -177,100 +181,108 @@ function ChallengeForm({
 }) {
   const habits = useActiveHabits();
   const today = useToday();
+  const thisMonth = currentMonth(today);
   const [habitId, setHabitId] = useState('');
-  const [month, setMonth] = useState(() => currentMonth(today));
-  const [targetDays, setTargetDays] = useState('20');
+  const [month, setMonth] = useState(thisMonth);
+  /** `null` tant que rien n'est tapé : le nombre proposé suit alors l'habitude et le mois. */
+  const [typedDays, setTypedDays] = useState<string | null>(null);
   const [firstMonth] = useState(month);
 
-  useUnsavedGuard(habitId !== '' || month !== firstMonth || targetDays.trim() !== '20');
+  useUnsavedGuard(habitId !== '' || month !== firstMonth || typedDays !== null);
   const close = () => leave(onClose);
 
-  const target = Number(targetDays);
-  const valid = habitId !== '' && /^\d{4}-\d{2}$/.test(month) && Number.isInteger(target) && target >= 1 && target <= 31;
-
+  // Firefox et Safari n'ont pas de sélecteur de mois sur ordinateur : il s'y tape à la main.
+  const monthOk = /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
   const habit = habits?.find((h) => h.id === habitId);
-  const room =
-    habit && /^\d{4}-\d{2}$/.test(month)
-      ? challengeRoom(habit, logsByHabit.get(habitId) ?? [], month, today)
-      : null;
+  // Un mois passé se refuse déjà pour lui-même : pas de second reproche sur les jours.
+  const room = monthOk && month >= thisMonth ? challengeRoom(habit, logsByHabit.get(habitId) ?? [], month, today) : null;
+  const done = room?.done ?? 0;
+  const most = room ? done + room.left : 31;
+  const targetDays = typedDays ?? String(Math.min(Math.max(20, done + 1), most));
+  const target = parseQuantity(targetDays);
 
-  async function handleCreate() {
-    if (!valid) return;
-    await createChallenge({ habitId, month, targetDays: target });
+  const form = useFormCheck({
+    'defi-habitude': !habit && 'Choisis l’habitude à tenir.',
+    'defi-mois': !monthOk
+      ? 'Choisis un mois.'
+      : month < thisMonth && 'Ce mois est passé : choisis le mois en cours ou un mois à venir.',
+    'defi-jours':
+      target === null || !Number.isInteger(target)
+        ? 'Indique un nombre de jours, sans virgule.'
+        : // Le maximum dépend de l'habitude : sans elle, c'est elle qu'on demande.
+          habit !== undefined &&
+          (done === most
+            ? 'Tous les jours de ce mois sont déjà faits : choisis un autre mois.'
+            : target > most
+              ? `${plural(most, 'jour')} au maximum : il n’en reste pas plus ce mois-là.`
+              : target <= done && `Tu en as déjà fait ${done} ce mois-là : vise plus.`),
+  });
+
+  async function save() {
+    await createChallenge({ habitId, month, targetDays: target! });
+    confirmSaved(`Défi lancé : ${plural(target!, 'jour')} de ${habit!.name}.`);
     onClose();
   }
 
   return (
     <Sheet labelledBy="defi-titre" onClose={close}>
-      <h2 id="defi-titre" className="mb-5 text-xl font-extrabold tracking-tight text-ink">
-        Nouveau défi mensuel
-      </h2>
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(save);
+        }}
+      >
+        <h2 id="defi-titre" className="mb-5 text-xl font-extrabold tracking-tight text-ink">
+          Nouveau défi mensuel
+        </h2>
 
-      <div className="flex flex-col gap-5">
-        <Field label="Habitude" htmlFor="challenge-habit">
-          <select
-            id="challenge-habit"
-            value={habitId}
-            onChange={(e) => setHabitId(e.target.value)}
-            className={inputClass}
-          >
-            <option value="">Choisir une habitude…</option>
-            {(habits ?? []).map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <div className="grid grid-cols-[1fr_7rem] gap-3">
-          <Field label="Mois" htmlFor="challenge-month">
-            <input
-              id="challenge-month"
-              type="month"
-              value={month}
-              onChange={(e) => setMonth(e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          <Field label="Jours visés" htmlFor="challenge-days">
-            <input
-              id="challenge-days"
-              inputMode="numeric"
-              value={targetDays}
-              onChange={(e) => setTargetDays(e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-        </div>
-
-        {/* Un défi lancé en cours de mois peut être perdu d'avance : on le dit avant. */}
-        {room && (
-          <p role="status" className="-mt-2 text-sm text-muted">
-            {room.done > 0 && `Déjà ${plural(room.done, 'jour')} ce mois-là. `}
-            {target > room.done + room.left ? (
-              <span className="font-semibold text-danger">
-                {plural(room.done + room.left, 'jour')} au maximum : cette cible n’est plus possible.
-              </span>
-            ) : (
-              `Encore ${plural(room.left, 'jour')} pour le tenir.`
-            )}
+        {habits?.length === 0 ? (
+          <p id="defi-habitude" className="text-base text-muted">
+            Tu n’as pas encore d’habitude à mettre au défi. Crée-la d’abord sur l’accueil.
           </p>
-        )}
-      </div>
+        ) : (
+          <div className="flex flex-col gap-5">
+            <Field label="Habitude" error={form.error('defi-habitude')}>
+              <HabitPicker id="defi-habitude" habits={habits ?? []} value={habitId} onChange={setHabitId} />
+            </Field>
 
-      <div className="mt-6 flex gap-2">
-        <button onClick={close} className={`${secondaryButton} flex-1`}>
-          Annuler
-        </button>
-        <button
-          onClick={() => void handleCreate()}
-          disabled={!valid}
-          className={`${primaryButton} flex-1`}
-        >
-          Lancer le défi
-        </button>
-      </div>
+            <Field label="Mois" htmlFor="defi-mois" error={form.error('defi-mois')}>
+              <input
+                {...form.field('defi-mois')}
+                type="month"
+                min={thisMonth}
+                value={month}
+                onChange={(e) => setMonth(e.target.value)}
+                className={inputClass}
+              />
+            </Field>
+
+            <Field label="Jours visés" htmlFor="defi-jours" error={form.error('defi-jours')}>
+              <NumberInput
+                {...form.field('defi-jours')}
+                inputMode="numeric"
+                value={targetDays}
+                onChange={setTypedDays}
+                unit="jours"
+                steps={{
+                  lower: target !== null && target > done + 1 ? Math.min(target - 1, most) : null,
+                  higher: target === null || target <= done ? Math.min(done + 1, most) : target < most ? target + 1 : null,
+                }}
+              />
+              {/* Un défi lancé en cours de mois peut être perdu d'avance : on le dit avant. */}
+              {habit && room && !form.error('defi-jours') && (
+                <p role="status" className="mt-2 text-sm text-muted">
+                  {done > 0 && `Déjà ${plural(done, 'jour')} ce mois-là. `}
+                  Tu peux en viser {most} au maximum.
+                </p>
+              )}
+            </Field>
+          </div>
+        )}
+
+        <SheetActions label="Lancer le défi" onCancel={close} />
+      </form>
     </Sheet>
   );
 }

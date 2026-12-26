@@ -15,9 +15,12 @@ import {
   restoreMilestone,
 } from '../../hooks/useMilestones.ts';
 import { useMeasurementsForGoal } from '../../hooks/useMeasurements.ts';
-import { showNotice, useUndoDelete } from '../../hooks/useNotice.ts';
+import { changeGoalStatus } from '../../hooks/goalStatus.ts';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { useUndoDelete } from '../../hooks/useNotice.ts';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { useReviewsForGoal } from '../../hooks/useGoalReviews.ts';
-import { useGoal, setGoalStatus } from '../../hooks/useGoals.ts';
+import { useGoal } from '../../hooks/useGoals.ts';
 import {
   describeForecast,
   goalFacts,
@@ -30,9 +33,11 @@ import {
 } from '../../lib/goals.ts';
 import { describeRecord, getCurrentStreak, recentRecord, streakUnit } from '../../lib/streaks.ts';
 import { formatNumber, formatPct, plural, unitFor } from '../../lib/tracking.ts';
+import { HABIT_NAME_MAX_LENGTH } from '../../lib/validation.ts';
 import { Icon } from '../ui/Icon.tsx';
 import {
   BackHeader,
+  Field,
   HabitTile,
   IconButton,
   ProgressBar,
@@ -52,12 +57,6 @@ interface GoalDetailScreenProps {
 
 const PRIORITY_LABEL: Record<GoalPriority, string> = { low: 'basse', medium: 'moyenne', high: 'haute' };
 const STATUS_LABEL: Record<GoalStatus, string> = { active: 'Actif', completed: 'Terminé', abandoned: 'Abandonné' };
-
-const STATUS_NOTICE: Record<GoalStatus, string> = {
-  active: 'Objectif rouvert',
-  completed: 'Objectif terminé',
-  abandoned: 'Objectif abandonné',
-};
 
 const longDate = (day: string) => format(parseISO(day), 'do MMMM yyyy', { locale: fr });
 
@@ -97,17 +96,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
   const overdue = remaining < 0 && goal.status === 'active';
   const days = Math.abs(remaining) < 2 ? 'Jour' : 'Jours';
 
-  /** Sans confirmation : le message permet de revenir en arrière, le bouton du bas aussi. */
-  async function changeStatus(status: GoalStatus) {
-    const before = goal.status;
-    await setGoalStatus(goal.id, status);
-    // Le message suit l'utilisateur sur les autres écrans : il dit de quel objectif il parle.
-    showNotice({
-      message: `${STATUS_NOTICE[status]} : ${goal.title}`,
-      action: { label: 'Annuler', run: () => setGoalStatus(goal.id, before) },
-      seconds: 10,
-    });
-  }
+  const changeStatus = (status: GoalStatus) => changeGoalStatus(goal, status);
 
   const streak = linkedHabit ? getCurrentStreak(linkedHabit, habitLogs, today) : 0;
   const record = linkedHabit && streak === 0 ? recentRecord(linkedHabit, habitLogs, today) : null;
@@ -234,7 +223,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
                   </div>
                   <p className="mt-0.5 text-base text-ink">{r.note}</p>
                   {r.newTargetDate && (
-                    <div className="mt-1 text-sm font-semibold text-ink">Nouvelle date cible : {longDate(r.newTargetDate)}</div>
+                    <div className="mt-1 text-sm font-semibold text-ink">Nouvelle échéance : {longDate(r.newTargetDate)}</div>
                   )}
                 </div>
               ))}
@@ -268,6 +257,7 @@ export function GoalDetailScreen({ goal: goalProp, onBack, onEdit }: GoalDetailS
       {reviewOpen && (
         <GoalReviewSheet
           goalId={goal.id}
+          startDate={goal.startDate}
           currentTargetDate={goal.targetDate}
           state={`${formatPct(pct)}${facts ? ` : ${facts}` : ''}`}
           remaining={
@@ -309,7 +299,8 @@ function QuantitativeChart({
           <p className="text-sm text-muted">Aucun relevé pour l’instant.</p>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data} margin={chartMargin}>
+            {/* La cible est souvent tout en haut, et son nom s'écrit au-dessus de sa ligne. */}
+            <LineChart data={data} margin={{ ...chartMargin, top: 22 }}>
               <CartesianGrid stroke="var(--color-line)" vertical={false} />
               <XAxis
                 dataKey="time"
@@ -344,7 +335,7 @@ function QuantitativeChart({
                   ...tick,
                 }}
               />
-              <Line type="monotone" dataKey="value" stroke="var(--color-ink)" strokeWidth={3} dot={{ r: 3 }} />
+              <Line isAnimationActive={false} type="monotone" dataKey="value" stroke="var(--color-ink)" strokeWidth={3} dot={{ r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -383,7 +374,7 @@ function QualitativeChart({
                 tickLine={false}
               />
               <YAxis domain={[0, 100]} tickFormatter={formatPct} tick={tick} axisLine={false} tickLine={false} width="auto" />
-              <Line type="monotone" dataKey="pct" connectNulls stroke={habit.color} strokeWidth={3} dot={{ r: 3, fill: habit.color }} />
+              <Line isAnimationActive={false} type="monotone" dataKey="pct" connectNulls stroke={habit.color} strokeWidth={3} dot={{ r: 3, fill: habit.color }} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -394,12 +385,13 @@ function QualitativeChart({
 
 function MilestonesSection({ goalId, milestones }: { goalId: string; milestones: Milestone[] }) {
   const [title, setTitle] = useState('');
+  const form = useFormCheck({ 'nouvelle-etape': !title.trim() && 'Écris l’étape à ajouter.' });
+  useUnsavedGuard(title.trim() !== '');
   const remove = useUndoDelete(deleteMilestone, restoreMilestone, (n) =>
     n > 1 ? `${n} étapes supprimées.` : 'Étape supprimée.',
   );
 
   async function handleAdd() {
-    if (!title.trim()) return;
     await addMilestone(goalId, title.trim());
     setTitle('');
   }
@@ -459,24 +451,28 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
           ))}
         </div>
       )}
-      <div className="flex gap-2">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Nouvelle étape"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void handleAdd();
-          }}
-          className={`${inputClass} flex-1`}
-        />
-        <button
-          onClick={() => void handleAdd()}
-          disabled={!title.trim()}
-          className={`${primaryButton} shrink-0`}
-        >
-          Ajouter
-        </button>
-      </div>
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(handleAdd);
+        }}
+      >
+        <Field label="Nouvelle étape" htmlFor="nouvelle-etape" error={form.error('nouvelle-etape')}>
+          <div className="flex gap-2">
+            <input
+              {...form.field('nouvelle-etape')}
+              value={title}
+              maxLength={HABIT_NAME_MAX_LENGTH}
+              onChange={(e) => setTitle(e.target.value)}
+              className={`${inputClass} flex-1`}
+            />
+            <button type="submit" className={`${primaryButton} shrink-0`}>
+              Ajouter
+            </button>
+          </div>
+        </Field>
+      </form>
     </div>
   );
 }

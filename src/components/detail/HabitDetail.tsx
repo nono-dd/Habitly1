@@ -1,7 +1,7 @@
-import { useMemo, useRef, useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import type { Habit } from '../../db/types.ts';
+import type { Habit, HabitLog } from '../../db/types.ts';
 import {
   useLogsOfHabit,
   addQuantityValue,
@@ -10,6 +10,7 @@ import {
   toggleChecklistItem,
 } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
+import { DESKTOP, useMediaQuery } from '../../hooks/useMediaQuery.ts';
 import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
 import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
 import {
@@ -27,35 +28,64 @@ import { describeWeek, getHabitStats, recentRecord } from '../../lib/streaks.ts'
 import { formatProgress, progressPct, trackingOf, logsByDate } from '../../lib/tracking.ts';
 import { describeFrequency, dayKey } from '../../lib/frequency.ts';
 import { buildYearHeatmap } from '../../lib/heatmap.ts';
-import { tint, cellStyle, INTENSITY_ALPHA } from '../../lib/color.ts';
-import { DAY_STATE_LABELS, dayStates } from '../../lib/dayState.ts';
+import { tint, INTENSITY_ALPHA } from '../../lib/color.ts';
+import { dayStates } from '../../lib/dayState.ts';
 import { pauseOn } from '../../lib/pauses.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { Waiting } from '../ui/Waiting.tsx';
 import { IconButton, clickableCard, pageWidth, secondaryButton } from '../ui/kit.tsx';
 import { DayLegend } from '../habits/DayLegend.tsx';
 import { PauseSheet } from '../habits/PauseSheet.tsx';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
+import { HeatGrid } from './HeatGrid.tsx';
+
+const YEAR_WEEKS = 53;
+/** Six mois, en grandes cases : ce qu'on vient corriger au téléphone est récent. */
+const RECENT_WEEKS = 26;
 
 interface HabitDetailProps {
   habit: Habit;
+  /** Historique déjà lu par l'écran d'où l'on vient : la fiche s'ouvre complète, sans
+   *  attendre la base. Celle-ci prend le relais dès qu'elle répond. */
+  knownLogs?: HabitLog[] | undefined;
   onBack: () => void;
   onEdit: (habit: Habit) => void;
 }
 
-/** Écran Détail (Phase 2) : séries, complétions, heatmap 12 mois, valeur/note du jour. */
-export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps) {
+/** Même historique, relu : inutile de redessiner toute la fiche. */
+function sameLogs(a: HabitLog[], b: HabitLog[]): boolean {
+  if (a.length !== b.length) return false;
+  const known = new Map(b.map((log) => [log.id, JSON.stringify(log)]));
+  return a.every((log) => known.get(log.id) === JSON.stringify(log));
+}
+
+/** Écran Détail (Phase 2) : séries, complétions, grille des jours, valeur/note du jour. */
+export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit }: HabitDetailProps) {
   // `opened` date de l'ouverture : une pause posée ici ne s'y verrait pas.
-  const habit = useHabit(opened.id) ?? opened;
+  const live = useHabit(opened.id);
+  // Relue à l'identique, on garde l'objet reçu : un autre ferait tout recalculer pour rien.
+  const habit = useMemo(
+    () => (live && JSON.stringify(live) !== JSON.stringify(opened) ? live : opened),
+    [live, opened],
+  );
   /* Une seule habitude est affichée : la lire par l'index `habitId` plutôt que de
      relire toute la table pour en jeter le reste. `useLiveQuery` rejoue sa
      requête à chaque écriture, donc chaque tap sur la grille payait l'historique
      de TOUTES les habitudes (mesuré : 50,9 ms contre 26,5 à 3 600 logs, et
      l'écart grandit avec le nombre d'habitudes). */
-  const dbLogs = useLogsOfHabit(habit.id);
+  const readLogs = useLogsOfHabit(habit.id);
+  const sameAsKnown = useMemo(
+    () => readLogs !== undefined && knownLogs !== undefined && sameLogs(readLogs, knownLogs),
+    [readLogs, knownLogs],
+  );
+  const dbLogs = readLogs === undefined || sameAsKnown ? knownLogs : readLogs;
   /** Jour ciblé par la saisie rapide (yyyy-MM-dd), `null` = fermée. Aujourd'hui
    *  via le bouton « + », n'importe quel jour passé via un tap sur la heatmap. */
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   const [choosingPause, setChoosingPause] = useState(false);
+  const desktop = useMediaQuery(DESKTOP);
+  const [wholeYear, setWholeYear] = useState(false);
+  const shownWeeks = desktop || wholeYear ? YEAR_WEEKS : RECENT_WEEKS;
   const tracking = trackingOf(habit);
   const today = useToday();
   const todayKey = dayKey(today);
@@ -68,7 +98,7 @@ export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps)
     [dbLogs, checkins.pending, today],
   );
 
-  const { logs, stats, record, weekLabel, heatmap, todayLog } = useMemo(() => {
+  const { logs, stats, record, weekLabel, todayLog } = useMemo(() => {
     // Plus de filtre par habitude : la requête ne rapporte que celle-ci.
     const logs = allLogs ?? [];
     const stats = getHabitStats(habit, logs, today);
@@ -77,10 +107,13 @@ export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps)
       stats,
       record: stats.current === 0 ? recentRecord(habit, logs, today) : null,
       weekLabel: describeWeek(habit, logsByDate(logs), today, today),
-      heatmap: buildYearHeatmap(habit, logs, today, 53, stats.frozenDays),
       todayLog: logs.find((l) => l.date === todayKey),
     };
   }, [allLogs, habit, today, todayKey]);
+  const heatmap = useMemo(
+    () => buildYearHeatmap(habit, logs, today, shownWeeks, stats.frozenDays),
+    [habit, logs, today, shownWeeks, stats],
+  );
 
   const pause = pauseOn(habit, todayKey);
   const states = useMemo(
@@ -99,13 +132,6 @@ export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps)
       setSheetFor(date);
     }
   }
-
-  // La heatmap défile par défaut sur la période la plus récente (à droite).
-  const heatScroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = heatScroll.current;
-    if (el) el.scrollLeft = el.scrollWidth;
-  }, [heatmap]);
 
   return (
     <div>
@@ -137,7 +163,8 @@ export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps)
               </div>
             </div>
           </div>
-          <div className="mt-7 flex items-end gap-4 sm:gap-6 md:mt-0 md:shrink-0 md:gap-9">
+          {/* La place est gardée : un zéro d'attente passerait pour une série perdue. */}
+          <div className={`${allLogs ? '' : 'invisible'} mt-7 flex items-end gap-4 sm:gap-6 md:mt-0 md:shrink-0 md:gap-9`}>
             {/* Au lendemain d'un oubli, ce qui a été tenu plutôt qu'un zéro géant. */}
             {record ? (
               <Stat
@@ -155,6 +182,7 @@ export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps)
         </div>
       </div>
 
+      {!allLogs ? <Waiting /> : (
       <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-4 md:grid md:grid-cols-2 md:gap-4 md:pt-6 xl:grid-cols-3`}>
         {checkins.error && (
           <p role="alert" className="rounded-card bg-surface px-4 py-3 text-sm text-danger md:col-span-full">
@@ -228,8 +256,10 @@ export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps)
 
         {/* L'année, en pleine largeur : sur grand écran elle passe en premier. */}
         <div className="min-w-0 rounded-card bg-surface p-4 sm:p-5 md:order-first md:col-span-full xl:p-6">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-extrabold tracking-tight text-ink">12 derniers mois</h2>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <h2 className="text-lg font-extrabold tracking-tight text-ink">
+              {shownWeeks === YEAR_WEEKS ? '12 derniers mois' : '6 derniers mois'}
+            </h2>
             {/* « Fait / pas fait » n'a pas de degré : l'échelle n'y dirait rien. */}
             {tracking.type === 'QUANTITY' && (
               <div className="flex items-center gap-1 text-xs text-muted">
@@ -246,58 +276,21 @@ export function HabitDetail({ habit: opened, onBack, onEdit }: HabitDetailProps)
             )}
           </div>
 
-          <div ref={heatScroll} className="scrollarea overflow-x-auto">
-            {/* Colonnes d'égale largeur, 16 px au moins : la grille défile au téléphone
-                et s'étire jusqu'aux bords dès qu'elle a la place. */}
-            <div className="min-w-[1007px] xl:min-w-0">
-              <div className="relative mb-1.5 h-4">
-                {heatmap.months.map((m) => (
-                  <span
-                    key={m.key}
-                    className="absolute text-2xs text-muted"
-                    style={{ left: `${(m.week / heatmap.weeks.length) * 100}%` }}
-                  >
-                    {m.label}
-                  </span>
-                ))}
-              </div>
-              <div className="flex">
-                {heatmap.weeks.map((wk) => (
-                  <div key={wk.key} className="flex min-w-0 flex-1 flex-col gap-[3px] pr-[3px]">
-                    {wk.days.map((cell) =>
-                      cell.state === 'future' ? (
-                        <span
-                          key={cell.key}
-                          className="aspect-square w-full rounded-mark"
-                        />
-                      ) : (
-                        <button
-                          key={cell.key}
-                          onClick={() => handleCellTap(cell.date)}
-                          aria-label={`${cell.state === 'done' ? 'Modifier' : 'Compléter'} le ${format(
-                            parseISO(cell.date),
-                            'd MMMM yyyy',
-                            { locale: fr },
-                          )} : ${DAY_STATE_LABELS[cell.state]}`}
-                          title={`${format(parseISO(cell.date), 'EEE d MMM yyyy', { locale: fr })} : ${DAY_STATE_LABELS[cell.state]}`}
-                          className="aspect-square w-full rounded-mark hover:outline-2 hover:outline-ink"
-                          style={cellStyle(habit, cell)}
-                        />
-                      ),
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+          <HeatGrid habit={habit} heatmap={heatmap} todayKey={todayKey} onPick={handleCellTap} />
           <div className="mt-4 flex flex-col gap-3">
             <DayLegend habit={habit} states={states} />
             <p className="text-sm text-muted">
               Choisis un jour pour corriger un oubli ou le passer : la série se recalcule aussitôt.
             </p>
+            {!desktop && (
+              <button onClick={() => setWholeYear(!wholeYear)} className={`${secondaryButton} sm:self-start`}>
+                {wholeYear ? 'Revenir à 6 mois' : 'Voir les 12 derniers mois'}
+              </button>
+            )}
           </div>
         </div>
       </div>
+      )}
 
       {sheetFor && (
         <QuickEntrySheet

@@ -20,6 +20,8 @@ const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 vi.mock('../../lib/sound.ts', () => ({ armTimerSound: vi.fn(), playTimerDone: vi.fn() }));
 
+import { LeaveDialog } from '../ui/LeaveDialog.tsx';
+import { NoticeBar } from '../ui/NoticeBar.tsx';
 import { QuickEntrySheet, type QuickEntrySheetActions } from './QuickEntrySheet.tsx';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
@@ -49,6 +51,8 @@ function actions(): QuickEntrySheetActions {
   };
 }
 
+const NOTE = 'Note du jour (facultatif)';
+
 function setInput(el: HTMLElement, value: string) {
   const proto = el instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement : window.HTMLInputElement;
   const nativeSetter = Object.getOwnPropertyDescriptor(proto.prototype, 'value')!.set!;
@@ -68,32 +72,49 @@ afterEach(() => {
 });
 
 describe('QuickEntrySheet — BOOLEAN', () => {
-  it('enregistre la note et ferme', async () => {
+  it('la note n’attend aucun bouton : fermer l’enregistre et le confirme', async () => {
     const a = actions();
     const fait = { id: 'l', habitId: 'h1', date: '2026-08-12', createdAt: '2026-08-12T08:00:00.000Z' };
-    render(<QuickEntrySheet habit={habit()} todayLog={fait} actions={a} onClose={vi.fn()} />);
+    render(<><QuickEntrySheet habit={habit()} todayLog={fait} actions={a} onClose={vi.fn()} /><NoticeBar /></>);
 
-    setInput(screen.getByPlaceholderText('Ajouter une note (optionnel)'), '  Bien concentré  ');
-    await act(async () => {
-      screen.getByText('Enregistrer la note').click();
-    });
+    setInput(screen.getByLabelText(NOTE), '  Bien concentré  ');
+    await act(async () => screen.getByLabelText('Fermer').click());
 
     expect(a.setNote).toHaveBeenCalledWith('Bien concentré');
+    expect(screen.getByText('Note enregistrée.')).toBeTruthy();
   });
 
   it('ne propose pas de note un jour non fait : elle ne s’enregistrerait nulle part', () => {
     render(<QuickEntrySheet habit={habit()} todayLog={undefined} actions={actions()} onClose={vi.fn()} />);
-    expect(screen.queryByLabelText('Note du jour')).toBeNull();
+    expect(screen.queryByLabelText(NOTE)).toBeNull();
   });
 });
 
 describe('QuickEntrySheet — QUANTITY manuelle', () => {
   const quantityHabit = habit({ tracking: { type: 'QUANTITY', unit: 'L', target: 2, inputMode: 'manual' } });
 
-  it('bloque l’ajout tant que la valeur n’est pas un nombre valide', () => {
-    render(<QuickEntrySheet habit={quantityHabit} todayLog={undefined} actions={actions()} onClose={vi.fn()} />);
-    setInput(screen.getByPlaceholderText('Ajouter (L)'), 'abc');
-    expect(screen.getByText('Ajouter')).toHaveProperty('disabled', true);
+  it.each([
+    ['vide', '', 'Écris un nombre.'],
+    ['un mot', 'abc', /^Indique un nombre plus grand que 0/],
+    ['zéro', '0', /^Indique un nombre plus grand que 0/],
+  ])('refuse %s, au clic et sous le champ', async (_nom, saisie, message) => {
+    const a = actions();
+    render(<QuickEntrySheet habit={quantityHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+    setInput(screen.getByLabelText('Autre quantité'), saisie);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => screen.getByText('Ajouter').click());
+    expect(screen.getByRole('alert').textContent).toMatch(message);
+    expect(a.addQuantityValue).not.toHaveBeenCalled();
+  });
+
+  it('un nombre tapé mais pas ajouté : on demande avant de le perdre', async () => {
+    const onClose = vi.fn();
+    render(<><QuickEntrySheet habit={quantityHabit} todayLog={undefined} actions={actions()} onClose={onClose} /><LeaveDialog /></>);
+    setInput(screen.getByLabelText('Autre quantité'), '0,5');
+    await act(async () => screen.getByLabelText('Fermer').click());
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => screen.getByText('Quitter').click());
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('ajoute la valeur saisie et ferme', async () => {
@@ -101,7 +122,7 @@ describe('QuickEntrySheet — QUANTITY manuelle', () => {
     const onClose = vi.fn();
     render(<QuickEntrySheet habit={quantityHabit} todayLog={undefined} actions={a} onClose={onClose} />);
 
-    setInput(screen.getByPlaceholderText('Ajouter (L)'), '0.5');
+    setInput(screen.getByLabelText('Autre quantité'), '0.5');
     await act(async () => {
       screen.getByText('Ajouter').click();
     });
@@ -123,7 +144,7 @@ describe('QuickEntrySheet — corriger le total', () => {
     await act(async () => {
       screen.getByText('Corriger le total').click();
     });
-    setInput(screen.getByLabelText('Nouveau total (L)'), '0,5');
+    setInput(screen.getByLabelText('Nouveau total'), '0,5');
     await act(async () => {
       screen.getByText('Corriger').click();
     });
@@ -139,10 +160,12 @@ describe('QuickEntrySheet — corriger le total', () => {
       screen.getByText('Corriger le total').click();
     });
 
-    setInput(screen.getByLabelText('Nouveau total (L)'), '-1');
-    expect(screen.getByText('Corriger')).toHaveProperty('disabled', true);
+    setInput(screen.getByLabelText('Nouveau total'), '-1');
+    await act(async () => screen.getByText('Corriger').click());
+    expect(screen.getByRole('alert').textContent).toMatch(/^Indique un nombre entre 0 et/);
+    expect(a.setQuantityValue).not.toHaveBeenCalled();
 
-    setInput(screen.getByLabelText('Nouveau total (L)'), '0');
+    setInput(screen.getByLabelText('Nouveau total'), '0');
     await act(async () => {
       screen.getByText('Corriger').click();
     });
@@ -238,7 +261,7 @@ describe('QuickEntrySheet — jour de référence (useToday, pas l’horloge sys
     );
 
     expect(screen.getByText('Démarrer')).toBeTruthy();
-    expect(screen.queryByPlaceholderText('Ajouter (min)')).toBeNull();
+    expect(screen.queryByLabelText('Autre quantité')).toBeNull();
     expect(screen.getByText(/aujourd’hui/)).toBeTruthy();
   });
 
@@ -249,7 +272,7 @@ describe('QuickEntrySheet — jour de référence (useToday, pas l’horloge sys
     );
 
     expect(screen.queryByText('Démarrer')).toBeNull();
-    expect(screen.getByPlaceholderText('Ajouter (min)')).toBeTruthy();
+    expect(screen.getByLabelText('Autre quantité')).toBeTruthy();
     expect(screen.queryByText(/aujourd’hui/)).toBeNull();
     expect(screen.getByText(/10 août/)).toBeTruthy();
   });
@@ -257,7 +280,7 @@ describe('QuickEntrySheet — jour de référence (useToday, pas l’horloge sys
 
 describe('QuickEntrySheet — la note survit à la fermeture', () => {
   const fait = { id: 'l', habitId: 'h1', date: '2026-08-12', createdAt: '2026-08-12T08:00:00.000Z', note: 'Avant' };
-  const note = () => screen.getByLabelText('Note du jour');
+  const note = () => screen.getByLabelText(NOTE);
   const echap = () =>
     act(async () => {
       screen.getByRole('dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

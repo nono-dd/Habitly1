@@ -26,7 +26,7 @@ export interface ImportSummary {
   profile: Profile | null;
 }
 
-const LAST_BACKUP_KEY = 'habit-tracker:lastBackupAt';
+export const LAST_BACKUP_KEY = 'habit-tracker:lastBackupAt';
 const FIRST_SEEN_KEY = 'habit-tracker:firstSeenAt';
 
 /** Date du dernier export (ISO), ou null si jamais exporté sur cet appareil. */

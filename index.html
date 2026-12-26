@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <!-- viewport-fit=cover : nécessaire pour que `env(safe-area-inset-*)` soit non nul
-         (plein écran sous 640 px, cf. FRAME_BASE dans src/App.tsx). -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+         (plein écran sous 640 px, cf. FRAME_BASE dans src/App.tsx).
+         interactive-widget=resizes-content : sur Android, le clavier rétrécit la page
+         au lieu de la recouvrir, et « Enregistrer » reste au-dessus de lui. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#F4F5F7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#15171C" media="(prefers-color-scheme: dark)" />
     <!-- Thème forcé dans les réglages : posé avant le premier rendu, sinon l'app

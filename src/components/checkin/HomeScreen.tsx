@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Habit } from '../../db/types.ts';
+import type { Habit, HabitLog } from '../../db/types.ts';
 import {
   useActiveHabits,
   useArchivedHabits,
@@ -101,17 +101,22 @@ type Variant = 'compact' | 'detailed';
 const MINI_WEEKS = 26;
 
 interface HomeScreenProps {
-  onOpenHabit: (habit: Habit) => void;
+  /** `logs` : son historique, déjà lu ici. */
+  onOpenHabit: (habit: Habit, logs: HabitLog[]) => void;
   onOpenSettings: () => void;
   /** Création, éventuellement à partir d'un modèle suggéré. */
   onCreate: (template?: HabitTemplate) => void;
+  /** Change quand il faut repartir d'aujourd'hui et de toutes les catégories : une
+   *  habitude qu'on vient de créer resterait sinon cachée par le jour ou le filtre
+   *  gardés d'avant. */
+  freshStart?: number;
 }
 
 /**
  * Écran « Aujourd'hui » : check-in en un tap. La semaine en haut est aussi une
  * navigation — toucher un jour l'affiche, pour le consulter ou corriger un oubli.
  */
-export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreenProps) {
+export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart = 0 }: HomeScreenProps) {
   const today = useToday();
   const todayKey = dayKey(today);
 
@@ -125,7 +130,13 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
   const shownDays = wide ? TABLE_DAYS : 7;
 
   const [variant, setVariant] = useState<Variant>('compact');
-  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  const [chosenCategory, setCategoryFilter] = useState<string | null>(null);
+  const [startedAt, setStartedAt] = useState(freshStart);
+  if (startedAt !== freshStart) {
+    setStartedAt(freshStart);
+    setDaysAgo(0);
+    setCategoryFilter(null);
+  }
   /** Saisie rapide ouverte : habitude + jour visé (aujourd'hui ou rétroactif). */
   const [sheet, setSheet] = useState<{ habit: Habit; date: Date } | null>(null);
   const [profile] = useProfile();
@@ -254,6 +265,12 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
     for (const h of habits ?? []) if (h.category) set.add(h.category);
     return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
   }, [habits]);
+  // Une catégorie dont la dernière habitude est partie n'a plus de pastille à toucher
+  // pour en sortir : elle ne filtre plus.
+  const categoryFilter =
+    chosenCategory !== null && categories.length >= 2 && categories.includes(chosenCategory)
+      ? chosenCategory
+      : null;
 
   const selectedDay = strip.find((d) => d.key === selectedKey);
   const dueHabits = useMemo(() => {
@@ -542,7 +559,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
                       selectedKey={selectedKey}
                       onToggle={() => handlePrimaryAction(habit)}
                       onToggleDay={(date) => handleDayCell(habit, date)}
-                      onOpen={() => onOpenHabit(habit)}
+                      onOpen={() => onOpenHabit(habit, logsByHabit.get(habit.id) ?? [])}
                       onOpenNote={() => setSheet({ habit, date: selected })}
                     />
                   ) : variant === 'compact' ? (
@@ -556,7 +573,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
                       log={m.dayLog}
                       pause={m.pause}
                       onToggle={() => handlePrimaryAction(habit)}
-                      onOpen={() => onOpenHabit(habit)}
+                      onOpen={() => onOpenHabit(habit, logsByHabit.get(habit.id) ?? [])}
                       onOpenNote={() => setSheet({ habit, date: selected })}
                     />
                   ) : (
@@ -566,7 +583,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate }: HomeScreen
                       meta={m}
                       onToggle={() => handlePrimaryAction(habit)}
                       onToggleDay={(date) => handleDayCell(habit, date)}
-                      onOpen={() => onOpenHabit(habit)}
+                      onOpen={() => onOpenHabit(habit, logsByHabit.get(habit.id) ?? [])}
                       onOpenNote={() => setSheet({ habit, date: selected })}
                     />
                   )}

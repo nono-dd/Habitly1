@@ -30,6 +30,8 @@ export function useToday(): Date {
       }, msUntilNextDay(new Date()));
     };
     arm();
+    // Un écran gardé en mémoire reprend ici : minuit a pu passer pendant qu'il était caché.
+    refresh();
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') refresh();

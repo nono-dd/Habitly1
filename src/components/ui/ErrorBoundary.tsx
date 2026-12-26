@@ -8,6 +8,8 @@ interface ErrorBoundaryProps {
    * l'utilisateur quitte l'écran fautif au lieu de perdre toute l'application.
    */
   variant?: 'page' | 'ecran';
+  /** Nouvel essai dès que cette valeur change : un écran gardé en mémoire ne reste pas en panne. */
+  resetKey?: unknown;
 }
 
 interface ErrorBoundaryState {
@@ -31,6 +33,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override componentDidCatch(error: Error): void {
     console.error('Erreur non rattrapée dans l’UI :', error);
+  }
+
+  override componentDidUpdate(previous: ErrorBoundaryProps): void {
+    if (this.state.error && previous.resetKey !== this.props.resetKey) this.setState({ error: null });
   }
 
   override render(): ReactNode {

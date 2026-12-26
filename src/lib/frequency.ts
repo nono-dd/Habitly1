@@ -9,7 +9,9 @@ import type { Frequency, Weekday } from '../db/types.ts';
 
 /** Clé de jour canonique utilisée pour les HabitLog. */
 export function dayKey(date: Date): string {
-  return format(date, 'yyyy-MM-dd');
+  // À la main plutôt que par `format` : appelé pour chaque jour de chaque habitude.
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${String(date.getFullYear()).padStart(4, '0')}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
 /** Millisecondes jusqu'au prochain changement de jour LOCAL (via date-fns,

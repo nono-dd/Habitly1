@@ -43,11 +43,15 @@ test('un formulaire modifié demande avant de partir, par le retour comme par le
 
   await cliquer(page, 'Nouvelle habitude');
   await expect(champ).toBeFocused();
+  // L'entrée d'historique suit l'affichage d'un instant ; aucun doigt n'est aussi rapide.
+  await page.waitForFunction(() => history.state?.appNav === 1);
   await page.goBack(); // rien d'écrit : aucune question
   await expect(accueil(page)).toBeVisible();
 
   await cliquer(page, 'Nouvelle habitude');
   await champ.fill('Lire 20 pages');
+  // Un robot va plus vite que l'app : sans son entrée d'historique, le retour quitterait la page.
+  await page.waitForFunction(() => (history.state as { appNav?: number } | null)?.appNav === 1);
   await page.goBack();
   await expect(question).toBeVisible();
   await page.goBack(); // le retour ferme la question, pas le formulaire
@@ -80,26 +84,29 @@ test('objectif : relevé corrigé, supprimé, annulé ; terminé puis repris', a
   await cliquer(page, 'Créer l’objectif');
   await page.getByRole('heading', { name: 'Perdre 5 kg' }).click();
 
-  const valeur = page.getByPlaceholder('Valeur (kg)');
-  await expect(page.getByRole('button', { name: 'Ajouter', exact: true })).toBeDisabled();
+  const valeur = page.getByLabel('Valeur');
+  // Le bouton répond toujours : il dit ce qui manque et y mène.
+  await cliquer(page, 'Ajouter');
+  await expect(page.getByRole('alert')).toHaveText('Écris la valeur relevée.');
+  await expect(valeur).toBeFocused();
   await valeur.fill('0');
   await valeur.press('Enter');
-  await expect(page.getByText('100 %', { exact: true })).toBeVisible(); // la faute de frappe
+  await expect(page.getByText('100 %', { exact: true }).locator('visible=true')).toBeVisible(); // la faute de frappe
 
   await cliquer(page, 'Corriger : 0 kg, 12 août 2026');
-  await page.getByLabel('Valeur (kg)').fill('78');
+  await page.getByRole('dialog').getByLabel('Valeur').fill('78');
   await page.getByRole('dialog').getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(page.getByText('40 %', { exact: true })).toBeVisible();
+  await expect(page.getByText('40 %', { exact: true }).locator('visible=true')).toBeVisible();
 
   await cliquer(page, 'Supprimer : 78 kg, 12 août 2026');
-  await expect(page.getByText('0 %', { exact: true })).toBeVisible();
+  await expect(page.getByText('0 %', { exact: true }).locator('visible=true')).toBeVisible();
   await cliquer(page, 'Annuler');
-  await expect(page.getByText('40 %', { exact: true })).toBeVisible();
+  await expect(page.getByText('40 %', { exact: true }).locator('visible=true')).toBeVisible();
 
   await cliquer(page, 'Marquer terminé');
-  await expect(page.getByText('Jours restants')).toHaveCount(0);
+  await expect(page.getByText('Jours restants').locator('visible=true')).toHaveCount(0);
   await cliquer(page, 'Annuler');
-  await expect(page.getByText('Jours restants')).toBeVisible();
+  await expect(page.getByText('Jours restants').locator('visible=true')).toBeVisible();
   await cliquer(page, 'Abandonner');
   await cliquer(page, 'Masquer le message');
   await cliquer(page, 'Rouvrir l’objectif');
@@ -127,8 +134,8 @@ test('espace privé : le retour quitte le formulaire, pas l’espace', async ({ 
   await ouvrir(page);
   await cliquer(page, 'Réglages');
   await cliquer(page, 'Notes');
-  await page.getByPlaceholder('Mot de passe', { exact: true }).fill('essai-local');
-  await page.getByPlaceholder('Confirmer le mot de passe').fill('essai-local');
+  await page.getByLabel(/^Mot de passe/).fill('essai-local');
+  await page.getByLabel('Confirmer le mot de passe').fill('essai-local');
   await page.getByRole('button', { name: 'Créer', exact: true }).click();
   await page.locator('main').getByRole('button', { name: 'Nouvelle habitude' }).click();
   await expect(page.getByLabel('Que veux-tu faire ?')).toBeVisible();
@@ -145,4 +152,33 @@ test('espace privé : le retour quitte le formulaire, pas l’espace', async ({ 
   await expect(page.getByText('En cours')).toHaveCount(0);
   await cliquer(page, 'Annuler');
   await expect(page.getByText('En cours')).toBeVisible();
+});
+
+test('archiver agit aussitôt, et « Annuler » ramène l’habitude', async ({ page }) => {
+  await page.setViewportSize(TELEPHONE);
+  await ouvrir(page);
+  const habitude = page.getByText('Habitude 3', { exact: true }).locator('visible=true');
+  await habitude.first().click();
+  await cliquer(page, /^Modifier$/);
+  await cliquer(page, 'Archiver l’habitude');
+  await expect(accueil(page)).toBeVisible();
+  await expect(page.getByText('« Habitude 3 » est archivée.')).toBeVisible();
+  await expect(habitude).toHaveCount(0);
+  await cliquer(page, 'Annuler');
+  await expect(habitude.first()).toBeVisible();
+});
+
+test('objectif créé : le message permet d’en créer un autre', async ({ page }) => {
+  await page.setViewportSize(TELEPHONE);
+  await ouvrir(page);
+  await cliquer(page, 'Objectifs');
+  await cliquer(page, 'Nouvel objectif');
+  const champ = page.getByLabel('Que veux-tu atteindre ?');
+  await cliquer(page, 'Créer l’objectif');
+  await expect(page.getByRole('alert')).toHaveText('Donne un titre à ton objectif.');
+  await champ.fill('Refaire mon CV');
+  await cliquer(page, 'Créer l’objectif');
+  await expect(page.getByText('« Refaire mon CV » est ajouté.')).toBeVisible();
+  await cliquer(page, 'En créer un autre');
+  await expect(champ).toHaveValue('');
 });

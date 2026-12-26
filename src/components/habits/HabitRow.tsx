@@ -37,6 +37,8 @@ export function ActionButton({ habit, done, onClick }: { habit: Habit; done: boo
       className="group/action -mr-1 flex h-12 w-12 shrink-0 items-center justify-center"
     >
       <span
+        // Sans quoi la coche rebondirait encore à chaque retour sur l'accueil.
+        onAnimationEnd={() => setLast({ done, justDone: false })}
         className={`flex h-10 w-10 items-center justify-center rounded-chip transition-[scale] duration-150 group-active/action:scale-[0.94] ${
           done ? `bg-on-color ${last.justDone ? 'animate-pop' : ''}` : 'border-2 border-control bg-surface text-ink'
         }`}

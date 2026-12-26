@@ -1,5 +1,5 @@
 import type { Habit } from '../../db/types.ts';
-import { cellStyle } from '../../lib/color.ts';
+import { markedCellStyle } from '../../lib/color.ts';
 import type { DayState } from '../../lib/dayState.ts';
 
 const ENTRIES: [DayState, string][] = [
@@ -22,7 +22,7 @@ export function DayLegend({ habit, states }: { habit: Habit; states: ReadonlySet
           <span
             aria-hidden="true"
             className="h-4 w-4 shrink-0 rounded-mark"
-            style={cellStyle(habit, { state, level: 4 })}
+            style={markedCellStyle(habit, { state, level: 4 })}
           />
           {label}
         </li>

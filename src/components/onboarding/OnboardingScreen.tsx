@@ -2,7 +2,8 @@ import { useState } from 'react';
 import type { Profile } from '../../lib/profile.ts';
 import { sanitizeText, isValidPersonName, NAME_MAX_LENGTH } from '../../lib/validation.ts';
 import { legacyUserName } from '../../hooks/useProfile.ts';
-import { FieldError, HabitTile, inputClass, primaryButton } from '../ui/kit.tsx';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { Field, HabitTile, inputClass, primaryButton } from '../ui/kit.tsx';
 
 interface OnboardingScreenProps {
   onDone: (profile: Profile) => void;
@@ -22,12 +23,16 @@ const DEMO = [
  */
 export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
   const [firstName, setFirstName] = useState(legacyUserName);
-  const valid = isValidPersonName(firstName);
+  const form = useFormCheck({
+    'accueil-prenom':
+      firstName.trim() === ''
+        ? 'Écris ton prénom pour commencer.'
+        : !isValidPersonName(firstName) && 'Lettres uniquement (tirets et apostrophes acceptés).',
+  });
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!valid) return;
-    onDone({ firstName: sanitizeText(firstName, NAME_MAX_LENGTH), lastName: '' });
+    void form.submit(() => onDone({ firstName: sanitizeText(firstName, NAME_MAX_LENGTH), lastName: '' }));
   }
 
   return (
@@ -66,10 +71,10 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
         et tout reste sur cet appareil.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-7 lg:max-w-[400px]">
-        <label className="block">
-          <span className="mb-2 block text-sm font-semibold text-ink">Ton prénom</span>
+      <form noValidate onSubmit={handleSubmit} className="mt-7 lg:max-w-[400px]">
+        <Field label="Ton prénom" htmlFor="accueil-prenom" error={form.error('accueil-prenom')}>
           <input
+            {...form.field('accueil-prenom')}
             value={firstName}
             maxLength={NAME_MAX_LENGTH}
             onChange={(e) => setFirstName(e.target.value)}
@@ -77,11 +82,8 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
             autoComplete="given-name"
             className={inputClass}
           />
-        </label>
-        {firstName.trim() !== '' && !valid && (
-          <FieldError>Lettres uniquement (tirets et apostrophes acceptés).</FieldError>
-        )}
-        <button type="submit" disabled={!valid} className={`${primaryButton} mt-3 w-full`}>
+        </Field>
+        <button type="submit" className={`${primaryButton} mt-3 w-full`}>
           C'est parti
         </button>
       </form>

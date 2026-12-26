@@ -33,7 +33,7 @@ test('une habitude en pause sort du décompte du jour, puis revient', async ({ p
   await page.getByText('Habitude 3', { exact: true }).first().click();
   await page.getByRole('button', { name: 'Mettre en pause' }).click();
   await page.getByRole('button', { name: /^Une semaine/ }).click();
-  await expect(page.getByText(/Reprise le mercredi 19 août/)).toBeVisible();
+  await expect(page.locator('main').getByText(/Reprise le mercredi 19 août/)).toBeVisible();
 
   await page.getByRole('button', { name: /Retour/ }).first().click();
   await expect(page.getByText('En pause, reprise le 19 août')).toBeVisible();

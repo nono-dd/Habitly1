@@ -568,11 +568,8 @@ describe('HabitForm — édition', () => {
     await act(async () => {
       screen.getByText('Archiver l’habitude').click();
     });
-    expect(screen.getByRole('alertdialog')).toBeTruthy();
-
-    await act(async () => {
-      screen.getByText('Archiver').click(); // bouton de confirmation, distinct du titre
-    });
+    // Archiver se défait : pas de question, un « Annuler » dans le message qui suit.
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(onArchive).toHaveBeenCalledTimes(1);
   });
 });

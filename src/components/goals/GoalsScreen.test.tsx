@@ -112,6 +112,16 @@ describe('GoalsScreen — chargement et vide', () => {
     expect(screen.getByText('Chargement…')).toBeTruthy();
   });
 
+  it.each(['milestones', 'measurements', 'habits', 'logs', 'challenges', 'completedOrAbandoned'] as const)(
+    'attend %s pour tout montrer d’un coup, sans saut',
+    (cle) => {
+      etat[cle] = undefined as unknown as unknown[];
+      render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
+      expect(screen.queryByText('Défis mensuels')).toBeNull();
+      expect(screen.queryByText(/Aucun objectif/)).toBeNull();
+    },
+  );
+
   it('sans objectif, affiche le message vide et pas de grille', () => {
     render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
     expect(screen.getByText('Aucun objectif. Choisis « Nouvel objectif » pour commencer.')).toBeTruthy();
@@ -142,7 +152,7 @@ describe('GoalsScreen — progression MILESTONES et jours restants', () => {
 
     expect(screen.getByText('50 %')).toBeTruthy();
     expect(screen.getByText('1 étape sur 2')).toBeTruthy();
-    expect(screen.getByText('En retard de 2 j')).toBeTruthy(); // 10 août -> 12 août
+    expect(screen.getByText('En retard de 2 jours')).toBeTruthy(); // 10 août -> 12 août
 
     await act(async () => {
       screen.getByText('Semi-marathon').closest('div[role="button"]')!.dispatchEvent(
@@ -178,7 +188,7 @@ describe('GoalsScreen — objectif QUALITATIVE lié à une habitude', () => {
 
     expect(screen.getByText('50 %')).toBeTruthy(); // 6/12
     expect(screen.getByText('6 jours sur 12 prévus')).toBeTruthy();
-    expect(screen.getByText('19 j restants')).toBeTruthy(); // 31 août -> 12 août
+    expect(screen.getByText('19 jours restants')).toBeTruthy(); // 31 août -> 12 août
   });
 });
 

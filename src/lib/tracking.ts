@@ -65,6 +65,10 @@ export function logsByDate(logs: HabitLog[]): Map<string, HabitLog> {
  *  retrouver en fin de ligne, séparé de « 000 ». */
 export const NBSP = '\u00A0';
 
+/** Préparé une fois : `toLocaleString` le reconstruit à chaque appel, soit l'essentiel du
+ *  temps passé à dessiner certains écrans. */
+const NUMBER = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+
 /**
  * Formate un nombre à la française : séparateur de milliers et virgule
  * décimale, arrondi à deux décimales (« 10 000 », « 1,5 »). Seule source de
@@ -72,14 +76,12 @@ export const NBSP = '\u00A0';
  * mal d'un coup d'œil, ce qui est pourtant le geste que l'app demande chaque jour.
  *
  * L'espace produite est normalisée en insécable ordinaire : selon sa version
- * d'ICU, `toLocaleString('fr-FR')` rend tantôt une espace fine insécable
+ * d'ICU, `Intl` rend tantôt une espace fine insécable
  * (U+202F), tantôt une insécable ordinaire (U+00A0). Sans cette normalisation,
  * la sortie dépendrait de la version de Node — et les tests avec elle.
  */
 export function formatNumber(value: number): string {
-  return value
-    .toLocaleString('fr-FR', { maximumFractionDigits: 2 })
-    .replace(/\u202F/g, NBSP);
+  return NUMBER.format(value).replace(/\u202F/g, NBSP);
 }
 
 /** « 78 % », toujours avec son espace insécable : un seul format dans toute l'app. */

@@ -1,8 +1,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { VaultProvider, useVault, useHasVault } from '../../hooks/useVault.tsx';
 import { importPrivateBackup } from '../../hooks/usePrivateBackup.ts';
-import { BackHeader, inputClass, primaryButton } from '../ui/kit.tsx';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { BackHeader, Field, FieldError, inputClass, primaryButton } from '../ui/kit.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { Waiting } from '../ui/Waiting.tsx';
 
 interface PrivateGateProps {
   onBack: () => void;
@@ -35,7 +37,7 @@ function PrivateGateInner({ onBack, children }: PrivateGateProps) {
 
       <div className="mx-auto w-full max-w-[500px] px-5 pb-8 pt-2 md:pt-12">
         {hasVault === undefined ? (
-          <p className="py-10 text-center text-base text-muted">Chargement…</p>
+          <Waiting />
         ) : hasVault ? (
           <UnlockForm />
         ) : (
@@ -46,19 +48,20 @@ function PrivateGateInner({ onBack, children }: PrivateGateProps) {
   );
 }
 
+/** Assez court pour un geste quotidien ; le chiffrement ne tient que par lui. */
+const MIN_PASSWORD = 4;
+
 function SetupForm() {
   const { setup } = useVault();
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const canSubmit = password.length >= 4 && password === confirm && !busy;
-
-  async function handleSubmit() {
-    if (!canSubmit) return;
-    setBusy(true);
-    await setup(password);
-  }
+  const form = useFormCheck({
+    'coffre-mdp':
+      password.length < MIN_PASSWORD && `Choisis un mot de passe d’au moins ${MIN_PASSWORD} caractères.`,
+    'coffre-confirmation': !confirm
+      ? 'Écris-le une seconde fois.'
+      : password !== confirm && 'Les mots de passe ne correspondent pas.',
+  });
 
   return (
     <div className="rounded-card bg-surface p-4">
@@ -73,33 +76,48 @@ function SetupForm() {
         Si tu l'oublies, ce contenu est perdu définitivement : il n'existe aucun
         moyen de le récupérer.
       </p>
-      <div className="mt-3.5 flex flex-col gap-2.5">
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Mot de passe"
-          autoFocus
-          className={inputClass}
-        />
-        <input
-          type="password"
-          value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
-          placeholder="Confirmer le mot de passe"
-          className={inputClass}
-        />
-      </div>
-      {password.length > 0 && confirm.length > 0 && password !== confirm && (
-        <p className="mt-2 text-sm text-danger">Les mots de passe ne correspondent pas.</p>
-      )}
-      <button
-        onClick={() => void handleSubmit()}
-        disabled={!canSubmit}
-        className={`${primaryButton} mt-4 w-full`}
+      <form
+        noValidate
+        className="mt-5 flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(() => setup(password));
+        }}
       >
-        Créer
-      </button>
+        <Field
+          label="Mot de passe"
+          hint={`${MIN_PASSWORD} caractères au moins`}
+          htmlFor="coffre-mdp"
+          error={form.error('coffre-mdp')}
+        >
+          <input
+            {...form.field('coffre-mdp')}
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoFocus
+            className={inputClass}
+          />
+        </Field>
+        <Field
+          label="Confirmer le mot de passe"
+          htmlFor="coffre-confirmation"
+          error={form.error('coffre-confirmation')}
+        >
+          <input
+            {...form.field('coffre-confirmation')}
+            type="password"
+            autoComplete="new-password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            className={inputClass}
+          />
+        </Field>
+        <button type="submit" className={`${primaryButton} w-full`}>
+          Créer
+        </button>
+      </form>
       <ImportLink />
     </div>
   );
@@ -108,44 +126,51 @@ function SetupForm() {
 function UnlockForm() {
   const { unlock } = useVault();
   const [password, setPassword] = useState('');
-  const [error, setError] = useState(false);
-  const [busy, setBusy] = useState(false);
+  /** Dernier essai refusé : seul le coffre le sait, pas une règle de saisie. */
+  const [refused, setRefused] = useState(false);
+  const form = useFormCheck({ 'coffre-mdp': !password && 'Écris ton mot de passe.' });
+  const error = refused ? 'Mot de passe incorrect.' : form.error('coffre-mdp');
 
-  async function handleSubmit() {
-    if (!password || busy) return;
-    setBusy(true);
-    setError(false);
-    const ok = await unlock(password);
-    setBusy(false);
-    if (ok) setPassword('');
-    else setError(true);
+  async function tryUnlock() {
+    if (await unlock(password)) return;
+    setRefused(true);
+    // Le retaper est la suite la plus probable.
+    const field = document.getElementById('coffre-mdp') as HTMLInputElement | null;
+    field?.focus();
+    field?.select();
   }
 
   return (
     <div className="rounded-card bg-surface p-4">
-      <h2 className="text-lg font-extrabold tracking-tight text-ink">Mot de passe</h2>
-      <input
-        type="password"
-        value={password}
-        onChange={(e) => {
-          setPassword(e.target.value);
-          setError(false);
+      <h2 className="text-lg font-extrabold tracking-tight text-ink">Déverrouiller tes notes</h2>
+      <form
+        noValidate
+        className="mt-4 flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(tryUnlock);
         }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') void handleSubmit();
-        }}
-        placeholder="Mot de passe"
-        autoFocus
-        className={`${inputClass} mt-3.5`}
-      />
-      {error && <p className="mt-2 text-sm text-danger">Mot de passe incorrect.</p>}
-      <button
-        onClick={() => void handleSubmit()}
-        disabled={busy || !password}
-        className={`${primaryButton} mt-4 w-full`}
       >
-        Déverrouiller
-      </button>
+        <Field label="Mot de passe" htmlFor="coffre-mdp" error={error}>
+          <input
+            {...form.field('coffre-mdp')}
+            aria-invalid={error !== undefined}
+            aria-describedby={error ? 'coffre-mdp-erreur' : undefined}
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setRefused(false);
+            }}
+            autoFocus
+            className={inputClass}
+          />
+        </Field>
+        <button type="submit" className={`${primaryButton} w-full`}>
+          Déverrouiller
+        </button>
+      </form>
       <ImportLink />
     </div>
   );
@@ -192,7 +217,7 @@ function ImportLink() {
         onChange={(e) => handleFileSelected(e)}
         className="hidden"
       />
-      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
       {pending && (
         <ConfirmDialog
           title="Remplacer cette section ?"

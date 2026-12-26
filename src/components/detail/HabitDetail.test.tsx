@@ -144,7 +144,8 @@ describe('HabitDetail — accès à la saisie du jour', () => {
 });
 
 describe('HabitDetail — jours passés et pause', () => {
-  const jour = (nom: RegExp) => screen.getByRole('button', { name: nom });
+  const jour = (nom: RegExp) => screen.getByRole('gridcell', { name: nom });
+  const bouton = (nom: RegExp) => screen.getByRole('button', { name: nom });
 
   it('dit de chaque jour s’il est fait, manqué, passé ou sans rien de prévu', () => {
     afficher(
@@ -154,15 +155,15 @@ describe('HabitDetail — jours passés et pause', () => {
         pauses: [{ from: '2026-08-10', until: '2026-08-11' }],
       }),
     );
-    jour(/^Modifier le 3 août 2026 : Fait$/);
-    jour(/^Compléter le 5 août 2026 : Manqué$/);
-    jour(/^Compléter le 10 août 2026 : Passé$/);
-    jour(/^Compléter le 11 août 2026 : Rien de prévu$/);
+    jour(/^lundi 3 août 2026 : Fait$/);
+    jour(/^mercredi 5 août 2026 : Manqué$/);
+    jour(/^lundi 10 août 2026 : Passé$/);
+    jour(/^mardi 11 août 2026 : Rien de prévu$/);
   });
 
   it('un jour d’avant demande lequel il était, sans rien écrire avant le choix', () => {
     afficher([log('2026-08-12')]);
-    fireEvent.click(jour(/^Compléter le 11 août 2026/));
+    fireEvent.click(jour(/^mardi 11 août 2026/));
     expect(ecrire.toggleCheckin).not.toHaveBeenCalled();
 
     const feuille = within(screen.getByRole('dialog'));
@@ -174,15 +175,15 @@ describe('HabitDetail — jours passés et pause', () => {
 
   it('aujourd’hui se coche toujours d’un seul geste', () => {
     afficher([]);
-    fireEvent.click(jour(/^Compléter le 12 août 2026/));
+    fireEvent.click(jour(/^mercredi 12 août 2026/));
     expect(ecrire.toggleCheckin).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('met en pause pour la durée choisie', () => {
     afficher([]);
-    fireEvent.click(jour(/^Mettre en pause$/));
-    fireEvent.click(jour(/^Une semaine/));
+    fireEvent.click(bouton(/^Mettre en pause$/));
+    fireEvent.click(bouton(/^Une semaine/));
     expect(ecrire.pauseHabit).toHaveBeenCalledWith('h1', 7);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -190,7 +191,40 @@ describe('HabitDetail — jours passés et pause', () => {
   it('en pause, annonce la reprise et permet de l’avancer', () => {
     afficher([], habit({ pauses: [{ from: '2026-08-10', until: '2026-08-21' }] }));
     expect(screen.getByText(/Reprise le vendredi 21 août/)).toBeTruthy();
-    fireEvent.click(jour(/^Reprendre$/));
+    fireEvent.click(bouton(/^Reprendre$/));
     expect(ecrire.resumeHabit).toHaveBeenCalledWith('h1');
+  });
+});
+
+describe('HabitDetail — grille des jours', () => {
+  const grille = () => screen.getByRole('grid');
+  const actif = () => document.getElementById(grille().getAttribute('aria-activedescendant')!)!.title;
+
+  it('se parcourt aux flèches, s’arrête à aujourd’hui, et Entrée ouvre le jour', () => {
+    afficher([]);
+    expect(actif()).toMatch(/^mercredi 12 août 2026/);
+    fireEvent.keyDown(grille(), { key: 'ArrowDown' }); // demain : refusé
+    fireEvent.keyDown(grille(), { key: 'ArrowRight' });
+    expect(actif()).toMatch(/^mercredi 12 août 2026/);
+    fireEvent.keyDown(grille(), { key: 'ArrowLeft' });
+    fireEvent.keyDown(grille(), { key: 'ArrowUp' });
+    expect(actif()).toMatch(/^mardi 4 août 2026/);
+    fireEvent.keyDown(grille(), { key: 'Enter' });
+    expect(within(screen.getByRole('dialog')).getByText(/4 août/)).toBeTruthy();
+  });
+
+  it('montre six mois, puis l’année sur demande', () => {
+    afficher([]);
+    expect(screen.queryByTitle(/ 5 janvier 2026/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Voir les 12 derniers mois' }));
+    expect(screen.getByTitle(/ 5 janvier 2026/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '12 derniers mois' })).toBeTruthy();
+  });
+
+  it('tant que l’historique n’est pas lu, ne montre pas une série à zéro', () => {
+    etat.logs = undefined as unknown as unknown[];
+    render(<HabitDetail habit={habit()} onBack={vi.fn()} onEdit={vi.fn()} />);
+    expect(screen.queryByRole('grid')).toBeNull();
+    expect(screen.getByText('Série actuelle').closest('.invisible')).toBeTruthy();
   });
 });

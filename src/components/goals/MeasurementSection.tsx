@@ -8,27 +8,33 @@ import {
   restoreMeasurement,
   updateMeasurement,
 } from '../../hooks/useMeasurements.ts';
-import { useUndoDelete } from '../../hooks/useNotice.ts';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { confirmSaved, useUndoDelete } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { sortMeasurements } from '../../lib/goals.ts';
 import { formatNumber, plural, unitFor } from '../../lib/tracking.ts';
 import { MAX_QUANTITY_VALUE, parseSignedNumber } from '../../lib/validation.ts';
+import { NumberInput } from '../ui/NumberInput.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import {
   Field,
-  FieldError,
   IconButton,
+  SheetActions,
   inputClass,
   primaryButton,
-  secondaryButton,
 } from '../ui/kit.tsx';
 
 /** Relevés montrés d'emblée : les plus récents, ceux qu'on vient corriger. */
 const SHOWN = 5;
 
-const BOUNDS = `Un nombre entre −${formatNumber(MAX_QUANTITY_VALUE)} et ${formatNumber(MAX_QUANTITY_VALUE)}.`;
+/** Ce qui ne va pas dans une valeur relevée, ou `false`. */
+const valueProblem = (raw: string) =>
+  raw.trim() === ''
+    ? 'Écris la valeur relevée.'
+    : parseSignedNumber(raw) === null &&
+      `Indique un nombre entre −${formatNumber(MAX_QUANTITY_VALUE)} et ${formatNumber(MAX_QUANTITY_VALUE)}.`;
 
 /** Relevés d'un objectif chiffré : en ajouter un, corriger ou supprimer les autres. */
 export function MeasurementSection({
@@ -44,7 +50,8 @@ export function MeasurementSection({
   const [note, setNote] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [editing, setEditing] = useState<Measurement | null>(null);
-  const parsed = parseSignedNumber(value);
+  const form = useFormCheck({ 'nouveau-releve': valueProblem(value) });
+  useUnsavedGuard(value.trim() !== '' || note.trim() !== '');
 
   const remove = useUndoDelete(deleteMeasurement, restoreMeasurement, (n) =>
     n > 1 ? `${n} relevés supprimés.` : 'Relevé supprimé.',
@@ -54,37 +61,38 @@ export function MeasurementSection({
   const shown = showAll ? recent : recent.slice(0, SHOWN);
 
   async function handleAdd() {
-    if (parsed === null) return;
-    await addMeasurement(goalId, new Date(), parsed, note.trim() || undefined);
+    await addMeasurement(goalId, new Date(), parseSignedNumber(value)!, note.trim() || undefined);
     setValue('');
     setNote('');
+    confirmSaved('Relevé ajouté.');
   }
 
   return (
     <div className="rounded-card bg-surface p-4">
       <h2 className="mb-3 text-lg font-extrabold tracking-tight text-ink">Ajouter un relevé</h2>
-      <div className="flex gap-2">
-        <input
-          inputMode="decimal"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void handleAdd();
-          }}
-          placeholder={`Valeur (${unit})`}
-          className={`${inputClass} flex-1`}
-        />
-        <button onClick={() => void handleAdd()} disabled={parsed === null} className={`${primaryButton} shrink-0`}>
+      <form
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(handleAdd);
+        }}
+      >
+        <Field label="Valeur" htmlFor="nouveau-releve" error={form.error('nouveau-releve')}>
+          <NumberInput {...form.field('nouveau-releve')} value={value} onChange={setValue} unit={unit} />
+        </Field>
+        <Field label="Note" optional htmlFor="nouveau-releve-note">
+          <input
+            id="nouveau-releve-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className={inputClass}
+          />
+        </Field>
+        <button type="submit" className={`${primaryButton} sm:self-start`}>
           Ajouter
         </button>
-      </div>
-      {value.trim() !== '' && parsed === null && <FieldError>{BOUNDS}</FieldError>}
-      <input
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Note (facultative)"
-        className={`${inputClass} mt-2.5`}
-      />
+      </form>
 
       {recent.length > 0 && (
         <>
@@ -138,18 +146,20 @@ function MeasurementSheet({
   const [date, setDate] = useState(measurement.date);
   const [note, setNote] = useState(measurement.note ?? '');
 
-  const parsed = parseSignedNumber(value);
   // Un relevé futur resterait le « dernier » quoi qu'on relève ensuite.
   const dateOk = date !== '' && (date <= today || date === measurement.date);
-  const valid = parsed !== null && dateOk;
+  const form = useFormCheck({
+    'releve-valeur': valueProblem(value),
+    'releve-jour': !dateOk && 'Choisis aujourd’hui ou un jour passé.',
+  });
 
   useUnsavedGuard(
     value !== initial || date !== measurement.date || note.trim() !== (measurement.note ?? ''),
   );
 
   async function handleSave() {
-    if (parsed === null || !dateOk) return;
-    await updateMeasurement(measurement.id, { date, value: parsed, note: note.trim() });
+    await updateMeasurement(measurement.id, { date, value: parseSignedNumber(value)!, note: note.trim() });
+    confirmSaved('Relevé corrigé.');
     onClose();
   }
 
@@ -158,41 +168,37 @@ function MeasurementSheet({
   return (
     <Sheet labelledBy="releve-titre" onClose={close}>
       <form
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          void handleSave();
+          void form.submit(handleSave);
         }}
       >
         <h2 id="releve-titre" className="mb-5 text-xl font-extrabold tracking-tight text-ink">
           Corriger le relevé
         </h2>
         <div className="flex flex-col gap-5">
-          <Field label={`Valeur (${unit})`} htmlFor="releve-valeur">
-            <input
-              id="releve-valeur"
+          <Field label="Valeur" htmlFor="releve-valeur" error={form.error('releve-valeur')}>
+            <NumberInput
+              {...form.field('releve-valeur')}
               autoFocus
               onFocus={(e) => e.currentTarget.select()}
-              inputMode="decimal"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
-              aria-invalid={parsed === null}
-              className={inputClass}
+              onChange={setValue}
+              unit={unit}
             />
-            {parsed === null && <FieldError>{BOUNDS}</FieldError>}
           </Field>
-          <Field label="Jour" htmlFor="releve-jour">
+          <Field label="Jour" htmlFor="releve-jour" error={form.error('releve-jour')}>
             <input
-              id="releve-jour"
+              {...form.field('releve-jour')}
               type="date"
               value={date}
               max={today}
               onChange={(e) => setDate(e.target.value)}
-              aria-invalid={!dateOk}
               className={inputClass}
             />
-            {!dateOk && <FieldError>Choisis aujourd’hui ou un jour passé.</FieldError>}
           </Field>
-          <Field label="Note (facultative)" htmlFor="releve-note">
+          <Field label="Note" optional htmlFor="releve-note">
             <input
               id="releve-note"
               value={note}
@@ -201,14 +207,7 @@ function MeasurementSheet({
             />
           </Field>
         </div>
-        <div className="mt-6 flex gap-2">
-          <button type="button" onClick={close} className={`${secondaryButton} flex-1`}>
-            Annuler
-          </button>
-          <button type="submit" disabled={!valid} className={`${primaryButton} flex-1`}>
-            Enregistrer
-          </button>
-        </div>
+        <SheetActions label="Enregistrer" onCancel={close} />
       </form>
     </Sheet>
   );

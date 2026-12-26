@@ -114,7 +114,7 @@ for (const { nom, width, height } of [
     await creer.click();
 
     await expect(page.getByRole('heading', { name: 'Perdre 5 kg' })).toBeVisible();
-    await expect(page.getByText('184 j restants')).toBeVisible();
+    await expect(page.getByText('184 jours restants')).toBeVisible();
   });
 }
 

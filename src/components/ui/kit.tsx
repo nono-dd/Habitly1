@@ -17,7 +17,7 @@ export const pageWidth = 'mx-auto w-full max-w-[1600px] px-5 md:px-7 xl:px-8 2xl
 /* Les contrôles sont plus compacts dès la tablette : 44 px au lieu de 48. */
 export const inputClass =
   'w-full min-w-0 rounded-chip border border-control bg-surface px-3.5 py-3 text-base text-ink ' +
-  'outline-none placeholder:text-faint focus:border-ink md:py-2.5';
+  'outline-none placeholder:text-faint focus:border-ink aria-invalid:border-danger md:py-2.5';
 
 /** Le bouton répond dès l'appui, partout de la même façon, avant même que l'action aboutisse. */
 export const press = 'transition duration-150 active:scale-[0.97]';
@@ -254,32 +254,42 @@ export function ProgressBar({ pct, color = 'var(--color-ink)' }: { pct: number; 
 /**
  * Intitulé d'un champ. Avec `htmlFor` (contrôle unique) c'est un vrai `<label>` ;
  * sans (groupe de boutons), le groupe est nommé par `aria-labelledby`.
+ *
+ * `optional` : le même mot partout, et seulement là où l'on peut passer. `error` se place
+ * juste sous le champ (cf. `useFormCheck`).
  */
 export function Field({
   label,
   htmlFor,
   hint,
+  optional,
+  error,
   children,
 }: {
   label: string;
   htmlFor?: string;
   hint?: string;
+  optional?: boolean;
+  error?: string | undefined;
   children: ReactNode;
 }) {
+  const aside = optional ? 'facultatif' : hint;
   const id = `groupe-${label.replace(/\W+/g, '-').toLowerCase()}`;
   const style = 'mb-2 block text-sm font-semibold text-ink';
   const content = (
     <>
       {label}
-      {hint && <span className="ml-1.5 font-normal text-faint">{hint}</span>}
+      {aside && <span className="font-normal text-muted"> ({aside})</span>}
     </>
   );
+  const problem = error && <FieldError {...(htmlFor ? { id: `${htmlFor}-erreur` } : {})}>{error}</FieldError>;
   return htmlFor ? (
     <div>
       <label htmlFor={htmlFor} className={style}>
         {content}
       </label>
       {children}
+      {problem}
     </div>
   ) : (
     <div role="group" aria-labelledby={id}>
@@ -287,6 +297,7 @@ export function Field({
         {content}
       </div>
       {children}
+      {problem}
     </div>
   );
 }
@@ -306,15 +317,12 @@ export function FieldError({ id, children }: { id?: string; children: ReactNode 
 export function FormActions({
   onSubmit,
   onCancel,
-  disabled,
   label = 'Enregistrer',
 }: {
   /** Ce que fait le bouton, en toutes lettres. */
   label?: string;
   onSubmit: () => void;
   onCancel: () => void;
-  /** Incomplet : le bouton reste actif, le clic montre ce qui manque. */
-  disabled: boolean;
 }) {
   return (
     <div className="sticky bottom-0 z-10 bg-frame pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 md:pb-3">
@@ -325,13 +333,26 @@ export function FormActions({
           </button>
           <button
             onClick={onSubmit}
-            aria-disabled={disabled}
             className={`${primaryButton} w-full md:w-auto md:min-w-44`}
           >
             {label}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Bas d'une feuille qu'on enregistre : renoncer, ou faire ce que dit le bouton. */
+export function SheetActions({ label, onCancel }: { label: string; onCancel: () => void }) {
+  return (
+    <div className="mt-6 flex gap-2">
+      <button type="button" onClick={onCancel} className={`${secondaryButton} flex-1`}>
+        Annuler
+      </button>
+      <button type="submit" className={`${primaryButton} flex-1`}>
+        {label}
+      </button>
     </div>
   );
 }

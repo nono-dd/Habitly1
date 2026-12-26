@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { act } from 'react';
-import type { Habit, HabitLog } from '../../db/types.ts';
+import type { Challenge, Habit, HabitLog } from '../../db/types.ts';
 
 /**
  * Défis mensuels — la progression réelle (`challengeProgress`, déjà testée en
@@ -18,21 +18,28 @@ import type { Habit, HabitLog } from '../../db/types.ts';
 const AUJOURD_HUI = new Date(2026, 7, 12); // mercredi 12 août 2026
 const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
 
-const etat = vi.hoisted(() => ({ challenges: [] as unknown[] }));
+const etat = vi.hoisted(() => ({ challenges: [] as unknown[], today: undefined as Date | undefined }));
 const ecrire = vi.hoisted(() => ({
   createChallenge: vi.fn(async () => 'c1'),
   deleteChallenge: vi.fn(async () => {}),
 }));
 
 vi.mock('../../hooks/useChallenges.ts', () => ({
-  useAllChallenges: () => etat.challenges,
   createChallenge: ecrire.createChallenge,
   deleteChallenge: ecrire.deleteChallenge,
 }));
-vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
+vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => etat.today ?? AUJOURD_HUI }));
 
-import { ChallengeSection } from './ChallengeSection.tsx';
+import { ChallengeSection as Section } from './ChallengeSection.tsx';
 import { LeaveDialog } from '../ui/LeaveDialog.tsx';
+import { NoticeBar } from '../ui/NoticeBar.tsx';
+
+/** `GoalsScreen` fournit les défis et les habitudes : ici, ceux du test. */
+const ChallengeSection = ({ logsByHabit }: { logsByHabit: Map<string, HabitLog[]> }) => (
+  <Section challenges={etat.challenges as Challenge[]} habits={[habit()]} logsByHabit={logsByHabit} />
+);
+
+const cliquer = (nom: string) => act(async () => screen.getByRole('button', { name: nom }).click());
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
   id: 'h1',
@@ -56,7 +63,6 @@ const log = (date: string): HabitLog => ({
 
 vi.mock('../../hooks/useHabits.ts', () => ({
   useActiveHabits: () => [habit()],
-  useAllHabits: () => [habit()],
 }));
 
 beforeEach(() => {
@@ -67,6 +73,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  etat.today = undefined;
   vi.useRealTimers();
 });
 
@@ -85,42 +92,61 @@ describe('ChallengeSection — progression affichée', () => {
 });
 
 describe('ChallengeSection — création', () => {
-  it('bloque le lancement sans habitude choisie, valide une fois complété', async () => {
+  it('sans habitude choisie, dit ce qui manque et y mène ; complété, lance et le confirme', async () => {
+    etat.challenges = [];
+    render(<><ChallengeSection logsByHabit={new Map()} /><NoticeBar /></>);
+    await cliquer('Nouveau défi');
+
+    await cliquer('Lancer le défi');
+    expect(ecrire.createChallenge).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Choisis l’habitude à tenir.');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Méditation' }));
+
+    await cliquer('Méditation');
+    expect(screen.queryByRole('alert')).toBeNull(); // corrigé : le message s'en va seul
+    await cliquer('Lancer le défi');
+    expect(ecrire.createChallenge).toHaveBeenCalledExactlyOnceWith({ habitId: 'h1', month: '2026-08', targetDays: 20 });
+    expect(screen.getByText('Défi lancé : 20 jours de Méditation.')).toBeTruthy();
+  });
+
+  it.each([
+    ['un mois passé', '2026-07', '10', /^Ce mois est passé/],
+    ['31 jours dans un mois de 30', '2026-09', '31', /^30 jours au maximum/],
+    ['zéro jour', '2026-09', '0', /^Indique un nombre de jours/],
+    ['un nombre à virgule', '2026-09', '2,5', /^Indique un nombre de jours/],
+    ['un mois tapé de travers', 'août', '10', 'Choisis un mois.'],
+  ])('refuse %s', async (_nom, mois, jours, message) => {
     etat.challenges = [];
     render(<ChallengeSection logsByHabit={new Map()} />);
-
-    await act(async () => {
-      screen.getByText('Nouveau défi').click();
-    });
-
-    const lancer = screen.getByText('Lancer le défi');
-    expect(lancer).toHaveProperty('disabled', true);
-
-    const select = document.getElementById('challenge-habit') as HTMLSelectElement;
-    await act(async () => {
-      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!;
-      nativeSetter.call(select, 'h1');
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
-    expect(lancer).toHaveProperty('disabled', false);
-    await act(async () => {
-      lancer.click();
-    });
-
-    expect(ecrire.createChallenge).toHaveBeenCalledWith({ habitId: 'h1', month: '2026-08', targetDays: 20 });
+    await cliquer('Nouveau défi');
+    await cliquer('Méditation');
+    fireEvent.change(screen.getByLabelText('Mois'), { target: { value: mois } });
+    fireEvent.change(screen.getByLabelText('Jours visés'), { target: { value: jours } });
+    await cliquer('Lancer le défi');
+    expect(screen.getByRole('alert').textContent).toMatch(message);
+    expect(ecrire.createChallenge).not.toHaveBeenCalled();
   });
 });
 
-it('prévient avant de lancer un défi perdu d’avance', async () => {
+it('un défi perdu d’avance : le maximum est dit avant, et la cible refusée', async () => {
   etat.challenges = [];
   // Le 12 août, 2 jours déjà faits : restent 20 jours, du 12 au 31.
   render(<ChallengeSection logsByHabit={new Map([['h1', [log('2026-08-01'), log('2026-08-02')]]])} />);
-  await act(async () => screen.getByText('Nouveau défi').click());
-  fireEvent.change(screen.getByLabelText('Habitude'), { target: { value: 'h1' } });
-  expect(screen.getByRole('status').textContent).toBe('Déjà 2 jours ce mois-là. Encore 20 jours pour le tenir.');
-  fireEvent.change(screen.getByLabelText('Jours visés'), { target: { value: '25' } });
-  expect(screen.getByRole('status').textContent).toContain('22 jours au maximum');
+  await cliquer('Nouveau défi');
+  await cliquer('Méditation');
+  expect(screen.getByRole('status').textContent).toBe('Déjà 2 jours ce mois-là. Tu peux en viser 22 au maximum.');
+  const jours = screen.getByLabelText('Jours visés') as HTMLInputElement;
+  fireEvent.change(jours, { target: { value: '25' } });
+  await cliquer('Lancer le défi');
+  expect(screen.getByRole('alert').textContent).toContain('22 jours au maximum');
+  expect(ecrire.createChallenge).not.toHaveBeenCalled();
+  fireEvent.change(jours, { target: { value: '2' } });
+  expect(screen.getByRole('alert').textContent).toBe('Tu en as déjà fait 2 ce mois-là : vise plus.');
+  fireEvent.change(jours, { target: { value: '25' } });
+  // « Diminuer » ramène tout de suite dans le possible, et ne laisse plus remonter.
+  await cliquer('Diminuer');
+  expect(jours.value).toBe('22');
+  expect(screen.getByRole('button', { name: 'Augmenter' })).toHaveProperty('disabled', true);
 });
 
 describe('ChallengeSection — suppression', () => {
@@ -145,7 +171,6 @@ describe('ChallengeSection — suppression', () => {
 it('un défi commencé ne se ferme pas sans demander ; vierge, si', async () => {
   etat.challenges = [];
   render(<><ChallengeSection logsByHabit={new Map()} /><LeaveDialog /></>);
-  const cliquer = (nom: string) => act(async () => screen.getByRole('button', { name: nom }).click());
   await cliquer('Nouveau défi');
   await cliquer('Annuler');
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -160,4 +185,17 @@ it('un défi commencé ne se ferme pas sans demander ; vierge, si', async () => 
   expect(screen.getByRole('alertdialog')).toBeTruthy();
   await cliquer('Quitter');
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('le nombre proposé reste possible en fin de mois, et ne reproche rien avant l’habitude', async () => {
+  etat.today = new Date('2026-08-26T10:00:00');
+  etat.challenges = [];
+  render(<ChallengeSection logsByHabit={new Map()} />);
+  await cliquer('Nouveau défi');
+  await cliquer('Lancer le défi');
+  expect(screen.getByRole('alert').textContent).toBe('Choisis l’habitude à tenir.');
+  await cliquer('Méditation');
+  expect(screen.getByLabelText('Jours visés')).toHaveProperty('value', '6'); // du 26 au 31
+  await cliquer('Lancer le défi');
+  expect(ecrire.createChallenge).toHaveBeenCalledExactlyOnceWith({ habitId: 'h1', month: '2026-08', targetDays: 6 });
 });

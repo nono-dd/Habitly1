@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Habit } from '../db/types.ts';
 import type { HeatCell } from './heatmap.ts';
-import { tint, cellStyle, INTENSITY_ALPHA } from './color.ts';
+import { tint, cellStyle, markedCellStyle, INTENSITY_ALPHA } from './color.ts';
 
 describe('tint', () => {
   it('convertit un hex en rgba avec l’alpha par défaut', () => {
@@ -63,5 +63,16 @@ describe('cellStyle', () => {
     };
     expect(cellStyle(chiffree, cell('done', 1)).background).toBe(tint(habit.color, INTENSITY_ALPHA[1]));
     expect(cellStyle(chiffree, cell('done', 4)).background).toBe(tint(habit.color, INTENSITY_ALPHA[4]));
+  });
+});
+
+describe('markedCellStyle', () => {
+  it('ajoute une coche aux jours faits, et à eux seuls', () => {
+    const fait = markedCellStyle(habit, cell('done', 1)).background;
+    expect(fait).toContain('var(--mark-done)');
+    expect(fait.endsWith(habit.color)).toBe(true);
+    for (const s of ['missed', 'frozen', 'paused', 'rest', 'todo', 'future'] as const) {
+      expect(markedCellStyle(habit, cell(s))).toEqual(cellStyle(habit, cell(s)));
+    }
   });
 });

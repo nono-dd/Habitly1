@@ -12,6 +12,9 @@ void requestPersistentStorage();
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('Élément #root introuvable dans index.html');
 
+// Absent de l'app publiée : la condition y est fausse dès la construction.
+if (import.meta.env.MODE === 'demo') await (await import('./dev/demo.ts')).fillDemo();
+
 createRoot(rootEl).render(
   <StrictMode>
     <ErrorBoundary>

@@ -21,6 +21,7 @@ import { useToday } from '../../hooks/useToday.ts';
 import { Icon } from '../ui/Icon.tsx';
 import {
   BackHeader,
+  Field,
   Segmented,
   clickableCard,
   inputClass,
@@ -108,8 +109,18 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
 
   const today = useToday();
   const age = computeAge(birthDate || undefined, today);
-  const namesValid = isValidPersonName(firstName) && isValidLastName(lastName);
-  const birthValid = isValidBirthDate(birthDate, today);
+  // Pas de bouton ici : chaque frappe s'enregistre, donc chaque refus se dit aussitôt.
+  const problems = {
+    first: firstName.trim() === ''
+      ? 'Écris ton prénom : sans lui, rien n’est enregistré.'
+      : isValidPersonName(firstName)
+        ? undefined
+        : 'Lettres uniquement (tirets et apostrophes acceptés).',
+    last: isValidLastName(lastName) ? undefined : 'Lettres uniquement (tirets et apostrophes acceptés).',
+    birth: isValidBirthDate(birthDate, today)
+      ? undefined
+      : `Choisis une date entre le 1er janvier 1900 et aujourd’hui (${MAX_AGE_YEARS} ans au plus).`,
+  };
 
   /** Reflète chaque frappe dans le brouillon, ne persiste que si valide
    *  (mêmes règles que l'onboarding — cf. lib/validation). */
@@ -198,45 +209,47 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             Ton prénom apparaît dans la salutation de l'accueil.
             {age !== null && ` Tu as ${age} ans.`}
           </p>
-          <div className="mt-4 flex gap-2">
-            <input
-              value={firstName}
-              maxLength={NAME_MAX_LENGTH}
-              onChange={(e) => updateProfile(e.target.value, lastName, birthDate)}
-              placeholder="Prénom"
-              aria-label="Prénom"
-              className={`${inputClass} flex-1`}
-            />
-            <input
-              value={lastName}
-              maxLength={NAME_MAX_LENGTH}
-              onChange={(e) => updateProfile(firstName, e.target.value, birthDate)}
-              placeholder="Nom (facultatif)"
-              aria-label="Nom"
-              className={`${inputClass} flex-1`}
-            />
+          <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-4">
+            <Field label="Prénom" htmlFor="profil-prenom" error={problems.first}>
+              <input
+                id="profil-prenom"
+                value={firstName}
+                maxLength={NAME_MAX_LENGTH}
+                onChange={(e) => updateProfile(e.target.value, lastName, birthDate)}
+                autoComplete="given-name"
+                aria-invalid={problems.first !== undefined}
+                aria-describedby={problems.first && 'profil-prenom-erreur'}
+                className={inputClass}
+              />
+            </Field>
+            <Field label="Nom" optional htmlFor="profil-nom" error={problems.last}>
+              <input
+                id="profil-nom"
+                value={lastName}
+                maxLength={NAME_MAX_LENGTH}
+                onChange={(e) => updateProfile(firstName, e.target.value, birthDate)}
+                autoComplete="family-name"
+                aria-invalid={problems.last !== undefined}
+                aria-describedby={problems.last && 'profil-nom-erreur'}
+                className={inputClass}
+              />
+            </Field>
+            <div className="col-span-2">
+              <Field label="Date de naissance" optional htmlFor="profil-naissance" error={problems.birth}>
+                <input
+                  id="profil-naissance"
+                  type="date"
+                  value={birthDate}
+                  min={MIN_BIRTH_DATE}
+                  max={dayKey(today)}
+                  onChange={(e) => updateProfile(firstName, lastName, e.target.value)}
+                  aria-invalid={problems.birth !== undefined}
+                  aria-describedby={problems.birth && 'profil-naissance-erreur'}
+                  className={inputClass}
+                />
+              </Field>
+            </div>
           </div>
-          <label className="mt-2.5 block">
-            <span className="mb-1.5 block text-sm text-muted">Date de naissance (facultative)</span>
-            <input
-              type="date"
-              value={birthDate}
-              min={MIN_BIRTH_DATE}
-              max={dayKey(today)}
-              onChange={(e) => updateProfile(firstName, lastName, e.target.value)}
-              className={inputClass}
-            />
-          </label>
-          {!namesValid && (
-            <p className="mt-2 text-sm text-danger">
-              Prénom requis, lettres uniquement : une saisie invalide n'est pas enregistrée.
-            </p>
-          )}
-          {!birthValid && (
-            <p className="mt-2 text-sm text-danger">
-              Date de naissance entre le 01/01/1900 et aujourd’hui, {MAX_AGE_YEARS} ans maximum.
-            </p>
-          )}
         </section>
 
         <section className="rounded-card bg-surface p-4 sm:p-5">

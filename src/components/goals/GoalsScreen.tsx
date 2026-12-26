@@ -3,13 +3,15 @@ import type { Goal, GoalPriority, Habit, Milestone, Measurement } from '../../db
 import { useActiveGoals, useCompletedOrAbandonedGoals } from '../../hooks/useGoals.ts';
 import { useAllMilestones } from '../../hooks/useMilestones.ts';
 import { useAllMeasurements } from '../../hooks/useMeasurements.ts';
-import { useActiveHabits } from '../../hooks/useHabits.ts';
+import { useAllChallenges } from '../../hooks/useChallenges.ts';
+import { useAllHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogsByHabit } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { goalFacts, goalProgress, daysRemaining } from '../../lib/goals.ts';
-import { formatPct } from '../../lib/tracking.ts';
+import { formatPct, plural } from '../../lib/tracking.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { EmptyState, PageHeader, ProgressBar, clickableCard, pageWidth, primaryButton } from '../ui/kit.tsx';
+import { Waiting } from '../ui/Waiting.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
 import { ChallengeSection } from './ChallengeSection.tsx';
 
@@ -26,7 +28,9 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
   const goals = useActiveGoals();
   const milestones = useAllMilestones();
   const measurements = useAllMeasurements();
-  const habits = useActiveHabits();
+  const habits = useAllHabits();
+  const challenges = useAllChallenges();
+  const closedGoals = useCompletedOrAbandonedGoals();
   const logs = useAllLogs();
   const today = useToday();
 
@@ -50,10 +54,12 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
     return m;
   }, [measurements]);
 
-  const habitsById = useMemo(() => new Map((habits ?? []).map((h) => [h.id, h])), [habits]);
+  const habitsById = useMemo(() => new Map((habits ?? []).filter((h) => !h.archived).map((h) => [h.id, h])), [habits]);
   const logsByHabit = useMemo(() => groupLogsByHabit(logs), [logs]);
 
-  const loading = goals === undefined || milestones === undefined || measurements === undefined;
+  // Tout ou rien : ce qui arriverait d'abord descendrait quand le reste se glisse au-dessus.
+  const loading =
+    !goals || !milestones || !measurements || !habits || !logs || !challenges || !closedGoals;
 
   return (
     <div>
@@ -65,14 +71,13 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
         </button>
       </PageHeader>
 
-      {/* Ordinateur : objectifs à gauche, défis du mois à droite. */}
+      {loading ? <Waiting /> : (
+      /* Ordinateur : objectifs à gauche, défis du mois à droite. */
       <div
         className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:pt-6 xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start xl:gap-x-8 2xl:grid-cols-[minmax(0,1fr)_420px]`}
       >
         <div className="min-w-0">
-        {loading ? (
-          <p className="py-10 text-center text-base text-muted">Chargement…</p>
-        ) : goals.length === 0 ? (
+        {goals.length === 0 ? (
           <EmptyState>Aucun objectif. Choisis « Nouvel objectif » pour commencer.</EmptyState>
         ) : (
           <div className="grid gap-3 md:grid-cols-2 md:gap-4 2xl:grid-cols-3">
@@ -104,10 +109,11 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
 
         {/* Les logs lui sont passés, pas relus : deux `useAllLogs` sur le même
             écran, c'est deux relectures de toute la table à chaque check-in. */}
-        <ChallengeSection logsByHabit={logsByHabit} />
+        <ChallengeSection challenges={challenges} habits={habits} logsByHabit={logsByHabit} />
 
-        <CompletedOrAbandonedSection onOpenGoal={onOpenGoal} />
+        <CompletedOrAbandonedSection goals={closedGoals} onOpenGoal={onOpenGoal} />
       </div>
+      )}
     </div>
   );
 }
@@ -157,7 +163,7 @@ function GoalCard({
         <div className="mt-2 flex flex-wrap justify-between gap-x-3 text-sm text-muted">
           {facts && <span>{facts}</span>}
           <span className={overdue ? 'font-semibold text-danger' : ''}>
-          {overdue ? `En retard de ${Math.abs(remaining)} j` : `${remaining} j ${remaining < 2 ? 'restant' : 'restants'}`}
+          {overdue ? `En retard de ${plural(-remaining, 'jour')}` : `${plural(remaining, 'jour')} ${remaining < 2 ? 'restant' : 'restants'}`}
           </span>
         </div>
       </div>
@@ -165,11 +171,10 @@ function GoalCard({
   );
 }
 
-function CompletedOrAbandonedSection({ onOpenGoal }: { onOpenGoal: (goal: Goal) => void }) {
-  const goals = useCompletedOrAbandonedGoals();
+function CompletedOrAbandonedSection({ goals, onOpenGoal }: { goals: Goal[]; onOpenGoal: (goal: Goal) => void }) {
   const [open, setOpen] = useState(false);
 
-  if (!goals || goals.length === 0) return null;
+  if (goals.length === 0) return null;
 
   return (
     <div className="mt-2 flex flex-col gap-2">

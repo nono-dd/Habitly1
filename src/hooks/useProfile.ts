@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { isProfileComplete, type Profile } from '../lib/profile.ts';
 
-const STORAGE_KEY = 'habit-tracker:profile';
+export const PROFILE_KEY = 'habit-tracker:profile';
 /** Ancienne clé (prénom seul) d'avant l'onboarding — sert uniquement à
  *  préremplir le formulaire de bienvenue, puis est supprimée à la sauvegarde. */
 const LEGACY_NAME_KEY = 'habit-tracker:userName';
 
 function loadProfile(): Profile | null {
-  const raw = localStorage.getItem(STORAGE_KEY);
+  const raw = localStorage.getItem(PROFILE_KEY);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Profile;
@@ -39,7 +39,7 @@ export function useProfile(): [Profile | null, (profile: Profile) => void] {
       ...(next.birthDate ? { birthDate: next.birthDate } : {}),
     };
     setProfile(cleaned);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(cleaned));
     localStorage.removeItem(LEGACY_NAME_KEY);
   }
 

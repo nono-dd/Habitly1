@@ -70,3 +70,14 @@ export function cellStyle(
       return { background: 'transparent' };
   }
 }
+
+/** `cellStyle`, avec une coche sur les jours faits : une couleur claire se distingue mal
+ *  d'une case vide, et la couleur seule ne parle pas à tout le monde. Peinte en fond,
+ *  sans élément de plus : une grille en compte des centaines. */
+export function markedCellStyle(
+  habit: Habit,
+  cell: { state: DayState; level: HeatCell['level'] },
+): { background: string; boxShadow?: string } {
+  const style = cellStyle(habit, cell);
+  return cell.state === 'done' ? { background: `var(--mark-done), ${style.background}` } : style;
+}

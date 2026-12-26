@@ -3,12 +3,17 @@ import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { GoalReview } from '../../db/types.ts';
 import { addReview } from '../../hooks/useGoalReviews.ts';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { confirmSaved } from '../../hooks/useNotice.ts';
+import { useToday } from '../../hooks/useToday.ts';
 import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
+import { dayKey } from '../../lib/frequency.ts';
 import { Sheet } from '../ui/Sheet.tsx';
-import { inputClass, primaryButton, secondaryButton } from '../ui/kit.tsx';
+import { Field, SheetActions, inputClass } from '../ui/kit.tsx';
 
 interface GoalReviewSheetProps {
   goalId: string;
+  startDate: string;
   currentTargetDate: string;
   /** Où en est l'objectif : faire le point sans ces chiffres obligerait à s'en souvenir. */
   state: string;
@@ -26,6 +31,7 @@ const longDate = (day: string) => format(parseISO(day), 'do MMMM yyyy', { locale
  */
 export function GoalReviewSheet({
   goalId,
+  startDate,
   currentTargetDate,
   state,
   remaining,
@@ -39,9 +45,20 @@ export function GoalReviewSheet({
   useUnsavedGuard(note.trim() !== '' || (adjustDate && newTargetDate !== currentTargetDate));
   const close = () => leave(onClose);
 
-  async function handleSubmit() {
-    if (!note.trim()) return;
+  const today = dayKey(useToday());
+  const earliest = startDate > today ? startDate : today;
+  const form = useFormCheck({
+    'point-note': !note.trim() && 'Écris quelques mots sur où tu en es.',
+    'point-echeance':
+      adjustDate &&
+      (!newTargetDate
+        ? 'Choisis une date.'
+        : newTargetDate < earliest && `Choisis une date à partir du ${longDate(earliest)}.`),
+  });
+
+  async function save() {
     await addReview(goalId, note.trim(), adjustDate ? newTargetDate : undefined);
+    confirmSaved('Point enregistré.');
     onClose();
   }
 
@@ -63,15 +80,24 @@ export function GoalReviewSheet({
         )}
       </div>
 
-      <textarea
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        aria-label="Ton point"
-        placeholder="Où en es-tu ? Qu'est-ce qui marche, qu'est-ce qui bloque…"
-        rows={4}
-        autoFocus
-        className={`${inputClass} resize-none`}
-      />
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(save);
+        }}
+      >
+      <Field label="Où en es-tu ?" htmlFor="point-note" error={form.error('point-note')}>
+        <textarea
+          {...form.field('point-note')}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Ce qui marche, ce qui bloque…"
+          rows={4}
+          autoFocus
+          className={`${inputClass} resize-none`}
+        />
+      </Field>
 
       <label className="mt-2 flex min-h-11 items-center gap-3 text-base text-ink">
         <input
@@ -80,30 +106,25 @@ export function GoalReviewSheet({
           onChange={(e) => setAdjustDate(e.target.checked)}
           className="h-5 w-5 accent-ink"
         />
-        Ajuster la date cible
+        Changer l’échéance
       </label>
       {adjustDate && (
-        <input
-          type="date"
-          aria-label="Nouvelle date cible"
-          value={newTargetDate}
-          onChange={(e) => setNewTargetDate(e.target.value)}
-          className={`${inputClass} mt-1`}
-        />
+        <div className="mt-2">
+          <Field label="Nouvelle échéance" htmlFor="point-echeance" error={form.error('point-echeance')}>
+            <input
+              {...form.field('point-echeance')}
+              type="date"
+              min={earliest}
+              value={newTargetDate}
+              onChange={(e) => setNewTargetDate(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+        </div>
       )}
 
-      <div className="mt-5 flex gap-2">
-        <button onClick={close} className={`${secondaryButton} flex-1`}>
-          Annuler
-        </button>
-        <button
-          onClick={() => void handleSubmit()}
-          disabled={!note.trim()}
-          className={`${primaryButton} flex-1`}
-        >
-          Enregistrer
-        </button>
-      </div>
+      <SheetActions label="Enregistrer" onCancel={close} />
+      </form>
     </Sheet>
   );
 }

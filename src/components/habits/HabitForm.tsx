@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import type {
   ChecklistItem,
   Frequency,
@@ -8,7 +7,8 @@ import type {
   Weekday,
 } from '../../db/types.ts';
 import { useAllHabits, type HabitDraft } from '../../hooks/useHabits.ts';
-import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
+import { useFormCheck, type Problems } from '../../hooks/useFormCheck.ts';
+import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import {
   sanitizeText,
   parseQuantity,
@@ -43,7 +43,7 @@ import {
 } from '../../constants/measures.ts';
 import type { HabitTemplate } from '../../constants/habitTemplates.ts';
 import { requestReminderPermission } from '../../hooks/useReminders.ts';
-import { focusField } from '../ui/a11y.ts';
+import { onEnterInField } from '../ui/a11y.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 import {
   BackHeader,
@@ -57,6 +57,7 @@ import {
   secondaryButton,
 } from '../ui/kit.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { NumberInput } from '../ui/NumberInput.tsx';
 import { Setting } from '../ui/Setting.tsx';
 import { StepFields } from '../ui/StepFields.tsx';
 import { TemplateSuggestions } from './TemplateSuggestions.tsx';
@@ -81,15 +82,13 @@ interface GoalDraft {
 }
 
 const typed = (n: number) => String(n).replace('.', ',');
-/** « 10 000 » se tape avec son espace ; borné par lib/validation. */
-const readTarget = (raw: string) => parseQuantity(raw.replace(/\s/g, ''));
 
 const goalFromMeasure = ({ mode, unit, target }: Measure): GoalDraft => ({ mode, unit, target: typed(target) });
 
 /** La mesure qu'un objectif représente, pour la reproposer telle quelle. */
 function measuresOf(goal: GoalDraft): Measure[] {
   if ((goal.mode !== 'quantity' && goal.mode !== 'duration') || goal.other) return [];
-  const target = readTarget(goal.target);
+  const target = parseQuantity(goal.target);
   return target === null ? [] : [{ mode: goal.mode, unit: goal.unit, target }];
 }
 
@@ -188,15 +187,9 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
   const [ignored, setIgnored] = useState<string[]>(() => wordsFoundIn(model?.name ?? ''));
   const [manual, setManual] = useState<Manual>({});
   const [items, setItems] = useState(() => stepsFromTracking(base?.tracking));
-  /** Les messages d'erreur attendent une tentative d'envoi : reprocher un champ
-   *  vide avant toute frappe est hostile. */
-  const [tried, setTried] = useState(false);
   const [open, setOpen] = useState<Section | null>(null);
-  const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
-  /** Envoi en cours : Entrée tapée deux fois créerait deux habitudes. */
-  const sending = useRef(false);
 
   const allHabits = useAllHabits();
 
@@ -270,7 +263,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
 
   /* ── Validation ── */
   const isDuration = goal.mode === 'duration';
-  const target = readTarget(goal.target);
+  const target = parseQuantity(goal.target);
   const unit = goal.unit.trim();
   /** Étapes retenues à l'enregistrement : une ligne laissée en blanc ne doit pas
    *  devenir une étape impossible à cocher. */
@@ -279,14 +272,17 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
     .filter((i) => i.label.length > 0);
 
   const hasGoal = goal.mode === 'quantity' || isDuration;
-  const errors = {
-    name: name.length === 0,
-    days: rhythm.days?.length === 0,
-    unit: goal.mode === 'quantity' && unit.length === 0,
-    target: hasGoal && target === null,
-    steps: goal.mode === 'steps' && filledItems.length === 0,
+  const problems: Problems = {
+    'habit-nom': name.length === 0 && 'Donne un nom à ton habitude.',
+    'habit-jour-1': rhythm.days?.length === 0 && 'Choisis au moins un jour.',
+    'habit-unit': goal.mode === 'quantity' && unit.length === 0 && 'Indique ce que tu comptes : pages, km, verres…',
+    'habit-target':
+      hasGoal && target === null && `Indique un nombre entre 0 et ${formatNumber(MAX_QUANTITY_VALUE)}.`,
+    'habit-etape-1': goal.mode === 'steps' && filledItems.length === 0 && 'Donne un intitulé à au moins une étape.',
   };
-  const canSubmit = !Object.values(errors).some(Boolean);
+  const form = useFormCheck(problems, (id) => {
+    if (id !== 'habit-nom') setOpen(id === 'habit-jour-1' ? 'days' : 'goal');
+  });
 
   const everyDay = days.length === 7;
   const frequency: Frequency =
@@ -339,33 +335,14 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
     setIgnored(wordsFoundIn(picked.name));
     setManual({});
     setItems(stepsFromTracking(picked.tracking));
-    setTried(false);
+    form.forget();
     // La suggestion touchée disparaît : sans cela, le focus se perdrait avec elle.
     nameRef.current?.focus();
   }
 
-  async function handleSubmit() {
-    if (sending.current) return;
-    // Bouton laissé actif : grisé, il ne dirait pas ce qui manque. Le clic
-    // affiche les messages et mène au PREMIER champ à compléter.
-    if (!canSubmit) {
-      // Ouverte tout de suite : un champ replié ne peut pas recevoir le focus.
-      flushSync(() => {
-        setTried(true);
-        if (!errors.name) setOpen(errors.days ? 'days' : 'goal');
-      });
-      const id = errors.name
-        ? 'habit-nom'
-        : errors.days
-          ? 'habit-jour-1'
-          : errors.unit
-            ? 'habit-unit'
-            : errors.target
-              ? 'habit-target'
-              : 'habit-etape-1';
-      focusField(id);
-      return;
-    }
+  const handleSubmit = () => form.submit(save);
+
+  async function save() {
     // Demandé ici, dans la foulée du geste, et seulement pour un rappel nouveau.
     if (reminderTime && reminderTime !== habit?.reminderTime) void requestReminderPermission();
 
@@ -375,21 +352,16 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
         : hasGoal
           ? { type: 'QUANTITY', unit, target: target!, inputMode: isDuration ? 'timer' : 'manual' }
           : { type: 'BOOLEAN' };
-    sending.current = true;
-    try {
-      await onSubmit({
-        name,
-        icon,
-        color,
-        frequency,
-        tracking,
-        // `undefined` explicite pour effacer la valeur en édition (Dexie retire la clé).
-        category: sanitizeText(category, CATEGORY_MAX_LENGTH) || undefined,
-        reminderTime: reminderTime || undefined,
-      });
-    } finally {
-      sending.current = false;
-    }
+    await onSubmit({
+      name,
+      icon,
+      color,
+      frequency,
+      tracking,
+      // `undefined` explicite pour effacer la valeur en édition (Dexie retire la clé).
+      category: sanitizeText(category, CATEGORY_MAX_LENGTH) || undefined,
+      reminderTime: reminderTime || undefined,
+    });
   }
 
   /** Commun aux quatre lignes. Les mots lus dans la phrase quittent le nom : la
@@ -407,28 +379,23 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
       <BackHeader title={habit ? 'Modifier l’habitude' : 'Nouvelle habitude'} parent="Aujourd’hui" onBack={onCancel} />
 
       <div className={`${pageWidth} pb-6 pt-2 md:pt-8`}>
-        <div className="mx-auto flex max-w-2xl flex-col gap-5">
-          <Field label={habit ? 'Nom' : 'Que veux-tu faire ?'} htmlFor="habit-nom">
+        <div
+          className="mx-auto flex max-w-2xl flex-col gap-5"
+          onKeyDown={onEnterInField(() => void handleSubmit())}
+        >
+          <Field label={habit ? 'Nom' : 'Que veux-tu faire ?'} htmlFor="habit-nom" error={form.error('habit-nom')}>
             <input
               ref={nameRef}
-              id="habit-nom"
+              {...form.field('habit-nom')}
               value={text}
               maxLength={habit ? HABIT_NAME_MAX_LENGTH : PHRASE_MAX_LENGTH}
               onChange={(e) => handleText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleSubmit();
-              }}
               placeholder="ex. Lire 20 pages à 21h"
               autoComplete="off"
               // Champ déjà rempli : le clavier du téléphone cacherait les réglages.
               autoFocus={!base}
-              aria-invalid={tried && errors.name}
-              aria-describedby={tried && errors.name ? 'habit-nom-erreur' : undefined}
-              className={`${inputClass} md:py-3 md:text-lg ${tried && errors.name ? '!border-danger' : ''}`}
+              className={`${inputClass} md:py-3 md:text-lg`}
             />
-            {tried && errors.name && (
-              <FieldError id="habit-nom-erreur">Donne un nom à ton habitude.</FieldError>
-            )}
             {phrase.unsupported && (
               <p aria-live="polite" className="mt-2 text-sm text-ink">
                 L’app ne sait pas encore suivre « {phrase.unsupported} ». Choisis plutôt des jours
@@ -461,7 +428,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                 </div>
               </div>
 
-              <Setting label="Rythme" value={!errors.days && describeFrequency(frequency)} {...section('days')}>
+              <Setting label="Rythme" value={!problems['habit-jour-1'] && describeFrequency(frequency)} {...section('days')}>
                 <Segmented
                   className="max-sm:[&>button]:px-1"
                   options={[
@@ -523,7 +490,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                   </div>
                   )
                 )}
-                {tried && errors.days && <FieldError>Choisis au moins un jour.</FieldError>}
+                {form.error('habit-jour-1') && <FieldError>{form.error('habit-jour-1')}</FieldError>}
               </Setting>
 
               <Setting label="Objectif" value={goalValue} {...section('goal')}>
@@ -558,17 +525,15 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
 
                 {goal.other && (
                   <div className="mt-4">
-                    <label className="mb-1.5 block text-sm text-muted" htmlFor="habit-unit">
-                      Tu comptes quoi ?
-                    </label>
-                    <input
-                      id="habit-unit"
-                      value={goal.unit}
-                      onChange={(e) => setGoal({ unit: e.target.value })}
-                      placeholder="ex. exercices"
-                      aria-invalid={tried && errors.unit}
-                      className={`${inputClass} ${tried && errors.unit ? '!border-danger' : ''}`}
-                    />
+                    <Field label="Tu comptes quoi ?" htmlFor="habit-unit" error={form.error('habit-unit')}>
+                      <input
+                        {...form.field('habit-unit')}
+                        value={goal.unit}
+                        onChange={(e) => setGoal({ unit: e.target.value })}
+                        placeholder="ex. exercices"
+                        className={inputClass}
+                      />
+                    </Field>
                     <div role="group" aria-label="Unités courantes" className="mt-2 flex flex-wrap gap-1.5">
                       {otherMeasures.map((m) => (
                         <Chip
@@ -579,50 +544,22 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                         />
                       ))}
                     </div>
-                    {tried && errors.unit && (
-                      <FieldError>Indique ce que tu comptes : pages, km, verres…</FieldError>
-                    )}
                   </div>
                 )}
 
                 {hasGoal && (!goal.other || unit !== '') && (
                   <div className="mt-4">
-                    <div className="flex items-center gap-2">
-                      <StepButton
-                        icon="minus"
-                        label="Diminuer"
-                        disabled={lower === null}
-                        onClick={() => lower !== null && setGoal({ target: typed(lower) })}
-                      />
-                      <input
-                        id="habit-target"
-                        aria-label="Combien ?"
-                        aria-describedby="habit-target-unite"
-                        inputMode="decimal"
+                    <Field label="Combien ?" htmlFor="habit-target" error={form.error('habit-target')}>
+                      <NumberInput
+                        {...form.field('habit-target')}
                         value={goal.target}
-                        onChange={(e) => setGoal({ target: e.target.value })}
-                        aria-invalid={tried && errors.target}
-                        className={`${inputClass} !w-24 text-center text-lg font-bold ${
-                          tried && errors.target ? '!border-danger' : ''
-                        }`}
+                        onChange={(next) => setGoal({ target: next })}
+                        unit={`${unitName(unit)} ${everyDay ? 'par jour' : 'à chaque fois'}`}
+                        steps={{ lower, higher: higher !== null && higher <= MAX_QUANTITY_VALUE ? higher : null }}
                       />
-                      <StepButton
-                        icon="plus"
-                        label="Augmenter"
-                        disabled={higher === null || higher > MAX_QUANTITY_VALUE}
-                        onClick={() => higher !== null && setGoal({ target: typed(higher) })}
-                      />
-                      <span id="habit-target-unite" className="min-w-0 break-words pl-1 text-sm text-muted">
-                        {unitName(unit)} {everyDay ? 'par jour' : 'à chaque fois'}
-                      </span>
-                    </div>
+                    </Field>
                     {isDuration && (
                       <p className="mt-2 text-sm text-muted">Un chronomètre t’attendra sur l’accueil.</p>
-                    )}
-                    {tried && errors.target && (
-                      <FieldError>
-                        Indique un nombre entre 0 et {formatNumber(MAX_QUANTITY_VALUE)}.
-                      </FieldError>
                     )}
                   </div>
                 )}
@@ -638,7 +575,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                       onAdd={() => setItems((prev) => [...prev, newItem()])}
                       idPrefix="habit-etape"
                     />
-                    {tried && errors.steps && <FieldError>Donne un intitulé à au moins une étape.</FieldError>}
+                    {form.error('habit-etape-1') && <FieldError>{form.error('habit-etape-1')}</FieldError>}
                   </div>
                 )}
               </Setting>
@@ -719,7 +656,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
                     </div>
                   </Field>
 
-                  <Field label="Catégorie" htmlFor="habit-categorie">
+                  <Field label="Catégorie" optional htmlFor="habit-categorie">
                     <input
                       id="habit-categorie"
                       value={category}
@@ -746,7 +683,8 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
 
           {/* Archivage / suppression (édition uniquement) */}
           {habit && onArchive && (
-            <button onClick={() => setConfirmArchive(true)} className={secondaryButton}>
+            // Sans confirmation : le message d'arrivée permet de revenir en arrière.
+            <button onClick={() => leave(() => void onArchive())} className={secondaryButton}>
               <Icon name="archive" size={16} />
               Archiver l’habitude
             </button>
@@ -767,7 +705,6 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
         label={habit ? 'Enregistrer' : 'Créer l’habitude'}
         onSubmit={() => void handleSubmit()}
         onCancel={onCancel}
-        disabled={!canSubmit}
       />
 
       {confirmDelete && habit && onDelete && (
@@ -783,44 +720,7 @@ export function HabitForm({ habit, template, reminderNotice, onSubmit, onArchive
           onCancel={() => setConfirmDelete(false)}
         />
       )}
-
-      {confirmArchive && habit && onArchive && (
-        <ConfirmDialog
-          title={`Archiver « ${habit.name} » ?`}
-          message="L’habitude quitte l’accueil et ne compte plus dans les statistiques du jour. Son historique, ses séries et ses badges sont conservés — tu pourras la restaurer depuis l’accueil."
-          confirmLabel="Archiver"
-          onConfirm={() => {
-            setConfirmArchive(false);
-            void onArchive();
-          }}
-          onCancel={() => setConfirmArchive(false)}
-        />
-      )}
     </div>
-  );
-}
-
-function StepButton({
-  icon,
-  label,
-  disabled,
-  onClick,
-}: {
-  icon: IconName;
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      disabled={disabled}
-      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-chip bg-surface-2 text-ink transition duration-150 active:scale-[0.97] disabled:opacity-40"
-    >
-      <Icon name={icon} size={20} stroke={2.2} />
-    </button>
   );
 }
 

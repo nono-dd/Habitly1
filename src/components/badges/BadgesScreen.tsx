@@ -8,6 +8,7 @@ import { useToday } from '../../hooks/useToday.ts';
 import { getHabitStats } from '../../lib/streaks.ts';
 import { BADGE_CATALOG, BADGE_GROUPS, type BadgeDef } from '../../lib/badges.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { Waiting } from '../ui/Waiting.tsx';
 import { PageHeader, ProgressBar, Segmented, pageWidth } from '../ui/kit.tsx';
 
 const NEW_WINDOW_MS = 1000 * 60 * 60 * 48; // « Nouveau » pendant 48 h
@@ -87,19 +88,21 @@ export function BadgesScreen() {
     return null;
   }
 
+  const ready = earned !== undefined && habits !== undefined && logs !== undefined;
   const unlockedCount = BADGE_CATALOG.filter((b) => earnedAtByType.has(b.id)).length;
 
   return (
     <div>
       <PageHeader
         title="Réussites"
-        subtitle={`${unlockedCount} badges sur ${BADGE_CATALOG.length} débloqués`}
+        // Pas de « 0 badge » le temps de lire la base.
+        subtitle={ready ? `${unlockedCount} badges sur ${BADGE_CATALOG.length} débloqués` : '\u00a0'}
       >
         <Segmented className="w-full max-w-[420px] md:w-[340px]" options={FILTERS} value={filter} onChange={setFilter} />
       </PageHeader>
 
       <div className={`${pageWidth} pb-8`}>
-      {BADGE_GROUPS.map((group) => {
+      {!ready ? <Waiting /> : BADGE_GROUPS.map((group) => {
         const items = BADGE_CATALOG.filter(
           (b) =>
             b.group === group &&

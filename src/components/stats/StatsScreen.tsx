@@ -14,6 +14,7 @@ import { buildMonthCalendar, type MonthDayCell } from '../../lib/heatmap.ts';
 import { formatNumber, formatPct, isDayComplete, plural } from '../../lib/tracking.ts';
 import { WEEKDAYS_ORDERED, WEEKDAY_INITIALS, dayKey } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { Waiting } from '../ui/Waiting.tsx';
 import { HabitTile, IconButton, PageHeader, ProgressBar, Segmented, pageWidth } from '../ui/kit.tsx';
 
 /** Fenêtres d'analyse proposées (jours). */
@@ -119,11 +120,17 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
     return bestDay.pct > worstDay.pct ? { bestDay, worstDay } : { bestDay: undefined, worstDay: undefined };
   }, [weekdayRates, period]);
 
+  const header = (
+    <PageHeader title="Statistiques">
+      <Segmented options={PERIOD_OPTIONS} value={period} onChange={setPeriod} />
+    </PageHeader>
+  );
+  // D'un bloc : les cartes ne se remplissent pas une à une en poussant les suivantes.
+  if (!rates || !monthCalendar || !weekdayRates) return <div>{header}<Waiting /></div>;
+
   return (
     <div>
-      <PageHeader title="Statistiques">
-        <Segmented options={PERIOD_OPTIONS} value={period} onChange={setPeriod} />
-      </PageHeader>
+      {header}
 
       {/* Deux colonnes sur tablette, trois sur ordinateur : chaque carte garde la largeur pour laquelle elle
           est dessinée (un calendrier étiré sur 700 px aurait des cases énormes). */}
@@ -169,9 +176,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
         </div>
 
         <Card title="Par habitude" hint={`Tenu sur prévu, comparé aux ${period} jours d’avant`}>
-          {!rates ? (
-            <p className="text-sm text-muted">Chargement…</p>
-          ) : rates.length === 0 ? (
+          {rates.length === 0 ? (
             <p className="text-sm text-muted">Aucune habitude.</p>
           ) : (
             <div className="flex flex-col gap-4 xl:gap-5">
@@ -207,7 +212,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
         </Card>
 
         <Card
-          title={monthCalendar ? monthCalendar.monthLabel : 'Mois'}
+          title={monthCalendar.monthLabel}
           action={
             <div className="-mr-2 flex">
               <IconButton
@@ -224,38 +229,34 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
             </div>
           }
         >
-          {!monthCalendar ? (
-            <p className="text-sm text-muted">Chargement…</p>
-          ) : (
-            <div className="mx-auto flex max-w-[360px] flex-col gap-1 xl:max-w-[440px]">
-              <div className="grid grid-cols-7 gap-1">
-                {WEEKDAYS_ORDERED.map((wd) => (
-                  <span key={wd} className="text-center text-xs text-muted">
-                    {WEEKDAY_INITIALS[wd]}
-                  </span>
-                ))}
-              </div>
-              {monthCalendar.weeks.filter((w) => w.days.some((d) => d.inMonth)).map((week) => (
-                <div key={week.key} className="grid grid-cols-7 gap-1">
-                  {week.days.map((day) => (
-                    <MonthCell key={day.key} day={day} />
-                  ))}
-                </div>
+          <div className="mx-auto flex max-w-[360px] flex-col gap-1 xl:max-w-[440px]">
+            <div className="grid grid-cols-7 gap-1">
+              {WEEKDAYS_ORDERED.map((wd) => (
+                <span key={wd} className="text-center text-xs text-muted">
+                  {WEEKDAY_INITIALS[wd]}
+                </span>
               ))}
-              <div className="mt-2 flex items-center justify-center gap-1 text-xs text-muted">
-                <span className="mr-1">Rien de tenu</span>
-                {[0, 25, 50, 75, 100].map((ratio) => (
-                  <span
-                    key={ratio}
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 rounded-mark"
-                    style={{ background: monthShade(ratio) }}
-                  />
-                ))}
-                <span className="ml-1">Tout tenu</span>
-              </div>
             </div>
-          )}
+            {monthCalendar.weeks.filter((w) => w.days.some((d) => d.inMonth)).map((week) => (
+              <div key={week.key} className="grid grid-cols-7 gap-1">
+                {week.days.map((day) => (
+                  <MonthCell key={day.key} day={day} />
+                ))}
+              </div>
+            ))}
+            <div className="mt-2 flex items-center justify-center gap-1 text-xs text-muted">
+              <span className="mr-1">Rien de tenu</span>
+              {[0, 25, 50, 75, 100].map((ratio) => (
+                <span
+                  key={ratio}
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 rounded-mark"
+                  style={{ background: monthShade(ratio) }}
+                />
+              ))}
+              <span className="ml-1">Tout tenu</span>
+            </div>
+          </div>
         </Card>
 
         {/* Sur ordinateur, les deux graphiques se partagent la troisième colonne. */}
@@ -266,9 +267,7 @@ export function StatsScreen({ onOpenActivity }: { onOpenActivity: () => void }) 
             ? { hint: 'En %, seulement les habitudes à jours fixes' }
             : { hint: 'En % de ce qui était prévu' })}
         >
-          {!weekdayRates ? (
-            <p className="text-sm text-muted">Chargement…</p>
-          ) : weekdayRates.every((w) => w.sampleSize === 0) ? (
+          {weekdayRates.every((w) => w.sampleSize === 0) ? (
             <p className="text-sm text-muted">Pas encore assez de données.</p>
           ) : (
             <PctBars data={weekdayRates} highlight={(w) => w.weekday === bestDay?.weekday} />
@@ -390,7 +389,7 @@ function PctBars<T extends { label: string; pct: number | null }>({
             interval={0}
             tick={{ fill: 'var(--color-muted)', fontSize: 12 }}
           />
-          <Bar dataKey="pct" radius={[5, 5, 5, 5]} maxBarSize={36}>
+          <Bar dataKey="pct" radius={[5, 5, 5, 5]} maxBarSize={36} isAnimationActive={false}>
             <LabelList dataKey="pct" position="top" fill="var(--color-ink)" fontSize={12} fontWeight={600} />
             {data.map((d, i) => (
               <Cell key={d.label} fill={highlight(d, i) ? 'var(--color-ink)' : 'var(--color-control)'} />

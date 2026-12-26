@@ -8,10 +8,13 @@ import {
   deleteJournalEntry,
   restoreJournalEntry,
 } from '../../hooks/usePrivateJournal.ts';
-import { useUndoDelete } from '../../hooks/useNotice.ts';
+import { useFormCheck } from '../../hooks/useFormCheck.ts';
+import { confirmSaved, useUndoDelete } from '../../hooks/useNotice.ts';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { useVault } from '../../hooks/useVault.tsx';
-import { EmptyState, IconButton, inputClass, pageWidth, primaryButton } from '../ui/kit.tsx';
+import { HabitPicker } from '../ui/HabitPicker.tsx';
+import { EmptyState, Field, IconButton, inputClass, pageWidth, primaryButton } from '../ui/kit.tsx';
+import { Waiting } from '../ui/Waiting.tsx';
 
 interface PrivateJournalViewProps {
   habits: Habit[];
@@ -25,56 +28,58 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
   const [linkedHabitId, setLinkedHabitId] = useState('');
 
   useUnsavedGuard(text.trim() !== '');
+  const form = useFormCheck({ 'journal-note': !text.trim() && 'Écris ta note avant de l’ajouter.' });
   // Ici et non dans la carte : elle disparaît avec sa note, et le message avec elle.
   const remove = useUndoDelete(deleteJournalEntry, restoreJournalEntry, (n) =>
     n > 1 ? `${n} notes supprimées.` : 'Note supprimée.',
   );
 
   async function handleAdd() {
-    if (!key || !text.trim()) return;
+    if (!key) return;
     await addJournalEntry(key, text.trim(), linkedHabitId || undefined);
     setText('');
     setLinkedHabitId('');
+    confirmSaved('Note ajoutée.');
   }
 
   return (
     <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:gap-4 xl:grid xl:grid-cols-[400px_minmax(0,1fr)] xl:items-start`}>
-      <div className="rounded-card bg-surface p-4">
-        <textarea
-          aria-label="Nouvelle note"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Écrire quelque chose…"
-          rows={3}
-          className={`${inputClass} resize-none`}
-        />
+      <form
+        noValidate
+        className="flex flex-col gap-4 rounded-card bg-surface p-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(handleAdd);
+        }}
+      >
+        <Field label="Nouvelle note" htmlFor="journal-note" error={form.error('journal-note')}>
+          <textarea
+            {...form.field('journal-note')}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={3}
+            className={`${inputClass} resize-none`}
+          />
+        </Field>
         {habits.length > 0 && (
-          <select
-            aria-label="Habitude liée"
-            value={linkedHabitId}
-            onChange={(e) => setLinkedHabitId(e.target.value)}
-            className={`${inputClass} mt-3`}
-          >
-            <option value="">Aucune habitude liée</option>
-            {habits.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
-          </select>
+          <Field label="Habitude liée" optional>
+            <HabitPicker
+              id="journal-habitude"
+              habits={habits}
+              value={linkedHabitId}
+              onChange={setLinkedHabitId}
+              none="Aucune"
+            />
+          </Field>
         )}
-        <button
-          onClick={() => void handleAdd()}
-          disabled={!text.trim()}
-          className={`${primaryButton} mt-3 w-full`}
-        >
+        <button type="submit" className={`${primaryButton} w-full`}>
           Ajouter
         </button>
-      </div>
+      </form>
 
       <div className="flex min-w-0 flex-col gap-3">
       {entries === undefined ? (
-        <p className="py-6 text-center text-base text-muted">Chargement…</p>
+        <Waiting className="py-6" />
       ) : entries.length === 0 ? (
         <EmptyState>Aucune note pour l'instant.</EmptyState>
       ) : (

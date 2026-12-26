@@ -1,18 +1,29 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import {
+  Activity,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useTransition,
+  type ReactNode,
+} from 'react';
 import { format, isSameDay } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import type { Habit, Goal } from './db/types.ts';
+import type { Habit, HabitLog, Goal } from './db/types.ts';
 import type { Profile } from './lib/profile.ts';
 import type { HabitTemplate } from './constants/habitTemplates.ts';
 import {
   createHabit,
   updateHabit,
   archiveHabit,
+  unarchiveHabit,
   deleteHabit,
   type HabitDraft,
 } from './hooks/useHabits.ts';
 import { nextDueDate } from './lib/frequency.ts';
-import { createGoal, updateGoal, setGoalStatus, type GoalDraft } from './hooks/useGoals.ts';
+import { changeGoalStatus } from './hooks/goalStatus.ts';
+import { createGoal, updateGoal, type GoalDraft } from './hooks/useGoals.ts';
 import { HomeScreen } from './components/checkin/HomeScreen.tsx';
 import { HabitDetail } from './components/detail/HabitDetail.tsx';
 import { BadgesScreen } from './components/badges/BadgesScreen.tsx';
@@ -20,6 +31,7 @@ import { ActivityScreen } from './components/activity/ActivityScreen.tsx';
 import { GoalsScreen } from './components/goals/GoalsScreen.tsx';
 import { BottomNav } from './components/layout/BottomNav.tsx';
 import { SideNav } from './components/layout/SideNav.tsx';
+import { prepareWhenIdle, preparedScreen } from './components/preparedScreen.ts';
 import type { TabbedScreen } from './components/layout/tabs.ts';
 import { OnboardingScreen } from './components/onboarding/OnboardingScreen.tsx';
 import { useProfile } from './hooks/useProfile.ts';
@@ -27,13 +39,14 @@ import { useBackButton } from './hooks/useBackButton.ts';
 import { useReminders } from './hooks/useReminders.ts';
 import { useTimerAutoStop } from './hooks/useTimerAutoStop.ts';
 import { useWriteErrors } from './hooks/useWriteErrors.ts';
-import { dismissLastingNotice, showNotice } from './hooks/useNotice.ts';
+import { confirmSaved, dismissLastingNotice, showNotice } from './hooks/useNotice.ts';
 import { leave } from './hooks/useUnsavedGuard.ts';
 import { Icon } from './components/ui/Icon.tsx';
 import { IconButton } from './components/ui/kit.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { LeaveDialog } from './components/ui/LeaveDialog.tsx';
 import { NoticeBar } from './components/ui/NoticeBar.tsx';
+import { Waiting } from './components/ui/Waiting.tsx';
 
 /* ── Écrans chargés à la demande ──
  * Le bundle initial ne doit porter que le chemin courant : ouvrir l'app, voir
@@ -42,28 +55,23 @@ import { NoticeBar } from './components/ui/NoticeBar.tsx';
  * - la section privée embarque la crypto du coffre (PBKDF2, chiffrement) alors
  *   que la plupart des sessions ne l'ouvrent jamais ;
  * - formulaires et réglages ne servent qu'à la création/édition, pas au
- *   check-in quotidien. */
-const StatsScreen = lazy(() =>
-  import('./components/stats/StatsScreen.tsx').then((m) => ({ default: m.StatsScreen })),
-);
-const GoalDetailScreen = lazy(() =>
-  import('./components/goals/GoalDetailScreen.tsx').then((m) => ({ default: m.GoalDetailScreen })),
-);
-const HabitForm = lazy(() =>
-  import('./components/habits/HabitForm.tsx').then((m) => ({ default: m.HabitForm })),
-);
-const GoalForm = lazy(() =>
-  import('./components/goals/GoalForm.tsx').then((m) => ({ default: m.GoalForm })),
-);
-const SettingsScreen = lazy(() =>
-  import('./components/settings/SettingsScreen.tsx').then((m) => ({ default: m.SettingsScreen })),
-);
-const PrivateGate = lazy(() =>
-  import('./components/private/PrivateGate.tsx').then((m) => ({ default: m.PrivateGate })),
-);
-const PrivateScreen = lazy(() =>
-  import('./components/private/PrivateScreen.tsx').then((m) => ({ default: m.PrivateScreen })),
-);
+ *   check-in quotidien.
+ *
+ * « Au premier usage » ne veut pas dire « attendre » : une fois l'accueil affiché, ils
+ * sont préparés un par un quand l'appareil ne fait rien (cf. `prepareWhenIdle`). */
+const StatsScreen = preparedScreen(() => import('./components/stats/StatsScreen.tsx').then((m) => m.StatsScreen));
+const GoalDetailScreen = preparedScreen(() => import('./components/goals/GoalDetailScreen.tsx').then((m) => m.GoalDetailScreen));
+const HabitForm = preparedScreen(() => import('./components/habits/HabitForm.tsx').then((m) => m.HabitForm));
+const GoalForm = preparedScreen(() => import('./components/goals/GoalForm.tsx').then((m) => m.GoalForm));
+const SettingsScreen = preparedScreen(() => import('./components/settings/SettingsScreen.tsx').then((m) => m.SettingsScreen));
+const PrivateGate = preparedScreen(() => import('./components/private/PrivateGate.tsx').then((m) => m.PrivateGate));
+const PrivateScreen = preparedScreen(() => import('./components/private/PrivateScreen.tsx').then((m) => m.PrivateScreen));
+
+/** Du plus au moins attendu : c'est l'ordre de préparation. */
+const LATER = [HabitForm, GoalForm, GoalDetailScreen, StatsScreen, SettingsScreen, PrivateGate, PrivateScreen];
+
+/** Écrans gardés en mémoire une fois ouverts : on les retrouve comme on les a laissés. */
+type KeptScreen = 'home' | 'goals';
 
 type Screen =
   | TabbedScreen
@@ -101,6 +109,24 @@ const FRAME_BASE =
   'relative flex h-full w-full flex-col overflow-hidden bg-frame ' +
   'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]';
 
+/**
+ * Écran caché plutôt que démonté : jour choisi, filtre, vue et sections ouvertes sont
+ * là au retour, sans rien relire. Caché, il n'écoute plus la base et ne coûte rien.
+ */
+function Kept({ screen, current, children }: { screen: KeptScreen; current: Screen; children: ReactNode }) {
+  const visible = screen === current;
+  const [opened, setOpened] = useState(visible);
+  if (visible && !opened) setOpened(true);
+  if (!opened && !visible) return null;
+  return (
+    <Activity mode={visible ? 'visible' : 'hidden'}>
+      <ErrorBoundary variant="ecran" resetKey={visible}>
+        {children}
+      </ErrorBoundary>
+    </Activity>
+  );
+}
+
 /** Raccourci PWA (cf. `shortcuts` du manifeste) : `/?action=new` démarre
  *  directement sur la création d'habitude, comme le bouton « Nouvelle habitude ». */
 function initialScreen(): Screen {
@@ -111,6 +137,12 @@ function initialScreen(): Screen {
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>(initialScreen);
+  /* Tout changement d'écran passe par `go`. Écrans prêts : il est immédiat. Sinon
+     (l'app vient de s'ouvrir), l'écran courant reste affiché jusqu'à l'arrivée du
+     suivant, au lieu d'un vide ou d'un « Chargement… ». */
+  const [ready, setReady] = useState(false);
+  const [going, whenLoaded] = useTransition();
+  const go = (update: () => void) => (ready ? update() : whenLoaded(update));
   // Premier lancement : tant que le profil n'est pas complété, seul l'écran de
   // bienvenue est rendu (cf. gate en bas de ce composant).
   const [profile, saveProfile] = useProfile();
@@ -127,12 +159,13 @@ export default function App() {
    *  formulaire ouvert doit en donner un vierge, pas garder la saisie abandonnée. */
   const [formId, setFormId] = useState(0);
   const [detail, setDetail] = useState<Habit | null>(null);
+  const [detailLogs, setDetailLogs] = useState<HabitLog[]>();
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [goalDetail, setGoalDetail] = useState<Goal | null>(null);
 
   /** Remonte d'un niveau. Sert au bouton retour du navigateur/Android ET aux
    *  boutons « retour »/« annuler » de l'UI — une seule carte des parents. */
-  function goBack() {
+  const goBack = () => go(() => {
     switch (screen) {
       case 'form':
         setScreen(editing ? 'detail' : 'home');
@@ -153,7 +186,7 @@ export default function App() {
       default:
         setScreen('home'); // detail, settings et les onglets remontent à l'accueil
     }
-  }
+  });
 
   /** Nombre d'écrans que `goBack` remonterait avant l'accueil. */
   function depth(): number {
@@ -181,6 +214,8 @@ export default function App() {
     if (screen !== 'home') dismissLastingNotice();
   }, [screen]);
 
+  const show = (next: Screen) => go(() => setScreen(next));
+
   /** Tout ce qui quitte l'écran passe par `leave` : une saisie en cours demande d'abord. */
   const goBackSafely = () => leave(goBack);
   useBackButton(depth(), goBackSafely);
@@ -188,31 +223,56 @@ export default function App() {
   useReminders();
   useTimerAutoStop();
 
-  function openDetail(habit: Habit) {
-    setDetail(habit);
-    setScreen('detail');
+  useEffect(() => prepareWhenIdle(LATER, () => setReady(true)), []);
+
+  /* Une seule zone défilante pour tous les écrans : chacun commence en haut, sauf ceux
+     qu'on retrouve, à la hauteur où on les a laissés. */
+  const scroller = useRef<HTMLElement>(null);
+  const positions = useRef<Record<KeptScreen, number>>({ home: 0, goals: 0 });
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = screen === 'home' || screen === 'goals' ? positions.current[screen] : 0;
+  }, [screen]);
+  function rememberPosition(e: React.UIEvent<HTMLElement>) {
+    if (screen === 'home' || screen === 'goals') positions.current[screen] = e.currentTarget.scrollTop;
   }
 
-  function openCreate(suggested?: HabitTemplate) {
+  const [freshStart, setFreshStart] = useState(0);
+  /** Retour à l'accueil du jour, en haut et sans filtre. */
+  function goHomeAfresh() {
+    positions.current.home = 0;
+    setFreshStart((n) => n + 1);
+    setScreen('home');
+  }
+
+  const openDetail = (habit: Habit, logs: HabitLog[]) => go(() => {
+    setDetail(habit);
+    setDetailLogs(logs);
+    setScreen('detail');
+  });
+
+  const openCreate = (suggested?: HabitTemplate) => go(() => {
     setEditing(null);
     setTemplate(suggested ?? null);
     setFormId((id) => id + 1);
     setScreen('form');
-  }
+  });
 
-  function openEdit(habit: Habit) {
+  const openEdit = (habit: Habit) => go(() => {
     setEditing(habit);
     setScreen('form');
-  }
+  });
 
   async function handleSubmit(draft: HabitDraft) {
     if (editing) {
       // Édition ouverte depuis Détail (seul point d'entrée actuel) : on y revient,
       // avec les champs modifiés reflétés immédiatement (pas d'attente du re-fetch).
       const updated = await updateHabit(editing.id, draft);
-      setDetail(updated ?? { ...editing, ...draft });
-      setEditing(null);
-      setScreen('detail');
+      go(() => {
+        setDetail(updated ?? { ...editing, ...draft });
+        setEditing(null);
+        setScreen('detail');
+      });
+      confirmSaved('Modifications enregistrées.');
     } else {
       await createHabit(draft);
       const today = new Date();
@@ -226,30 +286,44 @@ export default function App() {
           (later ? ` Premier jour : ${format(next, 'EEEE', { locale: fr })}.` : ''),
         action: { label: 'Une autre', description: 'En créer une autre', run: () => openCreate() },
       });
-      setScreen('home');
+      go(goHomeAfresh);
     }
   }
 
   async function handleArchive() {
-    if (editing) await archiveHabit(editing.id);
-    setEditing(null);
-    setDetail(null);
-    setScreen('home');
+    if (editing) {
+      const { id, name } = editing;
+      await archiveHabit(id);
+      showNotice({
+        message: `« ${name} » est archivée. Son historique est gardé.`,
+        action: { label: 'Annuler', run: () => unarchiveHabit(id) },
+        seconds: 10,
+      });
+    }
+    go(() => {
+      setEditing(null);
+      setDetail(null);
+      setScreen('home');
+    });
   }
 
   /** Suppression définitive : check-ins et badges sont conservés (cf. deleteHabit). */
   async function handleDelete() {
     if (editing) await deleteHabit(editing.id);
-    setEditing(null);
-    setDetail(null);
-    setScreen('home');
+    go(() => {
+      setEditing(null);
+      setDetail(null);
+      setScreen('home');
+    });
   }
 
   function handleImported(importedProfile: Profile | null, summary: string) {
     // Toutes les données ont été remplacées : les ids déjà ouverts ne sont plus fiables.
-    setEditing(null);
-    setDetail(null);
-    setScreen('home');
+    go(() => {
+      setEditing(null);
+      setDetail(null);
+      goHomeAfresh();
+    });
     // Le profil, lui, ne se rafraîchit pas tout seul avec l'écran : `SettingsScreen`
     // a sa PROPRE instance de `useProfile()`, sur le point d'être démontée (l'écran
     // repasse à `home` juste au-dessus) — écrire depuis là-bas ne mettrait à jour
@@ -260,41 +334,52 @@ export default function App() {
     showNotice({ message: summary });
   }
 
-  function openGoalDetail(goal: Goal) {
+  const openGoalDetail = (goal: Goal) => go(() => {
     setGoalDetail(goal);
     setScreen('goalDetail');
-  }
+  });
 
-  function openGoalCreate() {
+  const openGoalCreate = () => go(() => {
     setEditingGoal(null);
     setFormId((id) => id + 1);
     setScreen('goalForm');
-  }
+  });
 
-  function openGoalEdit(goal: Goal) {
+  const openGoalEdit = (goal: Goal) => go(() => {
     setEditingGoal(goal);
     setScreen('goalForm');
-  }
+  });
 
   async function handleGoalSubmit(draft: GoalDraft, steps: string[]) {
     if (editingGoal) {
       // Même logique que handleSubmit (habitudes) : retour à la fiche avec les
       // champs modifiés reflétés immédiatement, pas d'attente du re-fetch.
       await updateGoal(editingGoal.id, draft);
-      setGoalDetail({ ...editingGoal, ...draft });
-      setEditingGoal(null);
-      setScreen('goalDetail');
+      go(() => {
+        setGoalDetail({ ...editingGoal, ...draft });
+        setEditingGoal(null);
+        setScreen('goalDetail');
+      });
+      confirmSaved('Modifications enregistrées.');
     } else {
       await createGoal(draft, steps);
-      setScreen('goals');
+      showNotice({
+        message: `« ${draft.title} » est ajouté.`,
+        // Le message peut suivre sur un autre écran, où une saisie serait en cours.
+        action: { label: 'Un autre', description: 'En créer un autre', run: () => leave(openGoalCreate) },
+        seconds: 10,
+      });
+      show('goals');
     }
   }
 
   async function handleAbandonGoal() {
-    if (editingGoal) await setGoalStatus(editingGoal.id, 'abandoned');
-    setEditingGoal(null);
-    setGoalDetail(null);
-    setScreen('goals');
+    if (editingGoal) await changeGoalStatus(editingGoal, 'abandoned');
+    go(() => {
+      setEditingGoal(null);
+      setGoalDetail(null);
+      setScreen('goals');
+    });
   }
 
   const showTabbed =
@@ -323,9 +408,9 @@ export default function App() {
       <div className={`${FRAME_BASE} md:flex-row`}>
         <SideNav
           current={showTabbed ? (screen as TabbedScreen) : null}
-          onNavigate={(s) => leave(() => setScreen(s))}
+          onNavigate={(s) => leave(() => show(s))}
           onCreate={() => leave(() => (screen === 'goals' ? openGoalCreate() : openCreate()))}
-          onOpenSettings={() => leave(() => setScreen('settings'))}
+          onOpenSettings={() => leave(() => show('settings'))}
           settingsActive={screen === 'settings'}
           firstName={profile.firstName}
         />
@@ -337,84 +422,86 @@ export default function App() {
             ne défilait plus du tout, faute d'être borné. `<main>` échappe à la
             règle grâce à son `overflow-y-auto`, pas cette colonne intermédiaire. */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* `key={screen}` : remonte la zone défilante à chaque changement d'écran —
-              le scroll repart en haut. Sans effet d'entrée : il ne dirait rien de plus,
-              et ferait attendre le texte à chaque onglet. */}
           {/* `<main>` : point de saut du lecteur d'écran, qui n'a sinon aucun moyen
               d'atteindre le contenu sans retraverser la navigation à chaque écran. */}
           <main
-            key={screen}
-            className="pagescroll flex-1 overflow-y-auto overflow-x-hidden"
+            ref={scroller}
+            onScroll={rememberPosition}
+            className="pagescroll relative flex-1 overflow-y-auto overflow-x-hidden"
           >
-              {/* Frontière d'erreur PAR ÉCRAN, hors de la navigation : un écran qui
-                  casse n'emporte plus l'app entière. `key={screen}` la réarme au
-                  changement d'onglet — sinon l'erreur survivrait à la navigation.
-                  Une seule frontière de suspense pour tous les écrans différés. */}
-              <ErrorBoundary key={screen} variant="ecran">
-                <Suspense
-                  fallback={<p className="py-16 text-center text-sm text-faint">Chargement…</p>}
-                >
-              {screen === 'home' && (
+            {going && <Waiting className="pointer-events-none fixed inset-x-0 top-1/2 z-40" />}
+            {/* Au-dessus de tous les écrans : elle garde le précédent affiché pendant
+                que le suivant arrive, et ne sert donc qu'à un démarrage hors accueil. */}
+            <Suspense fallback={<Waiting className="py-16" />}>
+              <Kept screen="home" current={screen}>
                 <HomeScreen
                   onOpenHabit={openDetail}
-                  onOpenSettings={() => setScreen('settings')}
+                  onOpenSettings={() => show('settings')}
                   onCreate={openCreate}
+                  freshStart={freshStart}
                 />
-              )}
-
-              {screen === 'detail' && detail && (
-                <HabitDetail habit={detail} onBack={goBack} onEdit={openEdit} />
-              )}
-
-              {screen === 'form' && (
-                <HabitForm
-                  key={formId}
-                  {...(editing
-                    ? { habit: editing, onArchive: handleArchive, onDelete: handleDelete }
-                    : template
-                      ? { template }
-                      : {})}
-                  onSubmit={handleSubmit}
-                  onCancel={goBackSafely}
-                />
-              )}
-
-              {screen === 'stats' && <StatsScreen onOpenActivity={() => setScreen('activity')} />}
-              {screen === 'badges' && <BadgesScreen />}
-              {screen === 'activity' && <ActivityScreen />}
-
-              {screen === 'settings' && (
-                <SettingsScreen
-                  onBack={goBack}
-                  onImported={handleImported}
-                  onOpenPrivate={() => setScreen('private')}
-                />
-              )}
-
-              {screen === 'private' && (
-                <PrivateGate onBack={goBackSafely}>
-                  <PrivateScreen onBack={goBackSafely} />
-                </PrivateGate>
-              )}
-
-              {screen === 'goals' && (
+              </Kept>
+              <Kept screen="goals" current={screen}>
                 <GoalsScreen onOpenGoal={openGoalDetail} onCreate={openGoalCreate} />
-              )}
+              </Kept>
 
-              {screen === 'goalDetail' && goalDetail && (
-                <GoalDetailScreen goal={goalDetail} onBack={goBack} onEdit={openGoalEdit} />
-              )}
+              {/* Frontière d'erreur PAR ÉCRAN, hors de la navigation : un écran qui
+                  casse n'emporte plus l'app entière. `key={screen}` la réarme au
+                  changement d'onglet — sinon l'erreur survivrait à la navigation. */}
+              <ErrorBoundary key={screen} variant="ecran">
+                {screen === 'detail' && detail && (
+                  <HabitDetail habit={detail} knownLogs={detailLogs} onBack={goBack} onEdit={openEdit} />
+                )}
 
-              {screen === 'goalForm' && (
-                <GoalForm
-                  key={formId}
-                  {...(editingGoal ? { goal: editingGoal, onAbandon: handleAbandonGoal } : {})}
-                  onSubmit={handleGoalSubmit}
-                  onCancel={goBackSafely}
-                />
-              )}
-                </Suspense>
+                {screen === 'form' && (
+                  <HabitForm
+                    key={formId}
+                    {...(editing
+                      ? { habit: editing, onArchive: handleArchive, onDelete: handleDelete }
+                      : template
+                        ? { template }
+                        : {})}
+                    onSubmit={handleSubmit}
+                    onCancel={goBackSafely}
+                  />
+                )}
+
+                {screen === 'stats' && <StatsScreen onOpenActivity={() => show('activity')} />}
+                {screen === 'badges' && <BadgesScreen />}
+                {screen === 'activity' && <ActivityScreen />}
+
+                {screen === 'settings' && (
+                  <SettingsScreen
+                    onBack={goBack}
+                    onImported={handleImported}
+                    onOpenPrivate={() => show('private')}
+                  />
+                )}
+
+                {screen === 'private' && (
+                  <PrivateGate onBack={goBackSafely}>
+                    <PrivateScreen onBack={goBackSafely} />
+                  </PrivateGate>
+                )}
+
+                {screen === 'goalDetail' && goalDetail && (
+                  <GoalDetailScreen
+                    goal={goalDetail}
+                    onBack={goBackSafely}
+                    onEdit={(goal) => leave(() => openGoalEdit(goal))}
+                  />
+                )}
+
+                {screen === 'goalForm' && (
+                  <GoalForm
+                    key={formId}
+                    {...(editingGoal ? { goal: editingGoal, onAbandon: handleAbandonGoal } : {})}
+                    onSubmit={handleGoalSubmit}
+                    onCancel={goBackSafely}
+                  />
+                )}
               </ErrorBoundary>
+            </Suspense>
           </main>
 
           <NoticeBar />
@@ -433,7 +520,7 @@ export default function App() {
           {showTabbed && (
             <BottomNav
               current={screen}
-              onNavigate={(s) => setScreen(s)}
+              onNavigate={show}
               onCreate={() => (screen === 'goals' ? openGoalCreate() : openCreate())}
             />
           )}

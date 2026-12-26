@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, within, fireEvent } from '@testing-library/react';
 import { act } from 'react';
 import type { Goal, Habit, HabitLog, Measurement } from '../../db/types.ts';
 import { MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
@@ -34,6 +34,7 @@ const ecrire = vi.hoisted(() => ({
   deleteMeasurement: vi.fn(async (id: string) => ({ id })),
   restoreMeasurement: vi.fn(async () => {}),
   setGoalStatus: vi.fn(async () => {}),
+  addReview: vi.fn(async () => {}),
 }));
 vi.mock('../../hooks/useGoals.ts', () => ({ useGoal: () => undefined, setGoalStatus: ecrire.setGoalStatus }));
 vi.mock('../../hooks/useMilestones.ts', () => ({
@@ -51,7 +52,7 @@ vi.mock('../../hooks/useMeasurements.ts', () => ({
   deleteMeasurement: ecrire.deleteMeasurement,
   restoreMeasurement: ecrire.restoreMeasurement,
 }));
-vi.mock('../../hooks/useGoalReviews.ts', () => ({ useReviewsForGoal: () => [] }));
+vi.mock('../../hooks/useGoalReviews.ts', () => ({ useReviewsForGoal: () => [], addReview: ecrire.addReview }));
 
 import { GoalDetailScreen } from './GoalDetailScreen.tsx';
 import { NoticeBar } from '../ui/NoticeBar.tsx';
@@ -150,14 +151,16 @@ describe('GoalDetailScreen — relevé QUANTITATIVE (objectif « Perdre du poids
 
   it('borne la magnitude du relevé, mais autorise une valeur négative (dette, perte…)', async () => {
     afficherQuantitatif();
-    const champ = screen.getByPlaceholderText('Valeur (kg)');
+    const champ = screen.getByLabelText('Valeur');
 
     setInput(champ, String(MAX_QUANTITY_VALUE + 1));
-    expect(screen.getByText('Ajouter')).toHaveProperty('disabled', true);
-    expect(screen.getByText(/Un nombre entre/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull(); // rien tant qu'on n'a pas validé
+    await cliquer('Ajouter');
+    expect(screen.getByRole('alert').textContent).toMatch(/^Indique un nombre entre/);
+    expect(ecrire.addMeasurement).not.toHaveBeenCalled();
 
     setInput(champ, '-5'); // légitime : ex. variation négative d'un poids
-    expect(screen.getByText('Ajouter')).toHaveProperty('disabled', false);
+    expect(screen.queryByRole('alert')).toBeNull();
 
     await act(async () => {
       screen.getByText('Ajouter').click();
@@ -167,7 +170,7 @@ describe('GoalDetailScreen — relevé QUANTITATIVE (objectif « Perdre du poids
 
   it('accepte une valeur dans les bornes et l’envoie', async () => {
     afficherQuantitatif();
-    setInput(screen.getByPlaceholderText('Valeur (kg)'), '78.5');
+    setInput(screen.getByLabelText('Valeur'), '78.5');
 
     await act(async () => {
       screen.getByText('Ajouter').click();
@@ -190,26 +193,45 @@ describe('GoalDetailScreen — relevés à corriger', () => {
 
   it('un champ vide n’enregistre pas zéro ; un zéro écrit, si', async () => {
     afficherReleves();
-    const ajouter = screen.getByText('Ajouter');
-    expect(ajouter).toHaveProperty('disabled', true);
-    setInput(screen.getByPlaceholderText('Valeur (kg)'), '   ');
-    expect(ajouter).toHaveProperty('disabled', true);
-    setInput(screen.getByPlaceholderText('Valeur (kg)'), '0');
-    expect(ajouter).toHaveProperty('disabled', false);
+    const champ = screen.getByLabelText('Valeur');
+    setInput(champ, '   ');
+    await cliquer('Ajouter');
+    expect(ecrire.addMeasurement).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Écris la valeur relevée.');
+    expect(document.activeElement).toBe(champ);
+    setInput(champ, '0');
+    await cliquer('Ajouter');
+    expect(ecrire.addMeasurement).toHaveBeenCalledWith('g2', expect.any(Date), 0, undefined);
+    // Le champ s'est vidé : cela ne lui vaut pas un reproche.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Relevé ajouté.')).toBeTruthy();
   });
 
   it('se corrigent : valeur, jour et note', async () => {
     afficherReleves(releve('m1', '2026-08-01', 80), releve('m2', '2026-08-10', 0, 'oups'));
     await cliquer('Corriger : 0 kg, 10 août 2026');
-    setInput(screen.getByLabelText('Valeur (kg)'), '');
-    expect(screen.getByText('Enregistrer')).toHaveProperty('disabled', true);
-    setInput(screen.getByLabelText('Valeur (kg)'), '78,5');
+    const valeur = within(screen.getByRole('dialog')).getByLabelText('Valeur');
+    setInput(valeur, '');
     setInput(screen.getByLabelText('Jour'), '2026-08-13'); // demain
-    expect(screen.getByText('Enregistrer')).toHaveProperty('disabled', true);
+    await cliquer('Enregistrer');
+    // Les deux messages d'un coup, chacun sous son champ, et le focus sur le premier.
+    expect(screen.getAllByRole('alert').map((a) => a.id)).toEqual(['releve-valeur-erreur', 'releve-jour-erreur']);
+    expect(document.activeElement).toBe(valeur);
+    expect(ecrire.updateMeasurement).not.toHaveBeenCalled();
+    setInput(valeur, '78,5');
     setInput(screen.getByLabelText('Jour'), '2026-08-11');
     await cliquer('Enregistrer');
     expect(ecrire.updateMeasurement).toHaveBeenCalledWith('m2', { date: '2026-08-11', value: 78.5, note: 'oups' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('une confirmation n’efface pas le seul retour possible sur une suppression', async () => {
+    afficherReleves(releve('m1', '2026-08-01', 80));
+    await cliquer('Supprimer : 80 kg, 1 août 2026');
+    setInput(screen.getByLabelText('Valeur'), '79');
+    await cliquer('Ajouter');
+    await cliquer('Annuler');
+    expect(ecrire.restoreMeasurement).toHaveBeenCalledWith({ id: 'm1' });
   });
 
   it('se suppriment, et « Annuler » les remet', async () => {
@@ -251,5 +273,32 @@ describe('GoalDetailScreen — terminer, abandonner, rouvrir', () => {
     expect(screen.getByText('23 juillet 2026')).toBeTruthy();
     await cliquer('Rouvrir l’objectif');
     expect(ecrire.setGoalStatus).toHaveBeenLastCalledWith('g2', 'active');
+  });
+});
+
+describe('GoalDetailScreen — faire le point', () => {
+  const ouvrirPoint = async (over: Partial<Goal> = {}) => {
+    render(<GoalDetailScreen goal={{ ...goalQuantitative, ...over }} onBack={vi.fn()} onEdit={vi.fn()} />);
+    await cliquer('Faire le point');
+  };
+  const ecrirePoint = () => fireEvent.change(screen.getByLabelText('Où en es-tu ?'), { target: { value: 'Ça avance' } });
+
+  it('vide, il dit ce qui manque', async () => {
+    await ouvrirPoint();
+    await cliquer('Enregistrer');
+    expect(screen.getByRole('alert').id).toBe('point-note-erreur');
+    expect(ecrire.addReview).not.toHaveBeenCalled();
+  });
+
+  it('refuse de reporter l’échéance à une date passée', async () => {
+    await ouvrirPoint({ targetDate: '2026-08-01' }); // en retard : la laisser telle quelle ne reporte rien
+    ecrirePoint();
+    await act(async () => screen.getByLabelText('Changer l’échéance').click());
+    await cliquer('Enregistrer');
+    expect(screen.getByRole('alert').textContent).toBe('Choisis une date à partir du 12 août 2026.');
+    setInput(screen.getByLabelText('Nouvelle échéance'), '2026-08-12');
+    await cliquer('Enregistrer');
+    expect(ecrire.addReview).toHaveBeenCalledExactlyOnceWith('g2', 'Ça avance', '2026-08-12');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

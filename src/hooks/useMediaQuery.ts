@@ -3,6 +3,9 @@ import { useCallback, useSyncExternalStore } from 'react';
 /** Bascule tablette (`md` de Tailwind) : en dessous, l'app est une app de téléphone. */
 export const WIDE = '(min-width: 48rem)';
 
+/** Ordinateur (`xl` de Tailwind) : une année entière tient à l'écran. */
+export const DESKTOP = '(min-width: 80rem)';
+
 /**
  * Suit une media query. À réserver aux écrans dont la STRUCTURE change avec la
  * taille (l'accueil passe d'une liste à un tableau) : pour tout le reste, une

@@ -79,9 +79,10 @@ export function challengeProgress(
   };
 }
 
-/** Ce qui est déjà fait ce mois-là, et combien de jours peuvent encore l'être. */
+/** Ce qui est déjà fait ce mois-là, et combien de jours peuvent encore l'être. Sans
+ *  habitude choisie, rien n'est fait : reste la longueur du mois. */
 export function challengeRoom(
-  habit: Habit,
+  habit: Habit | undefined,
   logs: HabitLog[],
   month: string,
   today: Date,
@@ -93,7 +94,7 @@ export function challengeRoom(
   let done = 0;
   let left = 0;
   for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
-    if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
+    if (habit && isDayComplete(habit, byDate.get(dayKey(d)))) done++;
     else if (d.getTime() >= ref) left++;
   }
   return { done, left };

@@ -59,23 +59,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('PrivateJournalView — ajout', () => {
-  it('le bouton Ajouter est désactivé tant qu’aucun texte n’est saisi', () => {
+  it('sans texte, dit quoi faire et n’écrit rien', async () => {
     etat.entries = [];
     render(<PrivateJournalView habits={[]} />);
-    expect(screen.getByText('Ajouter')).toHaveProperty('disabled', true);
+    await act(async () => screen.getByText('Ajouter').click());
+    expect(screen.getByRole('alert').id).toBe('journal-note-erreur');
+    expect(ecrire.addJournalEntry).not.toHaveBeenCalled();
   });
 
   it('écrit le texte sous la clé du coffre, lié à l’habitude choisie', async () => {
     etat.entries = [];
     render(<PrivateJournalView habits={[habit()]} />);
 
-    setTextarea(screen.getByPlaceholderText('Écrire quelque chose…'), '  Belle journée  ');
-    const select = screen.getByDisplayValue('Aucune habitude liée') as HTMLSelectElement;
-    await act(async () => {
-      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!;
-      nativeSetter.call(select, 'h1');
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    setTextarea(screen.getByLabelText('Nouvelle note'), '  Belle journée  ');
+    await act(async () => screen.getByRole('button', { name: /Aucune/ }).click());
+    await act(async () => screen.getByRole('button', { name: habit().name }).click());
 
     await act(async () => {
       screen.getByText('Ajouter').click();
