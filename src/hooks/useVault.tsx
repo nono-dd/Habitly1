@@ -44,7 +44,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const salt = generateSalt();
     const key = await deriveKey(password, salt);
     const verifier = await createVerifier(key);
-    await db.vault.put({ id: 'default', salt: saltToBase64(salt), verifier });
+    // Une autre fenêtre a pu créer le coffre pendant la dérivation du mot de passe.
+    // Ne jamais écraser sa clé de chiffrement.
+    await db.vault.add({ id: 'default', salt: saltToBase64(salt), verifier });
     keyRef.current = key;
     setUnlocked(true);
   }, []);

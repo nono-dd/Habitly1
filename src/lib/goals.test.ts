@@ -142,9 +142,9 @@ describe('qualitativeProgress', () => {
     expect(qualitativeProgress(bounds, undefined, [], ref)).toBe(0);
   });
 
-  it('calcule le taux de complétion sur [startDate, min(today, targetDate)]', () => {
+  it('calcule le taux sur les journées closes de la fenêtre', () => {
     const logs = ['2026-06-23', '2026-06-24', '2026-06-25'].map(mkLog); // 3/7 jours attendus
-    expect(qualitativeProgress(bounds, habit, logs, ref)).toBe(43); // round(3/7*100)
+    expect(qualitativeProgress(bounds, habit, logs, ref)).toBe(50); // 3/6 journées closes
   });
 
   it('borne la fenêtre à targetDate si déjà dépassée, pas à today', () => {
@@ -207,7 +207,7 @@ describe('goalProgress', () => {
       tracking: { type: 'QUALITATIVE', habitId: 'h' },
     };
     const habitLogs = ['2026-06-23'].map(mkLog);
-    expect(goalProgress(goal, { ...ctx, habit, habitLogs })).toBe(14); // round(1/7*100)
+    expect(goalProgress(goal, { ...ctx, habit, habitLogs })).toBe(17); // 1/6 journées closes
   });
 });
 
@@ -265,7 +265,7 @@ describe('goalFacts : ce que le pourcentage résume', () => {
     expect(goalFacts(baseGoal, { ...ctx, milestones })).toBe('1 étape sur 2');
     expect(goalFacts(weight, { ...ctx, measurements: [mkMeasurement('2026-06-10', 77.2)] })).toBe('77,2 kg, cible 75 kg');
     const linked: Goal = { ...baseGoal, tracking: { type: 'QUALITATIVE', habitId: 'h' } };
-    expect(goalFacts(linked, { ...ctx, habit, habitLogs: [mkLog('2026-06-01'), mkLog('2026-06-02')] })).toBe('2 jours sur 29 prévus');
+    expect(goalFacts(linked, { ...ctx, habit, habitLogs: [mkLog('2026-06-01'), mkLog('2026-06-02')] })).toBe('2 jours sur 28 prévus');
   });
 
   it('avant le premier relevé, dit d’où l’on part ; sans étape, rien', () => {
@@ -334,8 +334,8 @@ describe('goalReadings — quantités d’une habitude', () => {
     expect(values(goal('pages', 300, 0), lecture('pages'), [['2026-06-02', 20]])).toEqual([280]);
   });
 
-  it('unité devenue autre : rien ne s’ajoute ; habitude supprimée : l’acquis reste', () => {
+  it('unité devenue autre : rien ne s’ajoute ; habitude supprimée : les crédits source disparaissent', () => {
     expect(values(goal('pages', 0, 100), lecture('min'), [['2026-06-02', 20]])).toEqual([]);
-    expect(values(goal('pages', 0, 100), undefined, [['2026-06-02', 20]])).toEqual([20]);
+    expect(values(goal('pages', 0, 100), undefined, [['2026-06-02', 20]])).toEqual([]);
   });
 });

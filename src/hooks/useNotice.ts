@@ -18,6 +18,8 @@ export interface Notice {
   undo?: () => unknown;
   /** Bonne nouvelle (un badge) : elle laisse passer les autres messages, puis revient. */
   news?: boolean;
+  /** Échec : annoncé comme une alerte, sans la coche d'une réussite. */
+  error?: boolean;
 }
 
 const notice = createStore<Notice | null>(null);
@@ -26,6 +28,8 @@ let waiting: Notice | null = null;
 
 export function showNotice(next: Notice): void {
   const shown = notice.get();
+  // Une confirmation qui remplace l'action retire aussi son raccourci clavier.
+  forgetUndo(shown?.undo);
   if (shown?.news && !next.news) waiting = shown;
   if (next.action?.label === 'Annuler') {
     const { run } = next.action;
@@ -66,7 +70,7 @@ export function dismissNotice(shown?: Notice): void {
 
 /** Changement d'écran : un message sans durée ne valait que pour le précédent. */
 export function dismissLastingNotice(): void {
-  if (notice.get() && notice.get()?.seconds === undefined) close();
+  if (notice.get() && notice.get()?.seconds === undefined) dismissNotice();
 }
 
 export const useNotice = (): Notice | null => useSyncExternalStore(notice.subscribe, notice.get);
@@ -104,7 +108,13 @@ export function useUndoDelete<T>(
         label: 'Annuler',
         run: async () => {
           // La dernière partie revient d'abord : chacune retrouve ainsi sa place.
-          for (const r of [...rows].reverse()) await restore(r);
+          let failures = 0;
+          for (const r of [...rows].reverse()) {
+            try { await restore(r); } catch { failures++; }
+          }
+          if (failures) showNotice({ message: failures === rows.length
+            ? 'Annulation impossible. Les données ont peut-être changé.'
+            : `${rows.length - failures} données restaurées. ${failures} n’ont pas pu être restaurées.` });
         },
       },
     };

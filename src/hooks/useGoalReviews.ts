@@ -1,7 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { GoalReview } from '../db/types.ts';
-import { updateGoal } from './useGoals.ts';
 
 /** Révisions périodiques manuelles — jamais de planification automatique,
  *  l'utilisateur déclenche lui-même chaque révision ("Faire le point"). */
@@ -18,6 +17,8 @@ export function useReviewsForGoal(goalId: string): GoalReview[] | undefined {
  *  révision qui ajuste la date cible est le seul moyen prévu en v1 de la changer. */
 export async function addReview(goalId: string, note: string, newTargetDate?: string): Promise<string> {
   const id = crypto.randomUUID();
+  await db.transaction('rw',[db.goals,db.goalReviews],async()=>{
+  if(!await db.goals.get(goalId))throw new Error('Objectif supprimé');
   await db.goalReviews.add({
     id,
     goalId,
@@ -26,7 +27,8 @@ export async function addReview(goalId: string, note: string, newTargetDate?: st
     ...(newTargetDate !== undefined ? { newTargetDate } : {}),
   });
   if (newTargetDate !== undefined) {
-    await updateGoal(goalId, { targetDate: newTargetDate });
+    await db.goals.update(goalId, { targetDate: newTargetDate });
   }
+  });
   return id;
 }

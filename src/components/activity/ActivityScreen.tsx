@@ -23,7 +23,7 @@ const PAGE_SIZE = 60;
 
 /** Écran Activité (Phase 2) : historique des check-ins et badges débloqués,
  *  regroupé par jour, filtrable par type d'événement. */
-export function ActivityScreen() {
+export function ActivityScreen({ onBack }: { onBack?: () => void }) {
   const habits = useAllHabits();
   const logs = useAllLogs();
   const badges = useEarnedBadges();
@@ -75,8 +75,8 @@ export function ActivityScreen() {
 
   return (
     <div>
-      <PageHeader title="Activité">
-        <Segmented className="w-full max-w-[420px] md:w-[320px]" options={FILTERS} value={filter} onChange={changeFilter} />
+      <PageHeader title="Activité" {...(onBack ? { onBack } : {})}>
+        <Segmented label="Filtrer les activités" className="w-full max-w-[420px] md:w-[320px]" options={FILTERS} value={filter} onChange={changeFilter} />
       </PageHeader>
 
       <div className={`${pageWidth} pb-8 pt-5 md:pt-6`}>

@@ -20,7 +20,10 @@ export async function createChallenge(draft: ChallengeDraft): Promise<string> {
     createdAt: new Date().toISOString(),
     ...draft,
   };
-  await db.challenges.add(challenge);
+  await db.transaction('rw', [db.habits, db.challenges], async () => {
+    if (!await db.habits.get(draft.habitId)) throw new Error('Habitude supprimée.');
+    await db.challenges.add(challenge);
+  });
   return challenge.id;
 }
 

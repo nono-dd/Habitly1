@@ -1,7 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
+import type { Habit } from '../db/types.ts';
 import { stopTimer } from './useHabits.ts';
+import { confirmSaved, dismissNotice, showNotice, type Notice } from './useNotice.ts';
 import { trackingOf, timerTargetMs, timerElapsedMs } from '../lib/tracking.ts';
 import { playTimerDone } from '../lib/sound.ts';
 
@@ -12,31 +14,68 @@ import { playTimerDone } from '../lib/sound.ts';
  * publiques : les privées sont chiffrées, ce hook ne peut pas les lire.
  */
 
-/** Arrêts en cours : évite un double `stopTimer` (donc un double cumul de
- *  minutes) quand deux déclencheurs coexistent — ce hook ET le panneau de
- *  saisie ouvert (QuickEntrySheet). Même thread JS : le test-puis-pose est
- *  atomique tant qu'aucun `await` ne s'intercale. */
-const stopping = new Set<string>();
+/** Arrêts en cours : ce hook ET le panneau de saisie ouvert (QuickEntrySheet)
+ *  peuvent vouloir arrêter le même chrono. Le second attend le résultat du
+ *  premier, au lieu d'écrire à son tour ou de croire à une réussite. */
+const stopping = new Map<string, Promise<void>>();
 
-/** Réserve l'arrêt d'un chrono ; false si quelqu'un s'en charge déjà. */
-export function tryBeginTimerStop(id: string): boolean {
-  if (stopping.has(id)) return false;
-  stopping.add(id);
-  return true;
+/** Arrête un chrono arrivé à l'objectif ; ne sonne qu'une fois le temps enregistré. */
+export function finishTimer(id: string, stop: () => Promise<void>): Promise<void> {
+  const current = stopping.get(id);
+  if (current) return current;
+  const attempt = stop()
+    .then(playTimerDone)
+    .finally(() => stopping.delete(id));
+  stopping.set(id, attempt);
+  return attempt;
 }
 
-export function endTimerStop(id: string): void {
-  stopping.delete(id);
-}
+/** Après un échec : assez long pour ne pas harceler une base en panne. */
+const RETRY_MS = 30_000;
 
 export function useTimerAutoStop(): void {
   const running = useLiveQuery(
     () => db.habits.filter((h) => h.activeTimerStartedAt !== null && !h.archived).toArray(),
     [],
   );
+  /** Arrêts refusés : la session reste en base, on réessaie plus tard. */
+  const failures = useRef(new Map<string, { notice: Notice; retryAt: number }>());
 
   useEffect(() => {
-    if (!running || running.length === 0) return;
+    if (!running) return;
+
+    // Arrêté, mis en pause ou annulé entre-temps : l'alerte n'a plus d'objet.
+    for (const [id, { notice }] of failures.current) {
+      if (running.some((h) => h.id === id)) continue;
+      failures.current.delete(id);
+      dismissNotice(notice);
+    }
+    if (running.length === 0) return;
+
+    async function finish(habit: Habit) {
+      const failed = failures.current.get(habit.id);
+      try {
+        await finishTimer(habit.id, () => stopTimer(habit.id));
+        failures.current.delete(habit.id);
+        if (failed) {
+          dismissNotice(failed.notice);
+          confirmSaved(`Temps de « ${habit.name} » enregistré.`);
+        }
+      } catch (error) {
+        console.error('Arrêt du chronomètre non enregistré :', error);
+        const notice: Notice = {
+          message: `Le temps de « ${habit.name} » n’a pas pu être enregistré. La session est conservée.`,
+          error: true,
+          action: {
+            label: 'Réessayer',
+            description: `Réessayer d’enregistrer le temps de « ${habit.name} »`,
+            run: () => finish(habit),
+          },
+        };
+        failures.current.set(habit.id, { notice, retryAt: Date.now() + RETRY_MS });
+        showNotice(notice);
+      }
+    }
 
     function check() {
       const now = new Date();
@@ -48,11 +87,10 @@ export function useTimerAutoStop(): void {
         // pause doit s'arrêter à l'objectif cumulé, pas rejouer la durée entière
         // depuis la reprise.
         if (timerElapsedMs(habit, now) < timerTargetMs(tracking)) continue;
-        if (!tryBeginTimerStop(habit.id)) continue;
+        if (stopping.has(habit.id)) continue;
+        if (now.getTime() < (failures.current.get(habit.id)?.retryAt ?? 0)) continue;
 
-        void stopTimer(habit.id)
-          .then(() => playTimerDone())
-          .finally(() => endTimerStop(habit.id));
+        void finish(habit);
       }
     }
 

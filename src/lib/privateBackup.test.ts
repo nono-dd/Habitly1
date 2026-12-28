@@ -23,7 +23,29 @@ const habit: StoredPrivateHabit = {
 const log: StoredPrivateHabitLog = { id: 'l', habitId: 'h', date: '2026-06-29', iv: 'aXY=', cipher: 'Y2lwaGVy' };
 const entry: StoredPrivateJournalEntry = { id: 'e', createdAt: '2026-06-29T08:00:00.000Z', iv: 'aXY=', cipher: 'Y2lwaGVy' };
 
+it('refuse les métadonnées de chronomètre corrompues sans accepter de valeur inventée', () => {
+  const base = buildPrivateVaultBackup(vault, [habit], [], []);
+  for (const patch of [{activeTimerStartedAt:'invalide'}, {timerAccumulatedMs:-1}, {timerAccumulatedMs:'5'}, {timerAccumulatedMs:1.5}]) {
+    expect(parsePrivateVaultBackup({...base, privateHabits:[{...habit,...patch}]}).ok).toBe(false);
+  }
+});
+
 describe('buildPrivateVaultBackup / parsePrivateVaultBackup', () => {
+  it('refuse les doublons et les suivis privés orphelins', () => {
+    const base = buildPrivateVaultBackup(vault,[habit],[log],[entry]);
+    expect(parsePrivateVaultBackup({...base,privateHabits:[habit,habit]}).ok).toBe(false);
+    expect(parsePrivateVaultBackup({...base,privateHabits:[]}).ok).toBe(false);
+    expect(parsePrivateVaultBackup({...base,privateJournalEntries:[entry,entry]}).ok).toBe(false);
+  });
+
+  it('ne laisse pas entrer des champs de contenu en clair ajoutés au fichier', () => {
+    const base = buildPrivateVaultBackup(vault,[habit],[log],[entry]);
+    const result = parsePrivateVaultBackup({...base,
+      privateHabits:[{...habit,name:'SECRET'}], privateHabitLogs:[{...log,note:'SECRET'}],
+      privateJournalEntries:[{...entry,text:'SECRET'}]});
+    expect(result.ok).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('SECRET');
+  });
   it('aller-retour : jamais déchiffré, structure identique', () => {
     const file = buildPrivateVaultBackup(vault, [habit], [log], [entry]);
     const result = parsePrivateVaultBackup(JSON.parse(JSON.stringify(file)));

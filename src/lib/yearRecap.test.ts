@@ -6,11 +6,11 @@ import { buildYearRecap, recapYears, yearToOffer } from './yearRecap.ts';
 const read: Habit = {
   id: 'lire', name: 'Lire', icon: 'book', color: '#fff', frequency: { type: 'DAILY' },
   tracking: { type: 'QUANTITY', unit: 'pages', target: 10, inputMode: 'manual' },
-  createdAt: '2026-01-01T08:00:00', archived: true, activeTimerStartedAt: null,
+  createdAt: '2026-01-01T08:00:00', archived: true, archivedFrom: '2026-03-01', activeTimerStartedAt: null,
 };
 const bed: Habit = { ...read, id: 'lit', name: 'Faire mon lit', tracking: { type: 'BOOLEAN' }, archived: false, createdAt: '2026-02-01T08:00:00' };
 const log = (habitId: string, date: string, value?: number): HabitLog => ({
-  id: habitId + date, habitId, date, createdAt: `${date}T08:00:00`, ...(value === undefined ? {} : { value }),
+  id: habitId + date, habitId, date, createdAt: `${date}T08:00:00`, ...(value === undefined ? {} : { value, target: 10 }),
 });
 const build = (logs: HabitLog[], year: number, today: string) =>
   buildYearRecap(

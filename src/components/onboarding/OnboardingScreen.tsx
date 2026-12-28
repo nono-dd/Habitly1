@@ -4,6 +4,7 @@ import { sanitizeText, isValidPersonName, NAME_MAX_LENGTH } from '../../lib/vali
 import { legacyUserName } from '../../hooks/useProfile.ts';
 import { useFormCheck } from '../../hooks/useFormCheck.ts';
 import { Field, HabitTile, inputClass, primaryButton } from '../ui/kit.tsx';
+import { Logo } from '../ui/Logo.tsx';
 
 interface OnboardingScreenProps {
   onDone: (profile: Profile) => void;
@@ -63,6 +64,7 @@ export function OnboardingScreen({ onDone }: OnboardingScreenProps) {
       </div>
 
       <div>
+      <Logo className="mt-8 w-[132px] lg:mt-0 lg:w-[168px]" />
       <h1 className="mt-8 text-4xl lg:mt-0 lg:text-6xl font-extrabold leading-[1.05] tracking-tight text-ink">
         Colorie tes journées, une habitude à la fois
       </h1>

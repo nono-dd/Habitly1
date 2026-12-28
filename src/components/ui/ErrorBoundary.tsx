@@ -18,9 +18,9 @@ interface ErrorBoundaryState {
 
 /**
  * Dernier filet de sécurité : sans lui, toute exception de rendu (ou un chunk
- * lazy devenu introuvable après une mise à jour de la PWA — `autoUpdate` purge
- * les anciens fichiers) laisse un écran blanc définitif. Recharger suffit dans
- * les deux cas : les données vivent dans IndexedDB, rien n'est perdu.
+ * lazy indisponible, par exemple une première visite hors ligne) laisse un
+ * écran blanc. Recharger peut aider, mais une erreur d'affichage ne prouve pas
+ * que toutes les écritures ont réussi.
  *
  * Composant classe : React n'expose pas `componentDidCatch` sous forme de hook.
  */
@@ -50,8 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             Cet écran n’a pas pu s’afficher
           </h2>
           <p className="mx-auto mt-2 max-w-[340px] text-sm leading-relaxed text-muted">
-            Tes données sont intactes. Passe à un autre onglet, ou recharge si le problème
-            revient.
+            Passe à un autre écran, ou recharge si le problème revient. Vérifie les dernières saisies après le rechargement.
           </p>
           <button
             onClick={() => window.location.reload()}
@@ -71,8 +70,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             Quelque chose s’est mal passé
           </h1>
           <p className="text-sm leading-relaxed text-muted">
-            Tes données sont en sécurité sur cet appareil. Recharger l’application
-            devrait suffire à repartir.
+            Essaie de recharger l'application, puis vérifie tes dernières saisies. Évite d'effacer les données du navigateur.
           </p>
           <button
             onClick={() => window.location.reload()}

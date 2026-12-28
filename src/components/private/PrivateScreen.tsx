@@ -9,6 +9,7 @@ import {
   createPrivateHabit,
   updatePrivateHabit,
   archivePrivateHabit,
+  deletePrivateHabit,
   unarchivePrivateHabit,
   startPrivateTimer,
   pausePrivateTimer,
@@ -54,6 +55,7 @@ import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 import { PrivateJournalView } from './PrivateJournalView.tsx';
 
 interface PrivateScreenProps {
+  parent?: string;
   onBack: () => void;
 }
 
@@ -70,7 +72,7 @@ const VIEWS: { value: View; label: string }[] = [
  * la section privée n'a pas vocation à rivaliser visuellement, juste à exister
  * discrètement.
  */
-export function PrivateScreen({ onBack }: PrivateScreenProps) {
+export function PrivateScreen({ onBack, parent = 'Menu personnel' }: PrivateScreenProps) {
   const { lock, key } = useVault();
   const [view, setView] = useState<View>('habits');
   const [editing, setEditing] = useState<Habit | null>(null);
@@ -107,12 +109,12 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
   }
 
   async function handleArchive() {
-    if (!editing) return;
+    if (!editing || !key) return;
     const { id } = editing;
-    await archivePrivateHabit(id);
+    try { await archivePrivateHabit(key, id); }
+    catch (error) { showNotice({ message: error instanceof Error ? error.message : 'Archivage impossible.' }); return; }
     showNotice({
       message: 'Habitude archivée. Son historique est gardé.',
-      action: { label: 'Annuler', run: () => unarchivePrivateHabit(id) },
       seconds: 10,
     });
     setShowForm(false);
@@ -131,7 +133,8 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
   if (showForm) {
     return (
       <HabitForm
-        {...(editing ? { habit: editing, onArchive: handleArchive } : {})}
+        privateSpace
+        {...(editing ? { habit: editing, onArchive: handleArchive, onDelete: async () => { if (key) {await deletePrivateHabit(key,editing.id);closeForm();} } } : {})}
         reminderNotice="Il dira seulement « Rappel », sans le nom. Son heure et son rythme ne sont pas chiffrés."
         endNotice="Après ce jour, le rappel s’arrête quand tu rouvres cette section."
         onSubmit={handleSubmit}
@@ -142,7 +145,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
 
   return (
     <div>
-      <BackHeader title="Notes" parent="Réglages" onBack={onBack}>
+      <BackHeader title="Espace privé" parent={parent} onBack={onBack}>
         <IconButton icon="lock" label="Verrouiller" labelled className="text-muted hover:text-ink md:bg-surface-2 md:text-ink" onClick={() => leave(lock)} />
       </BackHeader>
 
@@ -249,10 +252,10 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
               setPrivateQuantityValue(key, sheetHabit.id, today, value, note),
             setNote: (note) => setPrivateNote(key, sheetHabit.id, today, note),
             startTimer: () => startPrivateTimer(sheetHabit.id),
-            pauseTimer: () => pausePrivateTimer(sheetHabit.id),
+            pauseTimer: () => pausePrivateTimer(key, sheetHabit.id),
             resumeTimer: () => resumePrivateTimer(sheetHabit.id),
             stopTimer: (note) => stopPrivateTimer(key, sheetHabit.id, note),
-            cancelTimer: () => cancelPrivateTimer(sheetHabit.id),
+            cancelTimer: () => cancelPrivateTimer(key, sheetHabit.id),
             // `sheetHabit` est l'habitude DÉCHIFFRÉE : c'est donc ici, et pas
             // dans le hook, qu'on sait combien d'étapes compte la checklist.
             toggleChecklistItem: (itemId) =>
@@ -272,6 +275,7 @@ export function PrivateScreen({ onBack }: PrivateScreenProps) {
 }
 
 function ArchivedList({ habits }: { habits: Habit[] }) {
+  const { key } = useVault();
   const [open, setOpen] = useState(false);
   return (
     <div className="mt-2 flex flex-col gap-2">
@@ -293,7 +297,7 @@ function ArchivedList({ habits }: { habits: Habit[] }) {
             <HabitTile habit={habit} size={36} />
             <div className="min-w-0 flex-1 text-base font-semibold text-ink">{habit.name}</div>
             <button
-              onClick={() => void unarchivePrivateHabit(habit.id)}
+              onClick={() => { if (key) void unarchivePrivateHabit(key, habit.id); }}
               className="min-h-10 rounded-chip bg-surface-2 px-3.5 text-sm font-semibold text-ink"
             >
               Restaurer

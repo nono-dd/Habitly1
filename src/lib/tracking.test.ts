@@ -98,9 +98,9 @@ describe('isDayComplete — CHECKLIST', () => {
     expect(isDayComplete(checklistHabit, undefined)).toBe(false);
   });
 
-  it('checklist vidée de ses étapes : la présence du log suffit', () => {
+  it('RM-H02 : une checklist vide ne devient pas une réussite sans réalisation', () => {
     const vide: Habit = { ...base, tracking: { type: 'CHECKLIST', items: [] } };
-    expect(isDayComplete(vide, checkLog([]))).toBe(true);
+    expect(isDayComplete(vide, checkLog([]))).toBe(false);
   });
 });
 

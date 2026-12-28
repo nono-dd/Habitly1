@@ -23,9 +23,11 @@ import type { Habit, PrivateHabitLogPayload, PrivateHabitPayload } from '../db/t
 import { db } from '../db/db.ts';
 import { deriveKey, generateSalt, decryptJson } from '../lib/vaultCrypto.ts';
 import { isDayComplete, timerState } from '../lib/tracking.ts';
+import { addJournalEntry } from './usePrivateJournal.ts';
 import type { HabitDraft } from './useHabits.ts';
 import {
   createPrivateHabit,
+  deletePrivateHabit,
   syncClearReminders,
   startPrivateTimer,
   pausePrivateTimer,
@@ -85,6 +87,19 @@ beforeEach(async () => {
   await Promise.all([db.privateHabits.clear(), db.privateHabitLogs.clear()]);
 });
 afterEach(() => vi.useRealTimers());
+
+it('supprime une habitude privée et détache ses notes autonomes sans les exposer',async()=>{
+  await db.privateJournalEntries.clear();
+  const id=await createPrivateHabit(key,brouillon());
+  await togglePrivateChecklistItem(key,id,DEPART,'i1',2);
+  await addJournalEntry(key,'Note autonome',id);
+  await deletePrivateHabit(key,id);
+  expect(await db.privateHabits.get(id)).toBeUndefined();
+  expect(await db.privateHabitLogs.where('habitId').equals(id).count()).toBe(0);
+  const row=(await db.privateJournalEntries.toArray())[0]!;
+  expect(JSON.stringify(row)).not.toContain('Note autonome');
+  expect(await decryptJson(key,row)).toEqual({text:'Note autonome'});
+});
 
 describe('confidentialité — rien en clair sur la ligne stockée', () => {
   it('le nom et les étapes d’une habitude ne fuient pas hors du blob chiffré', async () => {
@@ -205,7 +220,7 @@ describe('chronomètre privé', () => {
     const id = await createPrivateHabit(key, chronoBrouillon());
     await startPrivateTimer(id);
     avancer(60);
-    await pausePrivateTimer(id);
+    await pausePrivateTimer(key, id);
     avancer(3600); // temps de pause : ne compte pas
     await resumePrivateTimer(id);
     avancer(60);
@@ -219,10 +234,45 @@ describe('chronomètre privé', () => {
     expect(timerState(row!)).toBe('idle');
   });
 
+  it('repartit les segments autour de minuit sans exposer la banque journaliere', async () => {
+    vi.setSystemTime(new Date(2026, 7, 12, 23, 58));
+    const id = await createPrivateHabit(key, chronoBrouillon());
+    await startPrivateTimer(id);
+    avancer(180);
+    await pausePrivateTimer(key, id);
+    const paused = (await db.privateHabits.get(id))!;
+    expect(paused).not.toHaveProperty('timerDays');
+    expect(await decryptJson(key, paused)).toHaveProperty('timerDays', { '2026-08-12': 120000, '2026-08-13': 60000 });
+    avancer(3600);
+    await resumePrivateTimer(id);
+    avancer(120);
+    await stopPrivateTimer(key, id);
+    await stopPrivateTimer(key, id);
+    const rows = await db.privateHabitLogs.where('habitId').equals(id).sortBy('date');
+    expect(await Promise.all(rows.map(async r => [r.date, (await decryptJson<PrivateHabitLogPayload>(key, r)).value]))).toEqual([
+      ['2026-08-12', 2], ['2026-08-13', 3],
+    ]);
+    const stopped = (await db.privateHabits.get(id))!;
+    expect(await decryptJson(key, stopped)).not.toHaveProperty('timerDays');
+  });
+
+  it('refuse une ancienne banque sans dates et permet son annulation explicite', async () => {
+    const id = await createPrivateHabit(key, chronoBrouillon());
+    await db.privateHabits.update(id, { activeTimerStartedAt: null, timerAccumulatedMs: 120000 });
+    await expect(stopPrivateTimer(key, id)).rejects.toThrow();
+    expect(await db.privateHabitLogs.count()).toBe(0);
+    expect((await db.privateHabits.get(id))?.timerAccumulatedMs).toBe(120000);
+    await startPrivateTimer(id);
+    expect(timerState((await db.privateHabits.get(id))!)).toBe('paused');
+    await cancelPrivateTimer(key, id);
+    expect(timerState((await db.privateHabits.get(id))!)).toBe('idle');
+    expect(await decryptJson(key, (await db.privateHabits.get(id))!)).not.toHaveProperty('timerDays');
+  });
+
   it('une pause immédiate reste une pause (banque à 0, clé présente)', async () => {
     const id = await createPrivateHabit(key, chronoBrouillon());
     await startPrivateTimer(id);
-    await pausePrivateTimer(id);
+    await pausePrivateTimer(key, id);
 
     const row = await db.privateHabits.get(id);
     expect(row!.timerAccumulatedMs).toBe(0);
@@ -233,8 +283,8 @@ describe('chronomètre privé', () => {
     const id = await createPrivateHabit(key, chronoBrouillon());
     await startPrivateTimer(id);
     avancer(300);
-    await pausePrivateTimer(id);
-    await cancelPrivateTimer(id);
+    await pausePrivateTimer(key, id);
+    await cancelPrivateTimer(key, id);
 
     expect(await db.privateHabitLogs.count()).toBe(0);
     expect(timerState((await db.privateHabits.get(id))!)).toBe('idle');
@@ -322,6 +372,18 @@ describe('modifier une habitude privée ne réécrit pas son passé', () => {
     unit: 'L',
     target,
     inputMode: 'manual',
+  });
+
+  it('AT-05: a private partial result stays partial after switching to boolean', async () => {
+    const id = await createPrivateHabit(key, brouillon({ tracking: eau(20) }));
+    await addPrivateQuantityValue(key, id, DEPART, 5);
+    await updatePrivateHabit(key, id, { tracking: { type: 'BOOLEAN' } });
+    const row = (await db.privateHabits.get(id))!;
+    const h = await decryptJson<PrivateHabitPayload>(key, row);
+    const charge = (await chargeUtileLog(id))!;
+    expect(charge).toMatchObject({ value: 5, target: 20 });
+    expect(isDayComplete(h as Habit, { id: 'l', habitId: id, date: CLE_JOUR, ...charge })).toBe(false);
+    expect(Object.keys((await ligneLog(id))!).sort()).toEqual(['cipher', 'date', 'habitId', 'id', 'iv']);
   });
 
   it('une quantité fige l’objectif du jour, que les ajouts suivants ne changent pas', async () => {

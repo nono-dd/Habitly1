@@ -10,17 +10,28 @@ const unsaved = new Set<object>();
 /** Ce qu'il reste à faire si l'on confirme le départ. */
 const waiting = createStore<(() => void) | null>(null);
 
+/** Protection contre la fermeture/recharge native, même pour les modales qui
+ * possèdent déjà leur propre confirmation interne. Le navigateur décide du dialogue. */
+export function useBeforeUnloadGuard(dirty: boolean): void {
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+}
+
 export function useUnsavedGuard(dirty: boolean): void {
+  useBeforeUnloadGuard(dirty);
   useEffect(() => {
     if (!dirty) return;
     const form = {};
     unsaved.add(form);
-    // Onglet fermé ou page rechargée : seul le navigateur peut alors demander.
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
     return () => {
       unsaved.delete(form);
-      window.removeEventListener('beforeunload', warn);
     };
   }, [dirty]);
 }

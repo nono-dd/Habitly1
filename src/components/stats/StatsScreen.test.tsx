@@ -24,7 +24,7 @@ const etat = vi.hoisted(() => ({
   logs: [] as unknown[],
 }));
 
-vi.mock('../../hooks/useHabits.ts', () => ({ useActiveHabits: () => etat.habits }));
+vi.mock('../../hooks/useHabits.ts', () => ({ useAllHabits: () => etat.habits }));
 vi.mock('../../hooks/useHabitLogs.ts', async (importOriginal) => {
   const reel = await importOriginal<typeof import('../../hooks/useHabitLogs.ts')>();
   return { ...reel, useAllLogs: () => etat.logs };
@@ -78,22 +78,22 @@ afterEach(() => {
 describe('StatsScreen — taux et record de série', () => {
   it('calcule le taux sur 30 j et le record de série à la date affichée', () => {
     // 5 jours consécutifs se terminant à AUJOURD_HUI : streak actuelle et
-    // meilleure série valent 5 ; sur 30 jours, 5/30 jours attendus -> 17%.
+    // meilleure série valent 5 ; sur les 30 jours clos, 4/30 donnent 13 %.
     etat.habits = [habit()];
     etat.logs = lastDays(5).map((d) => log('h1', d));
 
     render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
 
     const row = screen.getByText('Sport').closest('div')!;
-    expect(within(row).getByText('17 %')).toBeTruthy();
+    expect(within(row).getByText('13 %')).toBeTruthy();
     // Le taux ne va jamais sans ce qu'il résume.
-    expect(screen.getByText('5 sur 30')).toBeTruthy();
-    expect(screen.getByText(/Fait 5 fois sur 30 prévues/)).toBeTruthy();
+    expect(screen.getByText('4 sur 30')).toBeTruthy();
+    expect(screen.getByText(/Fait 4 fois sur 30 prévues/)).toBeTruthy();
     expect(summaryCard('Record série')).toBe('5');
   });
 
   it('bascule sur 7 j : le taux affiché change en conséquence', async () => {
-    // Sur 7 jours (ref-6..ref) : 2 jours non loggés + 5 loggés -> 5/7 = 71%.
+    // Sur les 7 jours terminés, 4 réalisations donnent 57 %.
     etat.habits = [habit()];
     etat.logs = lastDays(5).map((d) => log('h1', d));
 
@@ -103,7 +103,7 @@ describe('StatsScreen — taux et record de série', () => {
     });
 
     const row = screen.getByText('Sport').closest('div')!;
-    expect(within(row).getByText('71 %')).toBeTruthy();
+    expect(within(row).getByText('57 %')).toBeTruthy();
   });
 
   it('sans aucune habitude, affiche les états vides plutôt que de planter', () => {
@@ -137,14 +137,14 @@ describe('StatsScreen — ne rien dire de faux', () => {
     etat.habits = [habit()];
     etat.logs = [];
     render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
-    expect(screen.queryByText(/meilleur jour/)).toBeNull();
+    expect(screen.queryByText(/Ta régularité est la plus élevée/)).toBeNull();
   });
 
   it('avec un vrai écart, le meilleur jour est nommé', () => {
     etat.habits = [habit()];
     etat.logs = [log('h1', '2026-08-10')]; // un lundi
     render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
-    expect(screen.getByText(/meilleur jour/).textContent).toContain('lundi');
+    expect(screen.getByText(/Ta régularité est la plus élevée/).textContent).toContain('lundi');
   });
 
   it('sur sept jours, un seul lundi ne fait pas un « meilleur jour »', async () => {
@@ -154,6 +154,6 @@ describe('StatsScreen — ne rien dire de faux', () => {
     await act(async () => {
       screen.getByText('7 j').click();
     });
-    expect(screen.queryByText(/meilleur jour/)).toBeNull();
+    expect(screen.queryByText(/Ta régularité est la plus élevée/)).toBeNull();
   });
 });

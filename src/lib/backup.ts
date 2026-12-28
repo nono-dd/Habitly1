@@ -1,3 +1,5 @@
+import { duplicateDays, validDay, validTask } from './tasks.ts';
+import type { Task } from '../db/types.ts';
 import type {
   Habit,
   HabitLog,
@@ -38,7 +40,8 @@ export interface BackupFile {
    * accepte tous les millésimes, les champs manquants retombant sur des
    * valeurs sûres. C'est ce qui rend un vieux fichier toujours restaurable.
    */
-  version: 5;
+  version: 5 | 6;
+  tasks?: Task[];
   exportedAt: string;
   habits: Habit[];
   habitLogs: HabitLog[];
@@ -64,10 +67,12 @@ export function buildBackup(
   goalReviews: GoalReview[],
   challenges: Challenge[],
   profile: Profile | null = null,
+  tasks?: Task[],
 ): BackupFile {
   return {
     app: 'habit-tracker',
-    version: 5,
+    version: tasks ? 6 : 5,
+    ...(tasks ? { tasks } : {}),
     exportedAt: new Date().toISOString(),
     habits,
     habitLogs,
@@ -87,8 +92,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
-const isDayKey = (d: unknown) =>
-  typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+const isDayKey = validDay;
 
 function isValidFrequency(f: unknown): boolean {
   if (!isRecord(f)) return false;
@@ -97,7 +101,7 @@ function isValidFrequency(f: unknown): boolean {
     return Number.isInteger(f.times) && (f.times as number) >= 1 && (f.times as number) <= 7;
   }
   if (f.type === 'TIMES_PER_MONTH') {
-    return Number.isInteger(f.times) && (f.times as number) >= 1 && (f.times as number) <= 28;
+    return Number.isInteger(f.times) && (f.times as number) >= 1 && (f.times as number) <= 31;
   }
   if (f.type === 'EVERY_N_DAYS') {
     // `every` à zéro ou un départ illisible : plus aucun jour ne serait prévu.
@@ -114,7 +118,7 @@ function isValidTracking(t: unknown): boolean {
   if (t === undefined) return true;
   if (!isRecord(t)) return false;
   if (t.type === 'BOOLEAN') return true;
-  if (t.type === 'QUANTITY') return typeof t.unit === 'string' && typeof t.target === 'number';
+  if (t.type === 'QUANTITY') return typeof t.unit === 'string' && typeof t.target === 'number' && Number.isFinite(t.target) && t.target > 0;
   return (
     t.type === 'CHECKLIST' &&
     Array.isArray(t.items) &&
@@ -144,7 +148,7 @@ function isValidPauses(p: unknown): boolean {
 }
 /** Exige tout ce que l'accueil lit sans repli possible : un seul de ces champs
  *  manquant fait planter l'écran entier, pas seulement la ligne fautive. */
-function isValidHabit(h: unknown): boolean {
+export function isValidHabit(h: unknown): boolean {
   return (
     isRecord(h) &&
     typeof h.id === 'string' &&
@@ -156,19 +160,33 @@ function isValidHabit(h: unknown): boolean {
     isValidFrequencyHistory(h.frequencyHistory) &&
     isValidPauses(h.pauses) &&
     (h.endDate === undefined || isDayKey(h.endDate)) &&
+    (h.trackingVersions === undefined || (Array.isArray(h.trackingVersions) && h.trackingVersions.every((v,i,a) => isRecord(v) && validDay(v.from) && (i === 0 || a[i-1].from < v.from) && v.tracking !== undefined && isValidTracking(v.tracking)))) &&
+    isValidPauses(h.archivePeriods) && (h.archivedFrom === undefined || validDay(h.archivedFrom)) &&
+    (h.timerDays === undefined || (isRecord(h.timerDays) && Object.entries(h.timerDays).every(([k,v]) => validDay(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0))) &&
+    (h.moment === undefined || (typeof h.moment === 'string' && ['morning', 'afternoon', 'evening', 'any'].includes(h.moment))) &&
     isValidTracking(h.tracking)
   );
 }
-function isValidLog(l: unknown): boolean {
+export function isValidLog(l: unknown): boolean {
   return (
-    isRecord(l) && typeof l.id === 'string' && typeof l.habitId === 'string' && typeof l.date === 'string'
+    isRecord(l) && typeof l.id === 'string' && typeof l.habitId === 'string' && validDay(l.date) &&
+    (l.value === undefined || (typeof l.value === 'number' && Number.isFinite(l.value) && l.value >= 0)) &&
+    (l.target === undefined || (typeof l.target === 'number' && Number.isFinite(l.target) && l.target >= 0)) &&
+    (l.checkedItems === undefined || (Array.isArray(l.checkedItems) && l.checkedItems.every(i => typeof i === 'string')))
   );
 }
 function isValidBadge(b: unknown): boolean {
   return isRecord(b) && typeof b.id === 'string' && typeof b.badgeType === 'string';
 }
 function isValidGoal(g: unknown): boolean {
-  return isRecord(g) && typeof g.id === 'string' && typeof g.title === 'string';
+  if (!isRecord(g) || typeof g.id !== 'string' || typeof g.title !== 'string' || !isRecord(g.tracking) ||
+    !validDay(g.startDate) || !validDay(g.targetDate) || !isDateString(g.createdAt) ||
+    !['active', 'completed', 'abandoned'].includes(String(g.status)) || !['low', 'medium', 'high'].includes(String(g.priority)) ||
+    (g.closedOn !== undefined && !validDay(g.closedOn))) return false;
+  const t = g.tracking;
+  return (t.type === 'MILESTONES' || t.type === 'QUALITATIVE' ||
+    (t.type === 'QUANTITATIVE' && typeof t.unit === 'string' && Number.isFinite(t.startValue) && Number.isFinite(t.targetValue))) &&
+    (t.habitId === undefined || typeof t.habitId === 'string');
 }
 function isValidMilestone(m: unknown): boolean {
   return (
@@ -177,12 +195,12 @@ function isValidMilestone(m: unknown): boolean {
 }
 function isValidMeasurement(m: unknown): boolean {
   return (
-    isRecord(m) && typeof m.id === 'string' && typeof m.goalId === 'string' && typeof m.value === 'number'
+    isRecord(m) && typeof m.id === 'string' && typeof m.goalId === 'string' && Number.isFinite(m.value) && validDay(m.date)
   );
 }
 function isValidGoalReview(r: unknown): boolean {
   return (
-    isRecord(r) && typeof r.id === 'string' && typeof r.goalId === 'string' && typeof r.date === 'string'
+    isRecord(r) && typeof r.id === 'string' && typeof r.goalId === 'string' && isDateString(r.date)
   );
 }
 function isValidChallenge(c: unknown): boolean {
@@ -222,6 +240,11 @@ export function parseBackup(raw: unknown): ParseResult {
   }
   if (!habitLogs.every(isValidLog)) {
     return { ok: false, error: 'Un ou plusieurs check-ins sont invalides.' };
+  }
+  if (duplicateDays(habitLogs)) return { ok: false, error: 'Plusieurs suivis pour la même habitude et la même date. Import annulé.' };
+  const tasks = raw.tasks;
+  if ((raw.version === 6 || tasks !== undefined) && (!Array.isArray(tasks) || !tasks.every(validTask) || new Set(tasks.map(t => t.id)).size !== tasks.length)) {
+    return { ok: false, error: 'Liste de tâches invalide ou dupliquée.' };
   }
   if (!earnedBadges.every(isValidBadge)) {
     return { ok: false, error: 'Un ou plusieurs badges sont invalides.' };
@@ -265,6 +288,21 @@ export function parseBackup(raw: unknown): ParseResult {
     return { ok: false, error: 'Un ou plusieurs défis sont invalides.' };
   }
 
+  // Ne pas « réparer » une sauvegarde en jetant des lignes : signaler le défaut
+  // avant toute écriture, afin que le fichier d'origine reste récupérable.
+  if ([habits, habitLogs, earnedBadges, goals, milestones, measurements, goalReviews, challenges].some(rows =>
+    new Set(rows.map(r => r.id)).size !== rows.length)) {
+    return { ok: false, error: 'Identifiants en double dans la sauvegarde. Import annulé.' };
+  }
+  const habitIds = new Set(habits.map(h => h.id));
+  const goalIds = new Set(goals.map(g => g.id));
+  if (habitLogs.some(l => !habitIds.has(l.habitId)) || challenges.some(c => !habitIds.has(c.habitId)) ||
+    earnedBadges.some(b => b.habitId !== undefined && !habitIds.has(b.habitId)) ||
+    goals.some(g => g.tracking.type !== 'MILESTONES' && g.tracking.habitId !== undefined && !habitIds.has(g.tracking.habitId)) ||
+    [...milestones, ...measurements, ...goalReviews].some(r => !goalIds.has(r.goalId))) {
+    return { ok: false, error: 'Des données font référence à une habitude ou un objectif absent. Import annulé.' };
+  }
+
   // v4 : profil — absent sur v1/v2/v3, ou structurellement invalide → `null`,
   // SANS bloquer l'import. Contrairement aux tableaux ci-dessus, un profil
   // malformé ne signale pas un fichier corrompu (juste une sauvegarde plus
@@ -276,7 +314,8 @@ export function parseBackup(raw: unknown): ParseResult {
     ok: true,
     data: {
       app: 'habit-tracker',
-      version: 5,
+      version: Array.isArray(tasks) ? 6 : 5,
+      ...(Array.isArray(tasks) ? { tasks } : {}),
       exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : new Date().toISOString(),
       habits: habits as Habit[],
       habitLogs: habitLogs as HabitLog[],

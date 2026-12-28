@@ -1,7 +1,6 @@
 import { startOfDay, subDays } from 'date-fns';
 import type { Habit, HabitLog } from '../db/types.ts';
-import { isOpenDay, firstCountedDay } from './streaks.ts';
-import { isDayComplete } from './tracking.ts';
+import { isOpenDay, firstCountedDay, frequencyOn, historicalResult } from './streaks.ts';
 import { dayKey, quotaOf } from './frequency.ts';
 
 /**
@@ -10,9 +9,8 @@ import { dayKey, quotaOf } from './frequency.ts';
  * les streaks (cf. CLAUDE.md).
  *
  * Mesure : coefficient phi (corrélation de Pearson sur deux binaires), calculé
- * sur les seuls jours où LES DEUX habitudes pouvaient être faites (tous, pour
- * « 3 fois par semaine » : ne garder que ses jours réussis fausserait le lien). Un phi positif =
- * les deux réussissent/échouent ensemble ; négatif = l'une chasse l'autre.
+ * sur les jours fixes clos ou les deux habitudes etaient attendues.
+ * Les quotas flexibles ne sont pas des observations quotidiennes comparables.
  */
 
 /** Fenêtre par défaut : 90 jours — assez large pour un échantillon exploitable. */
@@ -54,31 +52,36 @@ export function habitCorrelations(
   const today = startOfDay(ref);
   const results: HabitCorrelation[] = [];
   // Deux fois par mois, l'habitude manque presque tous les jours par construction.
-  habits = habits.filter((h) => quotaOf(h.frequency)?.period !== 'month');
+  // Only closed, genuinely scheduled days are comparable.
 
+  // Un verdict par habitude/date, réutilisé pour chaque paire. Aucune valeur
+  // dérivée stockée : les anciennes cibles, pauses et corrections restent prises en compte.
+  const dates = Array.from({ length: Math.max(0, Math.floor(days)) }, (_, d) => {
+    const day = subDays(today, d + 1);
+    return { day, key: dayKey(day) };
+  });
+  const observations = habits.map(habit => {
+    const entries = logsByHabit.get(habit.id);
+    const from = firstCountedDay(habit, entries?.values());
+    return dates.map(({ day, key }) => {
+      if (key < from || quotaOf(frequencyOn(day, habit)) || !isOpenDay(day, habit)) return null;
+      return historicalResult(habit, entries?.get(key));
+    });
+  });
   for (let i = 0; i < habits.length; i++) {
     for (let j = i + 1; j < habits.length; j++) {
       let first = habits[i]!;
       let second = habits[j]!;
-
-      // Un jour ne compte que si LES DEUX habitudes existaient déjà : sinon les
-      // jours pré-création se liraient « double échec » et gonfleraient le phi.
-      const firstA = firstCountedDay(first, logsByHabit.get(first.id)?.values());
-      const firstB = firstCountedDay(second, logsByHabit.get(second.id)?.values());
-      const countedFrom = firstA > firstB ? firstA : firstB;
 
       // n[first][second] : 11 = les deux complètes, 10 = first seule, etc.
       let n11 = 0;
       let n10 = 0;
       let n01 = 0;
       let n00 = 0;
-      for (let d = 0; d < days; d++) {
-        const day = subDays(today, d);
-        const key = dayKey(day);
-        if (key < countedFrom) break; // on recule dans le temps : tout le reste est antérieur
-        if (!isOpenDay(day, first) || !isOpenDay(day, second)) continue;
-        const firstDone = isDayComplete(first, logsByHabit.get(first.id)?.get(key));
-        const secondDone = isDayComplete(second, logsByHabit.get(second.id)?.get(key));
+      const a = observations[i]!, b = observations[j]!;
+      for (let d = 0; d < dates.length; d++) {
+        const firstDone = a[d]!, secondDone = b[d]!;
+        if (firstDone === null || secondDone === null) continue;
         if (firstDone && secondDone) n11++;
         else if (firstDone) n10++;
         else if (secondDone) n01++;

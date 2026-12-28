@@ -1,17 +1,17 @@
+import { regularity, firstCountedDays, fixedDayRatio, closedWeeklyRegularity, closedWeekdayRates } from '../../lib/regularity.ts';
 import { useMemo, useState, type ReactNode } from 'react';
 import { addMonths, format, startOfMonth, subDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Weekday } from '../../db/types.ts';
 import { BarChart, Bar, Cell, XAxis, LabelList, ResponsiveContainer } from 'recharts';
-import { useActiveHabits } from '../../hooks/useHabits.ts';
+import { useAllHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogDates } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
-import { completionRates, weeklyCompletion, dailyCompletionRatio, weekdayCompletionRates, globalTrend } from '../../lib/stats.ts';
 import { habitCorrelations, CORRELATION_WINDOW_DAYS } from '../../lib/correlations.ts';
 import { pauseOn } from '../../lib/pauses.ts';
-import { isOver, scanStreaks } from '../../lib/streaks.ts';
+import { isOver, scanStreaks, historicalResult } from '../../lib/streaks.ts';
 import { buildMonthCalendar, type MonthDayCell } from '../../lib/heatmap.ts';
-import { formatNumber, formatPct, isDayComplete, plural } from '../../lib/tracking.ts';
+import { formatNumber, formatPct, plural } from '../../lib/tracking.ts';
 import { WEEKDAYS_ORDERED, WEEKDAY_INITIALS, dayKey, quotaOf } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { Waiting } from '../ui/Waiting.tsx';
@@ -26,8 +26,8 @@ const PERIOD_OPTIONS = PERIODS.map((p) => ({ value: p, label: `${p} j` }));
 /** Écran Stats : vue d'ensemble sur période au choix, complétion par habitude
  *  (avec tendance), corrélations entre habitudes, heatmap mensuel, meilleurs/
  *  pires jours de la semaine, barres hebdomadaires. */
-export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: () => void; onOpenYear: () => void }) {
-  const habits = useActiveHabits();
+export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOpenActivity: () => void; onOpenYear: () => void; onOpenBadges?:()=>void }) {
+  const habits = useAllHabits();
   const logs = useAllLogs();
 
   const ref = useToday();
@@ -38,46 +38,66 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
   // Regroupement partagé par toutes les agrégations ci-dessous : un seul
   // passage sur `logs`, pas un par carte.
   const byHabit = useMemo(() => (logs ? groupLogDates(logs) : undefined), [logs]);
+  const firstDays = useMemo(() => habits && byHabit ? firstCountedDays(habits, byHabit) : undefined, [habits, byHabit]);
 
   const rates = useMemo(() => {
     if (!habits || !byHabit) return undefined;
-    return completionRates(habits, byHabit, ref, period);
-  }, [habits, byHabit, ref, period]);
+    return habits.map(h=>regularity(h,byHabit.get(h.id),ref,period,firstDays?.get(h.id)));
+  }, [habits, byHabit, ref, period, firstDays]);
 
   // Même calcul sur la fenêtre PRÉCÉDENTE : donne la tendance par habitude.
   const prevRates = useMemo(() => {
     if (!habits || !byHabit) return undefined;
-    const prev = completionRates(habits, byHabit, subDays(ref, period), period);
-    return new Map(prev.map((r) => [r.habit.id, r.pct]));
-  }, [habits, byHabit, ref, period]);
+    return habits.map(h=>regularity(h,byHabit.get(h.id),subDays(ref,period),period,firstDays?.get(h.id)));
+  }, [habits, byHabit, ref, period, firstDays]);
+  const prevPct = useMemo(() => new Map((prevRates ?? []).map(r => [r.habit.id, r.pct])), [prevRates]);
 
   const weekly = useMemo(() => {
-    if (!habits || !logs) return undefined;
-    return weeklyCompletion(habits, logs, ref);
-  }, [habits, logs, ref]);
+    if (!habits || !byHabit) return undefined;
+    return closedWeeklyRegularity(habits, byHabit, ref, 8, firstDays);
+  }, [habits, byHabit, ref, firstDays]);
 
   const monthCalendar = useMemo(() => {
     if (!habits || !byHabit) return undefined;
-    return buildMonthCalendar(monthRef, (date) => dailyCompletionRatio(habits, byHabit, date), ref);
-  }, [habits, byHabit, monthRef, ref]);
+    return buildMonthCalendar(monthRef, (date) => fixedDayRatio(habits, byHabit, date,ref,firstDays), ref);
+  }, [habits, byHabit, monthRef, ref, firstDays]);
 
   const weekdayRates = useMemo(() => {
     if (!habits || !byHabit) return undefined;
-    return weekdayCompletionRates(habits, byHabit, ref, period);
-  }, [habits, byHabit, ref, period]);
+    return closedWeekdayRates(habits, byHabit, ref, period, firstDays);
+  }, [habits, byHabit, ref, period, firstDays]);
 
   const trend = useMemo(() => {
-    if (!habits || !byHabit) return undefined;
-    return globalTrend(habits, byHabit, ref, period);
-  }, [habits, byHabit, ref, period]);
+    if (!rates || !prevRates) return undefined;
+    const windowTotal=(window: typeof rates)=>{
+      let done=0,expected=0;
+      for(const r of window){
+        done+=r.done;expected+=r.expected;
+      }
+      return {done,expected,pct:expected?Math.round(done*100/expected):0};
+    };
+    const current=windowTotal(rates),previous=windowTotal(prevRates);
+    return current.expected?{...current,deltaPct:previous.expected?current.pct-previous.pct:null}:null;
+  }, [rates, prevRates]);
+
+  // Changer de période ne change jamais le record historique.
+  const bestStreak = useMemo(() => {
+    if (!habits || !byHabit) return 0;
+    let best = 0;
+    for (const habit of habits) {
+      const scan = scanStreaks(habit, Array.from(byHabit.get(habit.id)?.values() ?? []), ref);
+      best = Math.max(best, scan.best);
+    }
+    return best;
+  }, [habits, byHabit, ref]);
 
   /** Cartes résumé : jours parfaits, check-ins réussis, record de série. */
   const summary = useMemo(() => {
     if (!habits || !byHabit || !logs) return undefined;
     let perfectDays = 0;
     let checkins = 0;
-    for (let i = 0; i < period; i++) {
-      const ratio = dailyCompletionRatio(habits, byHabit, subDays(ref, i));
+    for (let i = 1; i <= period; i++) {
+      const ratio = fixedDayRatio(habits, byHabit, subDays(ref, i),ref,firstDays);
       if (ratio === 100) perfectDays++;
     }
     // Check-ins réussis sur la période : jours complets, toutes habitudes.
@@ -85,23 +105,11 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
       const byDate = byHabit.get(habit.id);
       if (!byDate) continue;
       for (let i = 0; i < period; i++) {
-        if (isDayComplete(habit, byDate.get(dayKey(subDays(ref, i))))) checkins++;
+        if (historicalResult(habit, byDate.get(dayKey(subDays(ref, i)))) === true) checkins++;
       }
     }
-    // Record de série toutes habitudes confondues (meilleure série historique).
-    const logsByHabitArr = new Map<string, typeof logs>();
-    for (const log of logs) {
-      const arr = logsByHabitArr.get(log.habitId);
-      if (arr) arr.push(log);
-      else logsByHabitArr.set(log.habitId, [log]);
-    }
-    let bestStreak = 0;
-    for (const habit of habits) {
-      const scan = scanStreaks(habit, logsByHabitArr.get(habit.id) ?? [], ref);
-      if (scan.best > bestStreak) bestStreak = scan.best;
-    }
     return { perfectDays, checkins, bestStreak };
-  }, [habits, byHabit, logs, ref, period]);
+  }, [habits, byHabit, logs, ref, period, firstDays, bestStreak]);
 
   // Corrélations : fenêtre fixe de 90 jours (plus l'échantillon est large,
   // moins le phi est du bruit), indépendante du sélecteur de période.
@@ -122,8 +130,8 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
   }, [weekdayRates, period]);
 
   const header = (
-    <PageHeader title="Statistiques">
-      <Segmented options={PERIOD_OPTIONS} value={period} onChange={setPeriod} />
+    <PageHeader title="Statistiques" subtitle="Progression">
+      <Segmented label="Période de progression" options={PERIOD_OPTIONS} value={period} onChange={setPeriod} />
     </PageHeader>
   );
   // D'un bloc : les cartes ne se remplissent pas une à une en poussant les suivantes.
@@ -132,9 +140,11 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
   return (
     <div>
       {header}
+      {onOpenBadges&&<div className={pageWidth+' flex flex-wrap gap-3 pt-4'}><button className="min-h-12 rounded-chip bg-surface px-4 font-semibold text-action-link" onClick={onOpenBadges}>Réussites</button><button className="min-h-12 rounded-chip bg-surface px-4 font-semibold text-action-link" onClick={onOpenActivity}>Activité</button></div>}
 
       {/* Deux colonnes sur tablette, trois sur ordinateur : chaque carte garde la largeur pour laquelle elle
           est dessinée (un calendrier étiré sur 700 px aurait des cases énormes). */}
+      <p className={pageWidth+' pt-4 text-sm text-muted'}>Régularité sur les {period} derniers jours terminés. Seules les semaines et les mois entiers comptent pour les quotas.{rates?.some(r=>r.unknown>0)&&' Certaines données historiques sont incomplètes et ont été exclues.'}</p>
       <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:grid md:grid-cols-2 md:gap-4 md:pt-6 xl:grid-cols-3`}>
         <div className="flex flex-col gap-3 md:col-span-full xl:mb-2 xl:flex-row xl:items-end xl:justify-between xl:gap-12">
         {trend && (
@@ -155,10 +165,10 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
             </p>
             {bestDay && (
               <p className="mt-1 text-base text-muted">
-                Ton meilleur jour a été le <span className="font-semibold text-ink">{dayName(bestDay.weekday)}</span>
+                Ta régularité est la plus élevée le <span className="font-semibold text-ink">{dayName(bestDay.weekday)}</span>
                 {worstDay && worstDay.weekday !== bestDay.weekday && (
                   <>
-                    , le plus dur le <span className="font-semibold text-ink">{dayName(worstDay.weekday)}</span>
+                    , la plus faible le <span className="font-semibold text-ink">{dayName(worstDay.weekday)}</span>
                   </>
                 )}
                 .
@@ -169,8 +179,8 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
 
         {summary && (
           <div className="my-2 flex gap-4 xl:my-0 xl:shrink-0 xl:gap-14">
-            <Summary value={summary.checkins} label="Check-ins" />
-            <Summary value={summary.perfectDays} label="Jours parfaits" />
+            <Summary value={summary.checkins} label="Réalisations" />
+            <Summary value={summary.perfectDays} label="Jours fixes réussis" />
             <Summary value={summary.bestStreak} label="Record série" />
           </div>
         )}
@@ -182,17 +192,17 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
           ) : (
             <div className="flex flex-col gap-4 xl:gap-5">
               {rates.map((r) => {
-                const prev = prevRates?.get(r.habit.id);
+                const prev = prevPct.get(r.habit.id);
                 const delta = prev == null || r.pct === null ? 0 : r.pct - prev;
                 return (
                   <div key={r.habit.id}>
                     <div className="mb-1.5 flex items-baseline gap-2 text-sm">
                       <span className="min-w-0 flex-1 font-semibold text-ink">{r.habit.name}</span>
                       <span className="min-w-11 shrink-0 text-right font-extrabold text-ink">
-                        {r.pct === null ? <span className="font-medium text-muted">{isOver(ref, r.habit) ? 'Terminée' : pauseOn(r.habit, dayKey(ref)) ? 'En pause' : 'À venir'}</span> : formatPct(r.pct)}
+                        {r.pct === null ? <span className="font-medium text-muted">{r.unknown > 0 ? 'Données incomplètes' : isOver(ref, r.habit) ? 'Terminée' : pauseOn(r.habit, dayKey(ref)) ? 'En pause' : 'Non évaluée'}</span> : formatPct(r.pct)}
                       </span>
                     </div>
-                    <ProgressBar pct={r.pct ?? 0} color={r.habit.color} />
+                    {r.pct !== null && <ProgressBar pct={r.pct} />}
                     {r.expected > 0 && (
                       <div className="mt-1.5 flex justify-between gap-3 text-sm text-muted">
                         <span>
@@ -275,7 +285,7 @@ export function StatsScreen({ onOpenActivity, onOpenYear }: { onOpenActivity: ()
           )}
         </Card>
 
-        <Card title="Semaine après semaine" hint="En %, S est la semaine en cours">
+        <Card title="Semaine après semaine" hint="Semaines terminées, hors quotas mensuels">
           {weekly && <PctBars data={weekly} highlight={(_, i) => i === weekly.length - 1} />}
         </Card>
         </div>

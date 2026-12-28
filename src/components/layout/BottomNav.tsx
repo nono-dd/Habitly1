@@ -18,8 +18,7 @@ interface BottomNavProps {
  * rognait la dernière ligne de la liste.
  */
 export function BottomNav({ current, onNavigate, onCreate }: BottomNavProps) {
-  const gauche = TABS_BARRE_BASSE.slice(0, 2);
-  const droite = TABS_BARRE_BASSE.slice(2);
+  const gauche = TABS_BARRE_BASSE;
 
   return (
     // pb : dégage la zone du geste système / indicateur d'accueil.
@@ -30,15 +29,11 @@ export function BottomNav({ current, onNavigate, onCreate }: BottomNavProps) {
 
       <button
         onClick={onCreate}
-        aria-label={current === 'goals' ? 'Nouvel objectif' : 'Nouvelle habitude'}
-        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-chip bg-ink text-frame ${press}`}
+        aria-label="Créer"
+        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-chip border border-action-create-border bg-action-create text-on-action-create hover:bg-action-create-hover active:bg-action-create-pressed ${press}`}
       >
         <Icon name="plus" size={26} stroke={2.6} />
       </button>
-
-      {droite.map((t) => (
-        <NavItem key={t.id} {...t} active={current === t.id} onClick={() => onNavigate(t.id)} />
-      ))}
     </nav>
   );
 }
@@ -59,7 +54,7 @@ function NavItem({
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={`flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 ${press} ${
-        active ? 'text-ink' : 'text-faint'
+        active ? 'rounded-2xl bg-brand-blue text-white' : 'text-faint'
       }`}
     >
       <Icon name={icon} size={24} stroke={active ? 2.4 : 1.8} />

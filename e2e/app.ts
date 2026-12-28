@@ -107,16 +107,7 @@ export async function ouvrir(page: Page) {
   await page.reload();
   await expect(page.getByText('Habitude 24')).toBeVisible();
 
-  /* Le récap hebdomadaire dépend d'une requête distincte de celle de la liste :
-     il peut donc se monter après elle. On attend qu'il soit là avant de mesurer
-     ou de photographier, sinon un test sur deux saisit l'état intermédiaire.
-
-     Repéré par son bouton de fermeture plutôt que par son texte : le libellé du
-     bandeau a déjà changé une fois (« Ta semaine dernière » → « Semaine
-     dernière — N % »), ce qui a fait échouer d'un coup les 31 tests de ce
-     dossier. L'intitulé accessible, lui, décrit ce que fait le bouton et ne
-     bouge pas avec la rédaction. */
-  await expect(page.getByRole('button', { name: 'Masquer le récap de la semaine' })).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Mes tâches'})).toBeVisible();
 }
 
 /**
@@ -208,13 +199,16 @@ const TITRES: Record<string, string> = {
  * qui n'existe pas à cette taille.
  */
 export async function allerA(page: Page, onglet: string) {
-  const dansLaBarre = page.getByRole('navigation').getByRole('button', { name: onglet, exact: true });
+  const dansLaBarre = page.getByRole('navigation').getByRole('button', { name: onglet === 'Stats' ? 'Progression' : onglet, exact: true });
 
   if (await dansLaBarre.count()) {
     await dansLaBarre.first().click();
+  } else if (onglet === 'Réussites') {
+    await allerA(page, 'Stats');
+    await page.getByRole('main').getByRole('button', { name: 'Réussites', exact: true }).click();
   } else if (onglet === 'Activité') {
     await allerA(page, 'Stats');
-    await page.getByRole('button', { name: /fil d’activité/ }).click();
+    await page.getByRole('button', { name: 'Activité', exact: true }).click();
   } else {
     throw new Error(`Destination « ${onglet} » introuvable dans la navigation`);
   }

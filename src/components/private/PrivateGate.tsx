@@ -8,6 +8,7 @@ import { Waiting } from '../ui/Waiting.tsx';
 
 interface PrivateGateProps {
   onBack: () => void;
+  parent?: string;
   children: ReactNode;
 }
 
@@ -17,15 +18,15 @@ interface PrivateGateProps {
  * verrouille automatiquement). Trois états avant `children` : chargement, pas de
  * coffre encore créé, coffre verrouillé.
  */
-export function PrivateGate({ onBack, children }: PrivateGateProps) {
+export function PrivateGate({ onBack, children, parent = 'Menu personnel' }: PrivateGateProps) {
   return (
     <VaultProvider>
-      <PrivateGateInner onBack={onBack}>{children}</PrivateGateInner>
+      <PrivateGateInner onBack={onBack} parent={parent}>{children}</PrivateGateInner>
     </VaultProvider>
   );
 }
 
-function PrivateGateInner({ onBack, children }: PrivateGateProps) {
+function PrivateGateInner({ onBack, children, parent = 'Menu personnel' }: PrivateGateProps) {
   const hasVault = useHasVault();
   const { unlocked } = useVault();
 
@@ -33,7 +34,7 @@ function PrivateGateInner({ onBack, children }: PrivateGateProps) {
 
   return (
     <div>
-      <BackHeader title="Notes" parent="Réglages" onBack={onBack} />
+      <BackHeader title="Espace privé" parent={parent} onBack={onBack} />
 
       <div className="mx-auto w-full max-w-[500px] px-5 pb-8 pt-2 md:pt-12">
         {hasVault === undefined ? (
@@ -185,6 +186,7 @@ function UnlockForm() {
 function ImportLink() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [backupPassword, setBackupPassword] = useState('');
 
   /** Fichier choisi, en attente de confirmation : l'import écrase le coffre. */
   const [pending, setPending] = useState<File | null>(null);
@@ -192,14 +194,15 @@ function ImportLink() {
   function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (file) setPending(file);
+    if (file) { setBackupPassword(''); setError(null); setPending(file); }
   }
 
   async function handleImport(file: File) {
-    setPending(null);
     setError(null);
     try {
-      await importPrivateBackup(file);
+      await importPrivateBackup(file, backupPassword);
+      setPending(null);
+      setBackupPassword('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Échec de l’import.');
     }
@@ -217,16 +220,25 @@ function ImportLink() {
         onChange={(e) => handleFileSelected(e)}
         className="hidden"
       />
-      {error && <FieldError>{error}</FieldError>}
+      {!pending && error && <FieldError>{error}</FieldError>}
       {pending && (
         <ConfirmDialog
           title="Remplacer cette section ?"
-          message="Le contenu actuel sera remplacé par celui de la sauvegarde. C’est irréversible."
+          message="Le contenu actuel sera remplacé. Exporte-le d'abord si tu veux le conserver. Le mot de passe de la sauvegarde permet de vérifier les données avant le remplacement."
           confirmLabel="Remplacer"
           destructive
-          onConfirm={() => void handleImport(pending)}
-          onCancel={() => setPending(null)}
-        />
+          confirmDisabled={!backupPassword}
+          onConfirm={() => handleImport(pending)}
+          onCancel={() => { setPending(null); setBackupPassword(''); setError(null); }}
+        >
+          <div className="mt-4 text-left">
+            <Field label="Mot de passe de la sauvegarde" htmlFor="backup-password">
+              <input id="backup-password" type="password" autoComplete="current-password" className={inputClass}
+                value={backupPassword} onChange={e => { setBackupPassword(e.target.value); setError(null); }} />
+            </Field>
+            {error && <FieldError>{error}</FieldError>}
+          </div>
+        </ConfirmDialog>
       )}
     </div>
   );

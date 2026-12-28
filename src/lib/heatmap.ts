@@ -12,10 +12,11 @@ import {
 } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../db/types.ts';
+import { trackingOn } from './versions.ts';
 import { dayKey } from './frequency.ts';
 import { dayStates, type DayState } from './dayState.ts';
-import { scanStreaks } from './streaks.ts';
-import { isDayComplete, trackingOf, targetOf, logsByDate } from './tracking.ts';
+import { historicalResult, scanStreaks } from './streaks.ts';
+import { targetOf, logsByDate } from './tracking.ts';
 
 /**
  * PHASE 3 — grille annuelle par habitude (façon HabitKit) + grille calendrier
@@ -64,9 +65,8 @@ const MONTHS = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 'juil', 'aoû', 'sep
  * qu'il n'y en a.
  */
 export function cellIntensity(habit: Habit, log: HabitLog | undefined): 0 | 1 | 2 | 3 | 4 {
-  if (!isDayComplete(habit, log)) return 0;
-  const tracking = trackingOf(habit);
-  if (tracking.type === 'BOOLEAN') return 1;
+  if (historicalResult(habit, log) !== true || !log) return 0;
+  const tracking = trackingOn(habit, log.date);
   const target = targetOf(tracking, log);
   if (target <= 0) return 1;
   const ratio = (log!.value ?? 0) / target;

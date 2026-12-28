@@ -30,7 +30,7 @@ export function PrivateJournalView({ habits }: PrivateJournalViewProps) {
   useUnsavedGuard(text.trim() !== '');
   const form = useFormCheck({ 'journal-note': !text.trim() && 'Écris ta note avant de l’ajouter.' });
   // Ici et non dans la carte : elle disparaît avec sa note, et le message avec elle.
-  const remove = useUndoDelete(deleteJournalEntry, restoreJournalEntry, (n) =>
+  const remove = useUndoDelete((id) => key ? deleteJournalEntry(key, id) : Promise.resolve(undefined), restoreJournalEntry, (n) =>
     n > 1 ? `${n} notes supprimées.` : 'Note supprimée.',
   );
 

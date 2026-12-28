@@ -27,15 +27,18 @@ export default defineConfig(({ mode }) => ({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // Pas de prise de contrôle forcée : une version attend la fermeture de
+      // TOUS les onglets/fenêtres existants, y compris ceux avec une saisie.
+      // Le prochain démarrage utilise le nouveau cache, sans rechargement imposé.
+      registerType: 'prompt',
       includeAssets: ['apple-touch-icon.png'],
       manifest: {
-        name: 'Suivi d’habitudes',
-        short_name: 'Habitudes',
-        description: 'Suivi d’habitudes personnel avec séries et badges.',
+        name: 'Hability',
+        short_name: 'Hability',
+        description: 'Développe tes habitudes et avance vers tes objectifs personnels.',
         lang: 'fr',
-        theme_color: '#F4F5F7',
-        background_color: '#F4F5F7',
+        theme_color: '#EBEFFF',
+        background_color: '#EBEFFF',
         display: 'standalone',
         start_url: '/',
         icons: [
@@ -56,6 +59,8 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
+        skipWaiting: false,
+        clientsClaim: true,
         // Clic sur un rappel (cf. public/notification-click.js).
         importScripts: ['notification-click.js'],
         // `woff2` ajouté aux motifs par défaut (js/css/html/ico/png/svg) : sans

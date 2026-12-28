@@ -22,6 +22,7 @@ vi.mock('../../lib/sound.ts', () => ({ armTimerSound: vi.fn(), playTimerDone: vi
 
 import { LeaveDialog } from '../ui/LeaveDialog.tsx';
 import { NoticeBar } from '../ui/NoticeBar.tsx';
+import { finishTimer } from '../../hooks/useTimerAutoStop.ts';
 import { QuickEntrySheet, type QuickEntrySheetActions } from './QuickEntrySheet.tsx';
 
 const habit = (over: Partial<Habit> = {}): Habit => ({
@@ -249,6 +250,27 @@ describe('QuickEntrySheet — chrono', () => {
     expect(screen.queryByText('Démarrer')).toBeNull();
     // 2 min en banque doivent s'afficher, pas 00:00.
     expect(screen.getByRole('timer', { name: /02:00/ })).toBeTruthy();
+  });
+});
+
+describe('QuickEntrySheet — arrêt automatique partagé', () => {
+  it('un arrêt lancé ailleurs puis refusé ne passe pas pour une réussite', async () => {
+    const lance = habit({
+      tracking: { type: 'QUANTITY', unit: 'min', target: 1, inputMode: 'timer' },
+      activeTimerStartedAt: new Date(Date.now() - 90_000).toISOString(),
+    });
+    let refuser!: (e: Error) => void;
+    finishTimer('h1', () => new Promise<void>((_, reject) => { refuser = reject; })).catch(() => {});
+    const a = actions();
+    const onClose = vi.fn();
+    render(<QuickEntrySheet habit={lance} todayLog={undefined} actions={a} onClose={onClose} />);
+    expect(screen.getByText('Objectif atteint 🎉')).toBeTruthy();
+
+    await act(async () => refuser(new Error('quota')));
+    expect(a.stopTimer).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('Temps non enregistré');
+    expect(screen.queryByText('Objectif atteint 🎉')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

@@ -61,8 +61,8 @@ describe('habitCorrelations', () => {
   it('détecte une corrélation négative parfaite (phi = -1)', () => {
     const a = makeHabit('a');
     const b = makeHabit('b');
-    const even = range(90).filter((d) => d % 2 === 0);
-    const odd = range(90).filter((d) => d % 2 === 1);
+    const even = range(91).filter((d) => d % 2 === 0);
+    const odd = range(91).filter((d) => d % 2 === 1);
     const out = habitCorrelations([a, b], logsFor({ a: even, b: odd }), ref);
     expect(out).toHaveLength(1);
     expect(out[0]!.phi).toBeCloseTo(-1);
@@ -120,7 +120,7 @@ describe('habitCorrelations', () => {
     const sameDays = range(20).filter((d) => d % 2 === 0);
     const out = habitCorrelations([a, b], logsFor({ a: sameDays, b: sameDays }), ref);
     expect(out).toHaveLength(1);
-    expect(out[0]!.sample).toBe(20); // pas 90
+    expect(out[0]!.sample).toBe(19); // pas 90
     expect(out[0]!.phi).toBeCloseTo(1);
   });
 
@@ -140,13 +140,12 @@ describe('habitCorrelations', () => {
   });
 });
 
-it('« 3 fois par semaine » : ses jours sans séance comptent dans le lien', () => {
+it('exclut les quotas flexibles des correlations journalieres', () => {
   const a = makeHabit('a', { frequency: { type: 'TIMES_PER_WEEK', times: 3 } });
   const b = makeHabit('b');
   // Toujours faites ensemble, un jour sur trois.
   const together = range(60).filter((i) => i % 3 === 0);
-  const [link] = habitCorrelations([a, b], logsFor({ a: together, b: together }), ref, 60);
-  expect(link).toMatchObject({ phi: 1, sample: 60 });
+  expect(habitCorrelations([a, b], logsFor({ a: together, b: together }), ref, 60)).toEqual([]);
 });
 
 it('ne tire aucun lien d’un seul jour sans, ni d’une habitude mensuelle', () => {

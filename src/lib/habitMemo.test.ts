@@ -20,6 +20,12 @@ const JOUR = '2026-06-29';
 const sig = (h: Habit, l: HabitLog[], jour = JOUR) => habitSignature(h, l, jour);
 
 describe('habitSignature', () => {
+  it('invalide le cache lorsque la connaissance de la configuration passée change', () => {
+    const logs = [log(JOUR, 2)];
+    expect(sig(habit, logs)).not.toBe(sig({ ...habit, trackingVersions: [{ from: JOUR, tracking: { type: 'BOOLEAN' } }] }, logs));
+    expect(sig(habit, logs)).not.toBe(sig({ ...habit, archived: true, archivedFrom: JOUR }, logs));
+    expect(sig(habit, logs)).not.toBe(sig(habit, [{ ...logs[0]!, legacyComplete: true }]));
+  });
   it('ignore l’identité des objets : même contenu, même signature', () => {
     // Dexie renvoie des objets neufs à chaque lecture — se fier aux références
     // ne mettrait jamais le cache en défaut… ni jamais à jour.

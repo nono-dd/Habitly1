@@ -1,8 +1,13 @@
+import { beginSession } from './timerLock.ts';
+import { sessionDays, SessionDatesUnavailable, validSessionBank } from '../lib/session.ts';
+import { knownTracking, reviseTracking } from '../lib/versions.ts';
+import { dayKey } from '../lib/frequency.ts';
 import { useEffect, useState } from 'react';
 import Dexie from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
-import { timerElapsedMs, trackingOf } from '../lib/tracking.ts';
+import { currentTarget, timerElapsedMs, timerState, trackingOf } from '../lib/tracking.ts';
+import { addPause } from '../lib/pauses.ts';
 import {
   nextFrequencyHistory,
   pausesAfterResuming,
@@ -15,9 +20,10 @@ import type {
   StoredPrivateHabit,
   PrivateHabitPayload,
   PrivateHabitLogPayload,
+  PrivateJournalEntryPayload,
 } from '../db/types.ts';
 import type { HabitDraft } from './useHabits.ts';
-import { encryptJson, decryptJson } from '../lib/vaultCrypto.ts';
+import { encryptJson, decryptJson, checkVerifier } from '../lib/vaultCrypto.ts';
 import { useVault } from './useVault.tsx';
 
 /**
@@ -117,8 +123,11 @@ export function usePrivateArchivedHabits(): Habit[] | undefined {
 
 export async function createPrivateHabit(key: CryptoKey, draft: HabitDraft): Promise<string> {
   const id = crypto.randomUUID();
-  const { iv, cipher } = await encryptJson(key, draft satisfies PrivateHabitPayload);
+  const { iv, cipher } = await encryptJson(key, { ...draft, trackingVersions: [{from: dayKey(new Date()), tracking: draft.tracking}] } satisfies PrivateHabitPayload);
   const reminder = clearReminder(draft);
+  await db.transaction('rw', [db.vault, db.privateHabits], async () => {
+  const vault = await db.vault.get('default');
+  if (vault && !await Dexie.waitFor(checkVerifier(key, vault.verifier))) throw new Error('Le coffre a changé. Verrouille-le puis déverrouille-le.');
   await db.privateHabits.add({
     id,
     createdAt: new Date().toISOString(),
@@ -127,6 +136,7 @@ export async function createPrivateHabit(key: CryptoKey, draft: HabitDraft): Pro
     ...(reminder ? { reminder } : {}),
     iv,
     cipher,
+  });
   });
   return id;
 }
@@ -151,7 +161,12 @@ export async function updatePrivateHabit(
         Promise.all(
           rows.map(async (log) => {
             const payload = await decryptJson<PrivateHabitLogPayload>(key, log);
-            const target = targetToFreeze(payload, tracking);
+            const known = knownTracking(current, log.date);
+            if (!known && payload.target === undefined && payload.value !== undefined) {
+              payload.legacyComplete ??= payload.value > 0 && payload.value >= currentTarget(tracking);
+              return { ...log, ...(await encryptJson(key, payload)) };
+            }
+            const target = targetToFreeze(payload, known ?? tracking);
             if (target === undefined) return log;
             return { ...log, ...(await encryptJson(key, { ...payload, target })) };
           }),
@@ -160,15 +175,20 @@ export async function updatePrivateHabit(
       await db.privateHabitLogs.bulkPut(frozen);
     }
 
+    const today = dayKey(new Date());
+    const recorded = await db.privateHabitLogs.where('[habitId+date]').equals([id,today]).count();
+    const effective = new Date();
+    if (recorded) effective.setDate(effective.getDate()+1);
     const frequencyHistory = nextFrequencyHistory(
       { ...current, createdAt: row.createdAt },
       changes.frequency,
-      new Date(),
+      effective,
     );
     const pauses = 'endDate' in changes ? pausesAfterResuming(current, changes.endDate, new Date()) : undefined;
     const next = {
       ...current,
       ...changes,
+      ...reviseTracking(current, changes.tracking, today, !!recorded),
       ...(frequencyHistory ? { frequencyHistory } : {}),
       ...(pauses ? { pauses } : {}),
     };
@@ -178,44 +198,86 @@ export async function updatePrivateHabit(
   });
 }
 
-export async function archivePrivateHabit(id: string): Promise<void> {
-  await db.privateHabits.update(id, { archived: true });
+export async function deletePrivateHabit(key:CryptoKey,id:string) {
+  await db.transaction('rw',[db.privateHabits,db.privateHabitLogs,db.privateJournalEntries],async()=>{
+    const habit = await db.privateHabits.get(id);
+    if (!habit) return;
+    await Dexie.waitFor(decryptJson(key, habit));
+    // Les références du journal sont chiffrées. Tout échec annule la suppression.
+    const entries=await db.privateJournalEntries.toArray();
+    for(const entry of entries){
+      const payload=await Dexie.waitFor(decryptJson<PrivateJournalEntryPayload>(key,entry));
+      if(payload.habitId!==id) continue;
+      delete payload.habitId;
+      await db.privateJournalEntries.update(entry.id,await Dexie.waitFor(encryptJson(key,payload)));
+    }
+    await db.privateHabitLogs.where('habitId').equals(id).delete();
+    await db.privateHabits.delete(id);
+  });
 }
 
-export async function unarchivePrivateHabit(id: string): Promise<void> {
-  await db.privateHabits.update(id, { archived: false });
+export async function archivePrivateHabit(key: CryptoKey, id: string): Promise<void> {
+  await db.transaction('rw', db.privateHabits, async () => {
+    const row = await db.privateHabits.get(id);
+    if (!row || row.archived) return;
+    if (timerState(row) !== 'idle') throw new Error('Arrête ou annule le chronomètre avant d’archiver cette habitude.');
+    const payload = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, row));
+    payload.archivedFrom = dayKey(new Date());
+    await db.privateHabits.update(id, { archived: true, ...await Dexie.waitFor(encryptJson(key, payload)) });
+  });
+}
+
+export async function unarchivePrivateHabit(key: CryptoKey, id: string): Promise<void> {
+  await db.transaction('rw', db.privateHabits, async () => {
+    const row = await db.privateHabits.get(id);
+    if (!row || !row.archived) return;
+    const payload = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, row));
+    const today = dayKey(new Date());
+    if (payload.archivedFrom && payload.archivedFrom < today) payload.archivePeriods = addPause(payload.archivePeriods, payload.archivedFrom, today);
+    delete payload.archivedFrom;
+    await db.privateHabits.update(id, { archived: false, ...await Dexie.waitFor(encryptJson(key, payload)) });
+  });
 }
 
 /** L'état du chronomètre est en clair (cf. types.ts) : pas besoin de la clé pour
  *  démarrer / mettre en pause / reprendre / annuler, seulement pour l'arrêter
  *  (cf. usePrivateHabitLogs.ts, qui écrit la valeur cumulée chiffrée). */
 export async function startPrivateTimer(habitId: string): Promise<void> {
-  await db.privateHabits.update(habitId, (h) => {
-    h.activeTimerStartedAt = new Date().toISOString();
-    // La clé est RETIRÉE, pas mise à 0 : sa présence signale la pause.
-    delete h.timerAccumulatedMs;
-  });
+  await beginSession(habitId,true,false);
 }
 
 /** Pendant privé de `pauseTimer` — même encodage des trois états. */
-export async function pausePrivateTimer(habitId: string): Promise<void> {
-  const habit = await db.privateHabits.get(habitId);
-  if (!habit?.activeTimerStartedAt) return;
-  await db.privateHabits.update(habitId, {
-    activeTimerStartedAt: null,
-    timerAccumulatedMs: timerElapsedMs(habit, new Date()),
+export async function pausePrivateTimer(key: CryptoKey, habitId: string): Promise<void> {
+  await db.transaction('rw', db.privateHabits, async () => {
+    const row = await db.privateHabits.get(habitId);
+    if (!row?.activeTimerStartedAt) return;
+    const payload = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, row));
+    if (!validSessionBank({ ...row, timerDays: payload.timerDays })) throw new SessionDatesUnavailable();
+    const now = new Date();
+    payload.timerDays = sessionDays({ ...row, timerDays: payload.timerDays }, now);
+    await db.privateHabits.update(habitId, {
+      ...await Dexie.waitFor(encryptJson(key, payload)),
+      activeTimerStartedAt: null,
+      timerAccumulatedMs: timerElapsedMs(row, now),
+    });
   });
 }
 
 export async function resumePrivateTimer(habitId: string): Promise<void> {
-  const habit = await db.privateHabits.get(habitId);
-  if (!habit || habit.activeTimerStartedAt) return;
-  await db.privateHabits.update(habitId, { activeTimerStartedAt: new Date().toISOString() });
+  await beginSession(habitId,true,true);
 }
 
-export async function cancelPrivateTimer(habitId: string): Promise<void> {
-  await db.privateHabits.update(habitId, (h) => {
-    h.activeTimerStartedAt = null;
-    delete h.timerAccumulatedMs;
+export async function cancelPrivateTimer(key: CryptoKey, habitId: string): Promise<void> {
+  await db.transaction('rw', db.privateHabits, async () => {
+    const row = await db.privateHabits.get(habitId);
+    if (!row || timerState(row) === 'idle') return;
+    const payload = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, row));
+    delete payload.timerDays;
+    const encrypted = await Dexie.waitFor(encryptJson(key, payload));
+    await db.privateHabits.update(habitId, h => {
+      Object.assign(h, encrypted);
+      h.activeTimerStartedAt = null;
+      delete h.timerAccumulatedMs;
+    });
   });
 }

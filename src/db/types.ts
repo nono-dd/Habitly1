@@ -68,7 +68,19 @@ export interface Pause {
   until?: string;
 }
 
+export interface Task {
+  id: string;
+  name: string;
+  date: string | null;
+  note: string;
+  createdAt: string;
+  completedOn: string | null;
+}
+
 export interface Habit {
+  trackingVersions?: { from: string; tracking: TrackingType }[];
+  archivedFrom?: string;
+  archivePeriods?: Pause[];
   id: string;
   name: string;
   /** Emoji représentant l'habitude. */
@@ -107,6 +119,8 @@ export interface Habit {
    *  — aucune notification push possible appli fermée). Même logique
    *  d'effacement que `category`. */
   reminderTime?: string | undefined;
+  /** Organisation personnelle, indépendante de toute notification. */
+  moment?: 'morning' | 'afternoon' | 'evening' | 'any' | undefined;
   /** Instant de démarrage (ISO 8601) du SEGMENT de chronomètre en cours, `null`
    *  si rien ne tourne. Un timestamp suffit — l'écoulé se recalcule à la volée
    *  (`now - activeTimerStartedAt`), pas besoin d'un minuteur qui tourne
@@ -131,6 +145,7 @@ export interface Habit {
    * comportent donc exactement comme avant.
    */
   timerAccumulatedMs?: number;
+  timerDays?: Record<string, number>;
 }
 
 export interface HabitLog {
@@ -172,6 +187,8 @@ export interface HabitLog {
    * qui n'en ont pas (cf. lib/habitHistory). `0` = validé par sa seule présence,
    * ce que vaut un jour coché du temps où l'habitude était « fait / pas fait ».
    */
+  /** Verdict affiché avant modification, cible d’origine inconnue. */
+  legacyComplete?: boolean;
   target?: number;
   note?: string;
 }
@@ -206,7 +223,7 @@ export type GoalTracking =
       /** Son unité au moment du lien : la seule trace qui reste si on la supprime. */
       habitUnit?: string;
     }
-  | { type: 'QUALITATIVE'; habitId: string }
+  | { type: 'QUALITATIVE'; habitId?: string }
   | { type: 'MILESTONES' };
 
 export interface Goal {
@@ -222,6 +239,10 @@ export interface Goal {
    *  le lien habitude ou les mesures déjà enregistrées. */
   tracking: GoalTracking;
   status: GoalStatus;
+  /** Date locale de clôture ou d’arrêt. Les anciennes clôtures peuvent ne pas en avoir. */
+  closedOn?: string;
+  /** Une source a été supprimée, sans conserver son identifiant ni son contenu. */
+  sourceRemoved?: boolean;
   /** ISO 8601. */
   createdAt: string;
 }
@@ -291,6 +312,7 @@ export interface Snapshot {
   habits: number;
   habitLogs: number;
   goals: number;
+  tasks?: number;
   /** `BackupFile` en JSON. */
   data: string;
 }
@@ -341,8 +363,8 @@ export interface StoredPrivateHabit extends EncryptedPayload {
 
 /** Forme déchiffrée de `StoredPrivateHabit.cipher` — identique à `HabitDraft`
  *  (cf. `src/hooks/useHabits.ts`), réutilisé plutôt que redéfini. Les champs de
- *  chronomètre en sont exclus : ils vivent en clair sur la ligne ci-dessus, les
- *  inclure ici les stockerait deux fois, avec deux vérités possibles. */
+ *  état et durée totale du chronomètre vivent en clair sur la ligne ci-dessus.
+ *  La répartition détaillée `timerDays` reste uniquement dans ce blob chiffré. */
 export type PrivateHabitPayload = Omit<
   Habit,
   'id' | 'createdAt' | 'archived' | 'activeTimerStartedAt' | 'timerAccumulatedMs'

@@ -57,7 +57,7 @@ export function challengeProgress(
   let done = 0;
   if (habit) {
     const byDate = logsByDate(logs);
-    for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
+    for (let d = start; d.getTime() <= end.getTime() && d <= ref; d = addDays(d, 1)) {
       if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
     }
   }
@@ -94,7 +94,7 @@ export function challengeRoom(
   let done = 0;
   let left = 0;
   for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
-    if (habit && isDayComplete(habit, byDate.get(dayKey(d)))) done++;
+    if (d.getTime() <= ref && habit && isDayComplete(habit, byDate.get(dayKey(d)))) done++;
     else if (d.getTime() >= ref) left++;
   }
   return { done, left };

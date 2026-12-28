@@ -71,8 +71,46 @@ body {
    IMPORTANT : garder cette règle HORS de tout `@layer`, sinon les `outline-none`
    des frameworks utilitaires l'emportent. */
 :focus-visible {
-  outline: 2px solid var(--color-ink);
+  outline: 3px solid var(--color-focus-ring);
   outline-offset: 2px;
+}
+
+.hability-rail :focus-visible {
+  outline-color: var(--color-on-nav);
+}
+
+/* Accès direct au contenu, visible uniquement quand le lien reçoit le focus. */
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: -10000px;
+  z-index: 45;
+  max-width: calc(100% - 32px);
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--color-brand-night);
+  color: var(--color-brand-white);
+}
+.skip-link:focus {
+  left: 16px;
+  outline-color: var(--color-focus-ring);
+  box-shadow: 0 0 0 2px var(--color-surface);
+}
+
+/* Focus non occulté par les en-têtes ou actions fixes (même à 320 px). */
+main.pagescroll {
+  scroll-padding-block: 90px 128px;
+}
+main.pagescroll:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Mot-symbole officiel : même tracé dans les deux thèmes. */
+.hability-wordmark {
+  display: block;
+  aspect-ratio: 3326 / 930;
+  background-color: var(--color-ink);
+  mask: url('/brand/hability-logo-nuit.svg') center / contain no-repeat;
 }
 
 /* ── Zones défilantes sans ascenseur visible ──

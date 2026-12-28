@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useBackLayer } from '../../hooks/useBackButton.ts';
 import { useClosingEffect } from '../../hooks/useClosingEffect.ts';
+import { activateModal, topModal } from './modalIsolation.ts';
 
 interface SheetProps {
   /** `id` de l'élément qui nomme la feuille. */
@@ -13,7 +14,22 @@ interface SheetProps {
   children: ReactNode;
 }
 
-const FOCUSABLE = 'button:not(:disabled), input, select, textarea';
+const FOCUSABLE = 'button, input:not([type="hidden"]), select, textarea, a[href], summary, [tabindex], [contenteditable="true"]';
+
+function tabbableItems(panel: HTMLElement): HTMLElement[] {
+  return [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((item) => {
+    if (item.tabIndex < 0 || item.matches(':disabled') || item.closest('[hidden], [inert]')) return false;
+    // Les champs d'une note repliée, les éléments cachés par CSS et les entrées
+    // désactivées ne sont pas des bornes du piège à focus.
+    if (typeof item.checkVisibility === 'function' && !item.checkVisibility({ visibilityProperty: true })) return false;
+    for (let parent = item.parentElement; parent && parent !== panel; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS' && !parent.hasAttribute('open') && !parent.querySelector(':scope > summary')?.contains(item)) return false;
+      if (getComputedStyle(parent).display === 'none') return false;
+    }
+    const style = getComputedStyle(item);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  });
+}
 
 /**
  * Feuille remontante (téléphone) ou dialogue centré (≥ sm).
@@ -35,27 +51,45 @@ export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, child
   useClosingEffect(overlay);
 
   useEffect(() => {
+    const layer = overlay.current;
+    const sheet = panel.current;
+    if (!layer || !sheet) return;
+    const deactivate = activateModal(layer);
     const previous = opener.current;
-    if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
-    return () => previous?.focus?.();
+    if (!sheet.contains(document.activeElement)) sheet.focus();
+    return () => {
+      const wasTop = topModal() === layer;
+      const restore = document.activeElement === document.body || sheet.contains(document.activeElement);
+      deactivate();
+      if (wasTop && restore) {
+        if (previous?.isConnected && !previous.closest('[inert]') && !previous.matches(':disabled')) previous.focus({ preventScroll: true });
+        else (topModal()?.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? document.querySelector<HTMLElement>('main[tabindex]'))?.focus({ preventScroll: true });
+      }
+    };
   }, []);
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    if (topModal() !== overlay.current) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
       onClose();
       return;
     }
     if (e.key !== 'Tab') return;
-    const items = panel.current?.querySelectorAll<HTMLElement>(FOCUSABLE);
-    if (!items || items.length === 0) return;
+    e.stopPropagation();
+    const items = panel.current ? tabbableItems(panel.current) : [];
+    if (items.length === 0) {
+      e.preventDefault();
+      panel.current?.focus();
+      return;
+    }
     const first = items[0]!;
     const last = items[items.length - 1]!;
     const active = document.activeElement;
     if (e.shiftKey && (active === first || active === panel.current)) {
       e.preventDefault();
       last.focus();
-    } else if (!e.shiftKey && active === last) {
+    } else if (!e.shiftKey && (active === last || active === panel.current)) {
       e.preventDefault();
       first.focus();
     }

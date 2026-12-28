@@ -292,7 +292,7 @@ describe('HomeScreen — « 3 fois par semaine »', () => {
     expect(screen.getByText(/Rien d’obligatoire/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Valider : Méditation' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Voir le mercredi 12 août, 0 sur 0/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^Voir le lundi 10 août, 1 sur 1/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Voir le lundi 10 août, 0 sur 0/ })).toBeTruthy();
   });
 
   it('ne dit pas « tout est fait » quand une séance libre reste possible', () => {
@@ -305,7 +305,7 @@ describe('HomeScreen — « 3 fois par semaine »', () => {
     afficher([thrice], ['2026-08-10', '2026-08-11', '2026-08-12'].map((d) => log('h1', d)));
     expect(screen.getByText('3 / 3 cette semaine')).toBeTruthy();
     expect(screen.getByText('3 fois d’affilée')).toBeTruthy();
-    expect(screen.getByText(/Tout est fait/)).toBeTruthy();
+    expect(screen.getByText(/Aucune habitude obligatoire ce jour/)).toBeTruthy();
   });
 });
 

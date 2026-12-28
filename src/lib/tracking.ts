@@ -1,3 +1,4 @@
+import { trackingOn } from './versions.ts';
 import type { Habit, HabitLog, TrackingType } from '../db/types.ts';
 
 /**
@@ -47,14 +48,21 @@ export const hasProgress = (log: Pick<HabitLog, 'value'>): boolean => log.value 
  */
 export function isDayComplete(habit: Habit, log: HabitLog | undefined): boolean {
   if (!log) return false;
-  const tracking = trackingOf(habit);
+  // Une valeur explicitement nulle (y compris une note seule) ne valide jamais le jour.
+  if (log.value !== undefined && (!Number.isFinite(log.value) || log.value <= 0)) return false;
+  // La cible historique prime MEME si le mode actuel est BOOLEAN. Le marqueur 0
+  // correspond aux anciens check-ins booleens figes lors d'un changement de mode.
+  if (log.target !== undefined) {
+    if (!Number.isFinite(log.target) || log.target < 0) return false;
+    return log.target === 0 || (log.value ?? 0) >= log.target;
+  }
+  if (typeof log.legacyComplete === 'boolean') return log.legacyComplete;
+  const tracking = trackingOn(habit, log.date);
   if (tracking.type === 'BOOLEAN') return hasProgress(log);
-  const target = targetOf(tracking, log);
-  // Cible nulle (checklist vidée de ses étapes) : rien à atteindre, la présence
-  // du log suffit. Sans ce garde-fou, `0 >= 0` passerait mais un log à `value`
-  // absente serait jugé sur une division de sens douteux plus loin.
-  if (target <= 0) return true;
-  return (log.value ?? 0) >= target;
+  // Repli historique temporaire pour les anciens logs sans cible connue (P-07
+  // sera traite avec le versionnement). Une routine vide n'est jamais reussie.
+  const target = currentTarget(tracking);
+  return Number.isFinite(target) && target > 0 && (log.value ?? 0) >= target;
 }
 
 /** Index les logs d'UNE habitude par jour (`yyyy-MM-dd`), pour un accès O(1) dans
@@ -127,8 +135,7 @@ export function formatProgress(habit: Habit, value: number): string {
  * reste que pour porter une note.
  *
  * La cible figée du jour est conservée — corriger une valeur ne change pas la
- * règle. Sauf à zéro : un ancien jour « fait / pas fait » porte la cible 0, et
- * resterait validé alors qu'on vient de dire qu'il ne l'est pas.
+ * règle, y compris si la valeur est ramenée à zéro (un zéro explicite ne valide jamais le jour).
  */
 export function correctQuantity(
   entry: Pick<HabitLog, 'value' | 'target' | 'note'> | undefined,
@@ -136,7 +143,7 @@ export function correctQuantity(
   tracking: TrackingType | undefined,
 ): { value: number; target?: number; note?: string } | null {
   if (value <= 0 && !entry?.note) return null;
-  const frozen = value > 0 ? entry?.target : undefined;
+  const frozen = entry?.target;
   const target = frozen ?? (tracking && currentTarget(tracking));
   return {
     value,

@@ -1,9 +1,9 @@
 import { parseISO } from 'date-fns';
 import type { Habit, HabitLog, EarnedBadge } from '../db/types.ts';
 import type { IconName } from '../components/ui/Icon.tsx';
-import { getCurrentStreak, streakUnit } from './streaks.ts';
+import { getCurrentStreak, streakUnit, historicalResult } from './streaks.ts';
 import { dayKey } from './frequency.ts';
-import { hasProgress, isDayComplete, formatValue, formatProgress, trackingOf } from './tracking.ts';
+import { hasProgress, formatValue, formatProgress, trackingOf } from './tracking.ts';
 import { badgeById } from './badges.ts';
 
 /**
@@ -144,7 +144,8 @@ export function buildActivityFeed(
   const retenus = new Set(page);
   for (const { item, habit, log } of differes) {
     if (!retenus.has(item)) continue;
-    item.meta = isDayComplete(habit, log)
+    const verdict = historicalResult(habit, log);
+    item.meta = verdict === null ? 'Historique incomplet' : verdict
       ? streakLabel(habit, getCurrentStreak(habit, logsByHabit.get(log.habitId)!, parseISO(log.date)))
       : formatProgress(habit, log.value ?? 0);
   }

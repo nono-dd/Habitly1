@@ -4,6 +4,7 @@ import type { Profile } from '../lib/profile.ts';
 
 /** Les tables qu'une sauvegarde lit et remplace ; la section privée n'en est pas. */
 export const BACKUP_TABLES = [
+  db.tasks,
   db.habits,
   db.habitLogs,
   db.earnedBadges,
@@ -30,6 +31,7 @@ export async function readAll(profile: Profile | null): Promise<BackupFile> {
         db.challenges.toArray(),
       ])),
       profile,
+      await db.tasks.toArray(),
     ),
   );
 }

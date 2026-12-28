@@ -24,6 +24,8 @@ export async function addMilestone(
   description?: string,
   targetDate?: string,
 ): Promise<string> {
+  return db.transaction('rw',[db.goals,db.milestones],async()=>{
+  if(!await db.goals.get(goalId))throw new Error('Objectif supprimé');
   const existing = await db.milestones.where('goalId').equals(goalId).toArray();
   const order = existing.length === 0 ? 0 : Math.max(...existing.map((m) => m.order)) + 1;
   const id = crypto.randomUUID();
@@ -37,6 +39,7 @@ export async function addMilestone(
     ...(targetDate !== undefined ? { targetDate } : {}),
   });
   return id;
+  });
 }
 
 export async function toggleMilestone(id: string): Promise<void> {
@@ -74,12 +77,13 @@ export async function deleteMilestone(id: string): Promise<Milestone | undefined
 /** Remet une étape à sa place. Une autre a pu prendre son rang entre-temps : elle et
  *  les suivantes se décalent, sinon Monter / Descendre échangerait deux rangs égaux. */
 export async function restoreMilestone(row: Milestone): Promise<void> {
-  await db.transaction('rw', db.milestones, async () => {
+  await db.transaction('rw', [db.goals,db.milestones], async () => {
+    if(!await db.goals.get(row.goalId))throw new Error('Objectif supprimé');
     const siblings = await db.milestones.where('goalId').equals(row.goalId).toArray();
     if (siblings.some((m) => m.order === row.order)) {
       for (const m of siblings)
         if (m.order >= row.order) await db.milestones.update(m.id, { order: m.order + 1 });
     }
-    await db.milestones.put(row);
+    await db.milestones.add(row);
   });
 }

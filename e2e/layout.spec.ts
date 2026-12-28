@@ -59,7 +59,7 @@ test.describe('barre de navigation du bas', () => {
     }
 
     // Le bouton de création doit rester confortable (Apple HIG : 44 px).
-    const création = mesures.find((m) => m.texte?.startsWith('Nouvel'))!;
+    const création = mesures.find((m) => m.texte?.startsWith('Créer'))!;
     expect(création.hauteur).toBeGreaterThanOrEqual(44);
   });
 

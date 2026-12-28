@@ -1,5 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// Un serveur de test local peut déjà servir le build (par exemple dans un
+// environnement où le lancement/arrêt automatique de Vite est indisponible).
+// Ne pas autoriser une URL distante : les fixtures écrivent dans IndexedDB.
+const external = process.env.HABILITY_E2E_BASE_URL;
+if (external && !/^http:\/\/127\.0\.0\.1:\d+$/.test(external)) {
+  throw new Error('HABILITY_E2E_BASE_URL doit être une adresse de test locale.');
+}
+const baseURL = external ?? 'http://127.0.0.1:4173';
+
 /**
  * Tests de mise en page, en VRAI navigateur.
  *
@@ -18,11 +27,11 @@ export default defineConfig({
   // signale une vraie régression, pas une lenteur — inutile de le rejouer.
   retries: 0,
   reporter: process.env.CI ? 'github' : 'list',
-  use: { baseURL: 'http://localhost:4173' },
+  use: { baseURL },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    command: 'npm run build && npm run preview -- --port 4173',
-    url: 'http://localhost:4173',
+  webServer: external ? undefined : {
+    command: 'npm run build && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
+    url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },

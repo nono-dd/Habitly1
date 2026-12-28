@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
-import { dueReminders, duePrivateReminders, reminderKey, reminderWindowStart, pruneNotifiedKeys } from '../lib/reminders.ts';
+import { dueReminders, duePrivateReminders, reminderKey, reminderWindowStart } from '../lib/reminders.ts';
+import { createReminderDelivery } from '../lib/reminderDelivery.ts';
 import { useLogsSince } from './useHabitLogs.ts';
 import { useToday } from './useToday.ts';
 
@@ -15,6 +16,10 @@ import { useToday } from './useToday.ts';
  */
 
 const NOTIFIED_KEY = 'habit-tracker:notifiedReminders';
+const delivery = createReminderDelivery(
+  () => localStorage.getItem(NOTIFIED_KEY),
+  value => localStorage.setItem(NOTIFIED_KEY, value),
+);
 
 /** À appeler depuis un geste utilisateur (activation d'un rappel dans le
  *  formulaire). Renvoie true si les notifications sont permises. */
@@ -61,8 +66,7 @@ export function useReminders(): void {
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
       const now = new Date();
 
-      const stored: string[] = JSON.parse(localStorage.getItem(NOTIFIED_KEY) ?? '[]');
-      const kept = pruneNotifiedKeys(stored, now);
+      const kept = delivery.known(now);
 
       const logsByHabit = new Map<string, HabitLog[]>();
       for (const l of logs!) {
@@ -71,28 +75,23 @@ export function useReminders(): void {
         else logsByHabit.set(l.habitId, [l]);
       }
 
-      const due = dueReminders(habits!, logsByHabit, now, new Set(kept));
+      const due = dueReminders(habits!, logsByHabit, now, kept);
       for (const habit of due) {
         const key = reminderKey(habit.id, now);
-        // `tag` déduplique côté OS si deux onglets sont ouverts. Fire-and-forget :
-        // un échec d'affichage ne doit pas empêcher de marquer « notifié ».
-        void showReminderNotification(habit.name, {
+        // `tag` déduplique côté OS si deux onglets sont ouverts. Seule une
+        // demande acceptée est mémorisée, sinon le prochain contrôle réessaie.
+        void delivery.deliver([key], now, () => showReminderNotification(habit.name, {
           body: 'C’est l’heure. Touche pour ouvrir l’app.',
           tag: key,
-        }).catch(() => {});
-        kept.push(key);
+        }));
       }
       // Une seule notification, muette sur son origine : ni nom, ni nombre, ni
       // mention de la section — elle peut s'afficher devant n'importe qui.
-      const duePrivate = duePrivateReminders(privateHabits!, privateLogs!, now, new Set(kept)).map(
+      const duePrivate = duePrivateReminders(privateHabits!, privateLogs!, now, delivery.known(now)).map(
         (id) => reminderKey(id, now),
       );
       if (duePrivate.length > 0) {
-        void showReminderNotification('Rappel', { tag: duePrivate[0]! }).catch(() => {});
-        kept.push(...duePrivate);
-      }
-      if (due.length > 0 || duePrivate.length > 0 || kept.length !== stored.length) {
-        localStorage.setItem(NOTIFIED_KEY, JSON.stringify(kept));
+        void delivery.deliver(duePrivate, now, () => showReminderNotification('Rappel', { tag: duePrivate[0]! }));
       }
     }
 

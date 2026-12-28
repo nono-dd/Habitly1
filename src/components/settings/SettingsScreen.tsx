@@ -70,8 +70,8 @@ const ON_OFF = [
 ];
 
 const SHORTCUTS: [keys: string, what: string][] = [
-  ['N', 'Nouvelle habitude, ou nouvel objectif'],
-  [`1 à ${TABS.length}`, 'Changer d’onglet'],
+  ['N', 'Ouvrir le menu de création'],
+  [`1 à ${TABS.length}`, 'Changer de vue'],
   ['Ctrl + Z', 'Annuler la dernière action'],
 ];
 
@@ -80,8 +80,8 @@ const isValidLastName = (name: string) => name.trim() === '' || isValidPersonNam
 
 const longDay = (iso: string) => format(new Date(iso), 'do MMMM yyyy', { locale: fr });
 
-const describeCounts = ({ habits, habitLogs, goals }: BackupCounts) =>
-  `${plural(habits, 'habitude')}, ${plural(habitLogs, 'check-in')} et ${plural(goals, 'objectif')}`;
+const describeCounts = ({ habits, habitLogs, goals, tasks }: BackupCounts) =>
+  `${plural(habits, 'habitude')}, ${plural(habitLogs, 'check-in')} et ${plural(goals, 'objectif')}${tasks === undefined ? '' : ', ' + plural(tasks, 'tâche')}`;
 
 /** « samedi 26 décembre à 08:12 », le jour en toutes lettres : c'est lui qu'on cherche. */
 const momentOf = (iso: string) => format(new Date(iso), "EEEE d MMMM 'à' HH:mm", { locale: fr });
@@ -93,7 +93,7 @@ function importMessage(
 ): string {
   return (
     `« ${name} »${Number.isNaN(Date.parse(exportedAt)) ? '' : `, du ${longDay(exportedAt)},`} contient ${describeCounts(incoming)}. ` +
-    `Il remplacera tout ce qui est ici : ${describeCounts(current)}, avec badges et défis. ` +
+    `Il remplacera ${describeCounts(current)}, avec les badges et défis. ${incoming.tasks === undefined ? 'Les tâches locales seront conservées. ' : ''}` +
     'Une copie de tes données actuelles sera gardée dans « Copies automatiques ».'
   );
 }
@@ -216,7 +216,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
       // `useProfile()` au niveau de `App`, qu'eux seuls peuvent rafraîchir.
       onImported(
         summary.profile,
-        `${done} : ${plural(summary.habits, 'habitude')}, ${plural(summary.habitLogs, 'check-in')}, ${plural(summary.earnedBadges, 'badge')}, ${plural(summary.goals, 'objectif')}.`,
+        `${done} : ${plural(summary.habits, 'habitude')}, ${plural(summary.habitLogs, 'check-in')}, ${plural(summary.earnedBadges, 'badge')}, ${plural(summary.goals, 'objectif')}${summary.tasks === undefined ? '' : ', ' + plural(summary.tasks, 'tâche')}.`,
       );
     } catch (err) {
       setImportState({
@@ -309,7 +309,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         <section className="rounded-card bg-surface p-4 sm:p-5">
           <h2 className={titleClass}>Liste du jour</h2>
           <p className="mt-1 text-sm leading-relaxed text-muted">
-            Par moment : matin, après-midi et soir, d’après l’heure du rappel.
+            Par moment : matin, après-midi et soir, selon le moment choisi dans chaque habitude, indépendamment du rappel.
           </p>
           <Segmented
             className="mt-3"
@@ -319,8 +319,8 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           />
         </section>
 
-        {/* Sans clavier, rien à régler. */}
-        <section className="hidden rounded-card bg-surface p-4 sm:p-5 md:block">
+        {/* Un clavier externe ou une aide technique peut aussi servir sur mobile. */}
+        <section className="rounded-card bg-surface p-4 sm:p-5">
           <h2 className={titleClass}>Raccourcis clavier</h2>
           <dl className="mt-3 flex flex-col gap-2 text-sm">
             {SHORTCUTS.map(([keys, what]) => (
@@ -335,6 +335,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
             options={ON_OFF}
             value={shortcuts ? 'on' : 'off'}
             onChange={(v) => setShortcuts(v === 'on')}
+            label="Raccourcis clavier"
           />
         </section>
 

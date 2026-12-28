@@ -1,8 +1,9 @@
+import { trackingOn } from '../lib/versions.ts';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dayKey } from '../lib/frequency.ts';
-import { checked, correctQuantity, currentTarget, hasProgress, trackingOf, unchecked, withNote } from '../lib/tracking.ts';
+import { checked, correctQuantity, currentTarget, hasProgress, unchecked, withNote } from '../lib/tracking.ts';
 import { awardForHabit } from './useBadges.ts';
 
 /**
@@ -118,7 +119,8 @@ export async function setChecked(
  */
 export async function toggleCheckin(habitId: string, date: Date): Promise<void> {
   const key = dayKey(date);
-  const added = await db.transaction('rw', db.habitLogs, async () => {
+  const added = await db.transaction('rw', [db.habits,db.habitLogs], async () => {
+    if(!await db.habits.get(habitId))throw new Error('Habitude supprimée');
     const existing = await db.habitLogs
       .where('[habitId+date]')
       .equals([habitId, key])
@@ -138,7 +140,12 @@ export async function toggleCheckin(habitId: string, date: Date): Promise<void> 
  * récente fait foi). Réévalue les badges dans la foulée (peut faire franchir
  * l'objectif du jour).
  */
-export async function addQuantityValue(
+export async function addQuantityValue(habitId:string,date:Date,amount:number,note?:string) {
+  await writeQuantity(habitId,date,amount,note);
+  await awardForHabit(habitId);
+}
+
+export async function writeQuantity(
   habitId: string,
   date: Date,
   amount: number,
@@ -147,9 +154,10 @@ export async function addQuantityValue(
   const key = dayKey(date);
   await db.transaction('rw', [db.habits, db.habitLogs], async () => {
     const habit = await db.habits.get(habitId);
+    if(!habit)throw new Error('Habitude supprimée');
     // Cible figée à l'écriture : changer l'objectif plus tard ne doit pas
     // rétroactivement invalider ce jour (cf. `HabitLog.target`).
-    const target = habit ? currentTarget(trackingOf(habit)) : undefined;
+    const target = habit ? currentTarget(trackingOn(habit, key)) : undefined;
     const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
     const nextValue = (existing?.value ?? 0) + amount;
     if (existing) {
@@ -173,7 +181,6 @@ export async function addQuantityValue(
       });
     }
   });
-  await awardForHabit(habitId);
 }
 
 /**
@@ -190,10 +197,11 @@ export async function setQuantityValue(
   const key = dayKey(date);
   await db.transaction('rw', [db.habits, db.habitLogs], async () => {
     const habit = await db.habits.get(habitId);
+    if(!habit)throw new Error('Habitude supprimée');
     const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
     const entry =
       note === undefined ? existing : { ...(existing ?? { id: '', habitId, date: key }), note };
-    const next = correctQuantity(entry, value, habit && trackingOf(habit));
+    const next = correctQuantity(entry, value, habit && trackingOn(habit, key));
     if (!next) {
       if (existing) await db.habitLogs.delete(existing.id);
       return;
@@ -228,7 +236,8 @@ export async function toggleChecklistItem(
   const key = dayKey(date);
   await db.transaction('rw', [db.habits, db.habitLogs], async () => {
     const habit = await db.habits.get(habitId);
-    const tracking = habit ? trackingOf(habit) : undefined;
+    if(!habit)throw new Error('Habitude supprimée');
+    const tracking = habit ? trackingOn(habit, key) : undefined;
     if (!tracking || tracking.type !== 'CHECKLIST') return;
     // Une étape supprimée de l'habitude depuis ne doit plus pouvoir être cochée.
     if (!tracking.items.some((i) => i.id === itemId)) return;
@@ -274,7 +283,8 @@ export async function setNote(habitId: string, date: Date, note: string): Promis
   await db.transaction('rw', [db.habits, db.habitLogs], async () => {
     const existing = await db.habitLogs.where('[habitId+date]').equals([habitId, key]).first();
     const habit = await db.habits.get(habitId);
-    const next = withNote(existing, note, habit && trackingOf(habit));
+    if(!habit)throw new Error('Habitude supprimée');
+    const next = withNote(existing, note, habit && trackingOn(habit, key));
     if (next) {
       await db.habitLogs.put({
         id: crypto.randomUUID(),

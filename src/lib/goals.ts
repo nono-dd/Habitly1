@@ -1,9 +1,10 @@
 import { startOfDay, startOfWeek, addDays, parseISO, differenceInCalendarDays, format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Goal, GoalPriority, GoalTracking, Milestone, Measurement, Habit, HabitLog } from '../db/types.ts';
-import { countsTimes, expectedDays } from './streaks.ts';
+import { regularity } from './regularity.ts';
+import { countsTimes } from './streaks.ts';
 import { unitFactor } from '../constants/measures.ts';
-import { formatNumber, isDayComplete, logsByDate, plural, trackingOf, unitFor } from './tracking.ts';
+import { formatNumber, logsByDate, plural, trackingOf, unitFor } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
 /**
@@ -62,15 +63,14 @@ export function feedFactor(habit: Pick<Habit, 'tracking'>, unit: string): number
  */
 export function goalReadings(goal: Goal, { measurements, habit, habitLogs, today }: GoalProgressContext): Measurement[] {
   const { tracking } = goal;
+  if (goal.closedOn) measurements = measurements.filter(m => m.date <= goal.closedOn!);
   if (tracking.type !== 'QUANTITATIVE' || !tracking.habitId) return measurements;
-  // Habitude supprimée : ce qu'elle a déjà apporté reste acquis.
-  const factor = habit
-    ? feedFactor(habit, tracking.unit)
-    : unitFactor(tracking.habitUnit ?? tracking.unit, tracking.unit);
+  // Une source absente ne peut plus fournir de preuve de progression.
+  const factor = habit ? feedFactor(habit, tracking.unit) : null;
   if (factor === null) return measurements;
 
   const direction = tracking.targetValue >= tracking.startValue ? 1 : -1;
-  const todayKey = dayKey(today);
+  const todayKey = goal.closedOn && goal.closedOn < dayKey(today) ? goal.closedOn : dayKey(today);
   const byHand = sortMeasurements(measurements);
   const fixed = new Set(byHand.map((m) => m.date));
   const amounts = habitLogs
@@ -122,7 +122,7 @@ export function quantitativeProgress(
  * jamais lever, à l'appelant de distinguer ce cas pour l'affichage.
  */
 export function qualitativeProgress(
-  bounds: Pick<Goal, 'startDate' | 'targetDate'>,
+  bounds: Pick<Goal, 'startDate' | 'targetDate' | 'closedOn'>,
   habit: Habit | undefined,
   logs: HabitLog[],
   today: Date,
@@ -133,28 +133,21 @@ export function qualitativeProgress(
 
 /** Jours tenus et jours prévus derrière ce taux. */
 function qualitativeCount(
-  bounds: Pick<Goal, 'startDate' | 'targetDate'>,
+  bounds: Pick<Goal, 'startDate' | 'targetDate' | 'closedOn'>,
   habit: Habit | undefined,
   logs: HabitLog[],
   today: Date,
 ): { done: number; expected: number } {
   if (!habit) return { done: 0, expected: 0 };
-  const byDate = logsByDate(logs);
-  const start = startOfDay(parseISO(bounds.startDate));
-  const end = startOfDay(
-    parseISO(bounds.targetDate) < startOfDay(today) ? bounds.targetDate : dayKey(today),
-  );
-  if (start.getTime() > end.getTime()) return { done: 0, expected: 0 };
+  const start = parseISO(bounds.startDate);
+  const end = qualitativeEnd(bounds,today);
+  const days = differenceInCalendarDays(end,start);
+  if(days<=0)return {done:0,expected:0};
+  return regularity(habit,logsByDate(logs),end,days);
+}
 
-  const isExpected = expectedDays(habit, byDate);
-  let expected = 0;
-  let done = 0;
-  for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
-    if (!isExpected(d)) continue;
-    expected++;
-    if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
-  }
-  return { done, expected };
+function qualitativeEnd(bounds:Pick<Goal,'targetDate'|'closedOn'>,today:Date):Date {
+  return parseISO([dayKey(today),dayKey(addDays(parseISO(bounds.targetDate),1)),bounds.closedOn?dayKey(addDays(parseISO(bounds.closedOn),1)):dayKey(today)].sort()[0]!);
 }
 
 export interface WeeklyQualitativePoint {
@@ -172,32 +165,22 @@ export interface WeeklyQualitativePoint {
  * `src/lib/stats.ts`) mais bornée par l'objectif plutôt qu'une fenêtre glissante.
  */
 export function qualitativeWeeklySeries(
-  bounds: Pick<Goal, 'startDate' | 'targetDate'>,
+  bounds: Pick<Goal, 'startDate' | 'targetDate' | 'closedOn'>,
   habit: Habit,
   logs: HabitLog[],
   today: Date,
 ): WeeklyQualitativePoint[] {
-  const byDate = logsByDate(logs);
-  const start = startOfDay(parseISO(bounds.startDate));
-  const targetEnd = startOfDay(parseISO(bounds.targetDate));
-  const end = targetEnd < startOfDay(today) ? targetEnd : startOfDay(today);
-  if (start.getTime() > end.getTime()) return [];
-
-  const isExpected = expectedDays(habit, byDate);
-  const points: WeeklyQualitativePoint[] = [];
-  let weekStart = startOfWeek(start, { weekStartsOn: 1 });
-  while (weekStart.getTime() <= end.getTime()) {
-    let expected = 0;
-    let done = 0;
-    for (let i = 0; i < 7; i++) {
-      const d = addDays(weekStart, i);
-      if (d.getTime() < start.getTime() || d.getTime() > end.getTime()) continue;
-      if (!isExpected(d)) continue;
-      expected++;
-      if (isDayComplete(habit, byDate.get(dayKey(d)))) done++;
-    }
-    points.push({ weekStart: dayKey(weekStart), pct: expected === 0 ? null : Math.round((done / expected) * 100) });
-    weekStart = addDays(weekStart, 7);
+  const entries=logsByDate(logs);
+  const start=parseISO(bounds.startDate);
+  const end=qualitativeEnd(bounds,today);
+  if(start>=end)return [];
+  const points:WeeklyQualitativePoint[]=[];
+  for(let week=startOfWeek(start,{weekStartsOn:1});week<end;week=addDays(week,7)) {
+    const from=week<start?start:week;
+    const next=addDays(week,7);
+    const until=next<end?next:end;
+    const r=regularity(habit,entries,until,differenceInCalendarDays(until,from));
+    points.push({weekStart:dayKey(week),pct:r.pct});
   }
   return points;
 }

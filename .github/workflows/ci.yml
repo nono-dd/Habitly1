@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Une seule exécution utile par branche : un nouveau push annule la précédente.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Node 20 : version de développement du projet, et borne haute imposée
+          # par jsdom 29 (jsdom 30 exige Node >= 22, cf. devDependencies).
+          node-version: 20
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Linter
+        run: npm run lint
+
+      - name: Vérifier les types
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test -- --run
+
+      - name: Build de production
+        run: npm run build
+
+      # Mise en page : seul un vrai navigateur mesure une géométrie (jsdom rend
+      # des zéros). Chromium seul — ces invariants ne dépendent pas du moteur, et
+      # trois navigateurs tripleraient le temps de CI pour la même information.
+      - name: Installer Chromium (Playwright)
+        run: npx playwright install --with-deps chromium
+
+      - name: Tests de mise en page
+        run: npm run test:e2e

@@ -174,7 +174,7 @@ describe('GoalsScreen — objectif QUALITATIVE lié à une habitude', () => {
     });
     etat.goals = [g];
     etat.habits = [habit()];
-    // Fenêtre comptée : 01 -> 12 août = 12 jours attendus (DAILY), 6 complétés.
+    // Fenêtre close : 01 -> 11 août = 11 jours attendus (DAILY), 6 complétés.
     etat.logs = [
       log('2026-08-01'),
       log('2026-08-02'),
@@ -186,8 +186,8 @@ describe('GoalsScreen — objectif QUALITATIVE lié à une habitude', () => {
 
     render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
 
-    expect(screen.getByText('50 %')).toBeTruthy(); // 6/12
-    expect(screen.getByText('6 jours sur 12 prévus')).toBeTruthy();
+    expect(screen.getByText('55 %')).toBeTruthy(); // 6/11
+    expect(screen.getByText('6 jours sur 11 prévus')).toBeTruthy();
     expect(screen.getByText('19 jours restants')).toBeTruthy(); // 31 août -> 12 août
   });
 });

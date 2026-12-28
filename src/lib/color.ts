@@ -49,6 +49,10 @@ export function cellStyle(
             ? habit.color
             : tint(habit.color, INTENSITY_ALPHA[cell.level]),
       };
+    case 'unknown':
+      return { background: 'repeating-linear-gradient(135deg, transparent 0 3px, var(--color-control) 3px 4px)' };
+    case 'partial':
+      return { background: `linear-gradient(to top, ${habit.color} 50%, var(--color-surface-2) 50%)` };
     case 'missed':
       return { background: 'var(--color-surface-2)' };
     case 'frozen':

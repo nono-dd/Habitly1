@@ -13,9 +13,10 @@ import {
 } from '../../lib/tracking.ts';
 import { unitName } from '../../constants/measures.ts';
 import { parseQuantity, MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
-import { armTimerSound, playTimerDone } from '../../lib/sound.ts';
+import { armTimerSound } from '../../lib/sound.ts';
 import { dayKey } from '../../lib/frequency.ts';
-import { tryBeginTimerStop, endTimerStop } from '../../hooks/useTimerAutoStop.ts';
+import { SessionDatesUnavailable } from '../../lib/session.ts';
+import { finishTimer } from '../../hooks/useTimerAutoStop.ts';
 import { useFormCheck } from '../../hooks/useFormCheck.ts';
 import { confirmSaved } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
@@ -29,7 +30,7 @@ import {
   HabitTile,
   IconButton,
   ProgressBar,
-  dangerButton,
+
   inputClass,
   primaryButton,
   secondaryButton,
@@ -93,6 +94,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   // pour refléter le chronomètre en cours pendant que ce panneau reste ouvert.
   // Les DEUX champs d'état sont suivis : sans la banque, une pause remettrait
   // l'affichage à zéro alors que le temps est bien acquis en base.
+  const [timerError,setTimerError]=useState('');
   const [localStartedAt, setLocalStartedAt] = useState(habit.activeTimerStartedAt);
   /** `undefined` = pas de banque du tout (chrono au repos). Sa PRÉSENCE — même à
    *  0 — signale la pause, exactement comme en base (cf. `timerState`). */
@@ -118,8 +120,8 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   const reached = running && targetMs > 0 && elapsedMs >= targetMs;
 
   // Objectif atteint pendant que le panneau est ouvert : arrêt auto + son, avec
-  // le même verrou que le hook global (useTimerAutoStop) pour ne jamais cumuler
-  // deux fois les minutes. Le panneau se referme après un court « bravo ».
+  // le même arrêt partagé que le hook global (useTimerAutoStop) pour ne jamais
+  // cumuler deux fois les minutes. Le panneau se referme après un court « bravo ».
   // Garde par ref SANS cleanup du setTimeout : `setFinished` fait retomber
   // `reached` au re-render suivant, un cleanup annulerait donc la fermeture.
   const finishHandled = useRef(false);
@@ -127,14 +129,13 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
     if (!reached || finishHandled.current) return;
     finishHandled.current = true;
     setFinished(true);
-    if (tryBeginTimerStop(habit.id)) {
-      void actions
-        .stopTimer(note.trim() || undefined)
-        .then(() => playTimerDone())
-        .finally(() => endTimerStop(habit.id));
-    }
-    // Le `close` du moment : la note a pu changer entre-temps.
-    window.setTimeout(() => closeRef.current(), 1600);
+    finishTimer(habit.id, () => actions.stopTimer(note.trim() || undefined))
+      .then(() => window.setTimeout(() => closeRef.current(), 1600))
+      .catch((error: unknown) => {
+        setTimerError(error instanceof SessionDatesUnavailable ? error.message : 'Temps non enregistré. Réessaie.');
+        setFinished(false);
+      });
+
     // eslint-disable-next-line react-hooks/exhaustive-deps -- déclenché une seule fois, à l'atteinte
   }, [reached]);
   // Bornée par lib/validation. Corriger accepte 0 : « finalement, rien fait ».
@@ -213,32 +214,46 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
     armTimerSound(); // geste utilisateur : débloque l'audio pour la sonnerie de fin
     const startedAt = new Date().toISOString();
     setNow(new Date(startedAt).getTime()); // évite un affichage négatif avant le 1er tick
-    setLocalStartedAt(startedAt);
-    if (paused) await actions.resumeTimer();
-    else {
-      setLocalBankedMs(undefined); // vrai départ : aucune banque
-      await actions.startTimer();
+    setTimerError('');
+    try {
+      if (paused) await actions.resumeTimer();
+      else {
+        await actions.startTimer();
+        setLocalBankedMs(undefined);
+      }
+      setLocalStartedAt(startedAt);
+    } catch (e) {
+      setTimerError(e instanceof Error && e.message.startsWith('Une autre session') ? e.message : 'Démarrage impossible. Réessaie.');
     }
   }
 
   async function handlePause() {
     // La banque locale est figée AVANT de couper le segment, sinon l'affichage
     // retomberait à zéro le temps que l'écriture revienne.
-    setLocalBankedMs(elapsedMs);
-    setLocalStartedAt(null);
-    await actions.pauseTimer();
+    try {
+      await actions.pauseTimer();
+      setLocalBankedMs(elapsedMs);
+      setLocalStartedAt(null);
+      setTimerError('');
+    } catch (error) {
+      setTimerError(error instanceof SessionDatesUnavailable ? error.message : 'Pause non enregistrée. Réessaie.');
+    }
   }
 
   async function handleStop() {
-    await actions.stopTimer(note.trim() || undefined);
+    try { await actions.stopTimer(note.trim() || undefined); }
+    catch (error) { setTimerError(error instanceof SessionDatesUnavailable ? error.message : 'Temps non enregistré. Réessaie.');return; }
     // Trop court pour compter une minute, le chrono n'écrit rien : la note, si.
     if (noteToSave !== undefined) await actions.setNote(noteToSave);
     onClose();
   }
 
   async function handleCancelTimer() {
-    await actions.cancelTimer();
-    onClose();
+    if (!window.confirm('Annuler la session et perdre le temps mesuré ?')) return;
+    try {
+      await actions.cancelTimer();
+      onClose();
+    } catch { setTimerError('Session non annulée. Réessaie.'); }
   }
 
   const isTimer = tracking.type === 'QUANTITY' && tracking.inputMode === 'timer';
@@ -248,6 +263,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
 
   return (
     <Sheet labelledBy="saisie-titre" onClose={closeSafely}>
+      {timerError&&<p role="alert" className="text-danger">{timerError}</p>}
       <div className="mb-5 flex items-center gap-3">
         <HabitTile habit={habit} />
         <div className="min-w-0 flex-1">
@@ -339,7 +355,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
               {/* Arrêter reste possible EN PAUSE : enregistrer son temps ne doit
                   pas demander de relancer le chrono. */}
               {(running || paused) && (
-                <button onClick={() => void handleStop()} className={`${dangerButton} flex-1`}>
+                <button onClick={() => void handleStop()} className={`${primaryButton} flex-1`}>
                   Arrêter
                 </button>
               )}

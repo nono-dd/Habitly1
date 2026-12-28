@@ -13,7 +13,8 @@ for (const { nom, width, height } of [
   test(`${nom} : une phrase suffit pour créer une habitude`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await ouvrir(page);
-    await page.getByRole('button', { name: 'Nouvelle habitude' }).locator('visible=true').click();
+    await page.getByRole('navigation').getByRole('button',{name:'Créer'}).click();
+    await page.getByRole('button',{name:'Une habitude',exact:true}).click();
 
     const champ = page.getByLabel('Que veux-tu faire ?');
     await expect(champ).toBeFocused();
@@ -55,7 +56,8 @@ for (const { nom, width, height } of [
 test('l’eau se compte en litres sans le dire, et s’ajuste d’un geste', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await ouvrir(page);
-  await page.getByRole('button', { name: 'Nouvelle habitude' }).locator('visible=true').first().click();
+  await page.getByRole('navigation').getByRole('button',{name:'Créer'}).click();
+    await page.getByRole('button',{name:'Une habitude',exact:true}).click();
   await page.getByLabel('Que veux-tu faire ?').fill('Boire plus d’eau');
   await page.getByRole('button', { name: 'Objectif 2 L' }).click();
   await page.getByRole('button', { name: 'Diminuer' }).click();
@@ -66,14 +68,15 @@ test('l’eau se compte en litres sans le dire, et s’ajuste d’un geste', asy
 
 test('« 3 fois par semaine » : créée, cochée, et comptée sur la semaine', async ({ page }) => {
   await ouvrir(page);
-  await page.getByRole('button', { name: 'Nouvelle habitude' }).locator('visible=true').first().click();
+  await page.getByRole('navigation').getByRole('button',{name:'Créer'}).click();
+    await page.getByRole('button',{name:'Une habitude',exact:true}).click();
   await page.getByLabel('Que veux-tu faire ?').fill('Nager 3 fois par semaine');
   await expect(page.getByRole('button', { name: 'Rythme 3 fois par semaine' })).toBeVisible();
   await page.getByRole('button', { name: 'Créer l’habitude' }).click();
 
-  await expect(page.getByText('0 / 3 cette semaine')).toBeVisible();
-  await page.getByRole('button', { name: 'Valider : Nager', exact: true }).click();
-  await expect(page.getByText('1 / 3 cette semaine')).toBeVisible();
+  await expect(page.getByText('0/2 jours cette semaine')).toBeVisible();
+  await page.getByRole('button', { name: 'Cocher · Nager', exact: true }).click();
+  await expect(page.getByText('1/2 jours cette semaine')).toBeVisible();
 });
 
 for (const { nom, width, height } of [
@@ -85,7 +88,8 @@ for (const { nom, width, height } of [
     await page.setViewportSize({ width, height });
     await ouvrir(page);
     await page.getByRole('button', { name: 'Objectifs' }).locator('visible=true').first().click();
-    await page.getByRole('button', { name: 'Nouvel objectif' }).locator('visible=true').first().click();
+    await page.getByRole('navigation').getByRole('button',{name:'Créer'}).click();
+    await page.getByRole('button',{name:'Un objectif',exact:true}).click();
 
     const champ = page.getByLabel('Que veux-tu atteindre ?');
     await expect(champ).toBeFocused();
@@ -121,7 +125,8 @@ for (const { nom, width, height } of [
 test('les étapes saisies à la création attendent dans l’objectif', async ({ page }) => {
   await ouvrir(page);
   await page.getByRole('button', { name: 'Objectifs' }).locator('visible=true').first().click();
-  await page.getByRole('button', { name: 'Nouvel objectif' }).locator('visible=true').first().click();
+  await page.getByRole('navigation').getByRole('button',{name:'Créer'}).click();
+    await page.getByRole('button',{name:'Un objectif',exact:true}).click();
   await page.getByLabel('Que veux-tu atteindre ?').fill('Courir un semi-marathon en mai');
   await page.getByRole('button', { name: 'Mesure Des étapes' }).click();
   await page.getByLabel('Étape 1', { exact: true }).fill('Courir 10 km');

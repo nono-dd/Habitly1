@@ -14,14 +14,18 @@ export function NoticeBar() {
   }, [notice]);
 
   if (!notice) return null;
-  const { message, action } = notice;
+  const { message, action, error } = notice;
   return (
     <div
-      role="status"
+      role={error ? 'alert' : 'status'}
       className="flex shrink-0 items-center gap-3 border-t border-line bg-surface py-1.5 pl-4 pr-1.5"
     >
-      <Icon name="check" size={16} stroke={2.4} className="shrink-0 text-ink" />
-      <span className="line-clamp-2 min-w-0 flex-1 text-sm leading-snug text-ink">{message}</span>
+      {error ? (
+        <Icon name="x" size={16} stroke={1.9} className="shrink-0 text-danger" />
+      ) : (
+        <Icon name="check" size={16} stroke={2.4} className="shrink-0 text-ink" />
+      )}
+      <span className="min-w-0 flex-1 break-words text-sm leading-snug text-ink">{message}</span>
       {action && (
         <button
           onClick={() => {

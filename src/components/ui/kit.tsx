@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { Habit } from '../../db/types.ts';
 import { Icon, type IconName } from './Icon.tsx';
 
@@ -14,23 +14,24 @@ import { Icon, type IconName } from './Icon.tsx';
  */
 export const pageWidth = 'mx-auto w-full max-w-[1600px] px-5 md:px-7 xl:px-8 2xl:px-10';
 
-/* Les contrôles sont plus compacts dès la tablette : 44 px au lieu de 48. */
+/* Même hauteur minimale de 48 px sur mobile et ordinateur. */
 export const inputClass =
   'w-full min-w-0 rounded-chip border border-control bg-surface px-3.5 py-3 text-base text-ink ' +
-  'outline-none placeholder:text-faint focus:border-ink aria-invalid:border-danger md:py-2.5';
+  'min-h-12 outline-none placeholder:text-faint focus:border-ink aria-invalid:border-danger';
 
 /** Le bouton répond dès l'appui, partout de la même façon, avant même que l'action aboutisse. */
 export const press = 'transition duration-150 active:scale-[0.97]';
 
 const button =
-  'inline-flex min-h-12 items-center justify-center gap-2 rounded-chip px-5 text-base font-semibold md:min-h-11 ' +
-  `${press} hover:opacity-85 disabled:opacity-40`;
+  'inline-flex min-h-12 items-center justify-center gap-2 rounded-chip px-5 text-base font-semibold ' +
+  `${press} hover:shadow-[0_0_0_2px_var(--color-control)] disabled:opacity-40`;
 
 /** Carte entièrement cliquable : le survol le dit, puisqu'à la souris rien d'autre ne le dit. */
 export const clickableCard =
   'cursor-pointer transition-shadow hover:shadow-[0_0_0_2px_var(--color-line)]';
-export const primaryButton = `${button} bg-ink text-frame`;
-export const secondaryButton = `${button} bg-surface-2 text-ink`;
+export const primaryButton = `${button} border border-action-primary-border bg-action-primary text-on-action-primary`;
+export const secondaryButton = `${button} border border-control bg-surface text-ink`;
+export const createButton = `${button} border border-action-create-border bg-action-create text-on-action-create`;
 export const dangerButton = `${button} bg-danger text-frame`;
 
 /** Bouton rond d'en-tête (retour, modifier, réglages…). */
@@ -82,20 +83,23 @@ export function PageHeader({
   title,
   subtitle,
   children,
+  onBack,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
   /** Actions : à droite sur grand écran, sous le titre au téléphone. */
   children?: ReactNode;
+  onBack?: () => void;
 }) {
   return (
     <header className={headerBar}>
       <div className={`${headerRow} flex flex-wrap items-center justify-between gap-x-3 gap-y-4 pt-6`}>
         {/* Au moins le mot le plus long : les actions restent à côté du titre tant qu'il tient. */}
-        <div className="min-w-min flex-1">
-          <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-ink md:text-2xl">
-            {title}
-          </h1>
+        <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            {onBack && <IconButton icon="chevronLeft" label="Retour" onClick={onBack} />}
+            <h1 className="min-w-0 break-words text-3xl font-extrabold leading-tight tracking-tight text-ink md:text-4xl">{title}</h1>
+          </div>
           {subtitle && <p className="mt-1 text-base text-muted md:mt-0 md:text-sm">{subtitle}</p>}
         </div>
         {children}
@@ -110,6 +114,7 @@ export function BackHeader({
   parent,
   onBack,
   children,
+  asHeading = true,
 }: {
   title: string;
   /** Écran d'où l'on vient : grand écran, il précède le titre en fil d'Ariane. */
@@ -117,6 +122,7 @@ export function BackHeader({
   onBack: () => void;
   /** Action de droite ; sans elle, un contrepoids garde le titre centré. */
   children?: ReactNode;
+  asHeading?: boolean;
 }) {
   return (
     <header className={`${headerBar} sticky top-0 z-10`}>
@@ -128,7 +134,7 @@ export function BackHeader({
               {parent} <span className="mx-1 text-faint">/</span>
             </span>
           )}
-          <div className="min-w-0 truncate text-base font-bold text-ink md:text-xl md:font-extrabold md:tracking-tight">
+          <div role={asHeading ? 'heading' : undefined} aria-level={asHeading ? 1 : undefined} className="min-w-0 break-words text-base font-bold text-ink md:text-xl md:font-extrabold md:tracking-tight">
             {title}
           </div>
         </div>
@@ -157,58 +163,36 @@ export function HabitTile({
 }
 
 /**
- * Choix exclusif entre deux à quatre options courtes. Le repère glisse de l'ancienne à
- * la nouvelle : on voit d'où l'on vient. Mesuré, car les libellés n'ont pas tous la même
- * largeur ; tant qu'il ne l'est pas, le bouton choisi porte lui-même son fond.
+ * Choix exclusif entre deux à quatre options courtes. Le trait sous le choix actif
+ * ajoute un signal visuel au bleu et les libellés peuvent se répartir sur deux lignes.
  */
 export function Segmented<T extends string | number>({
   options,
   value,
   onChange,
   className = '',
+  label,
 }: {
   options: readonly { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  label?: string;
 }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [mark, setMark] = useState({ left: 0, width: 0 });
-
-  useLayoutEffect(() => {
-    const row = box.current;
-    const chosen = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!row || !chosen) return;
-    const read = () => setMark({ left: chosen.offsetLeft, width: chosen.offsetWidth });
-    read();
-    // La police arrive après le premier rendu, et la fenêtre change de taille.
-    if (typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(read);
-    watch.observe(row);
-    watch.observe(chosen);
-    return () => watch.disconnect();
-  }, [value]);
-
   return (
-    <div ref={box} className={`relative flex rounded-chip bg-surface-2 p-1 ${className}`}>
-      {mark.width > 0 && (
-        <span
-          aria-hidden="true"
-          className="absolute inset-y-1 left-0 rounded-inner bg-ink transition-[transform,width] duration-200"
-          style={{ width: mark.width, transform: `translateX(${mark.left}px)` }}
-        />
-      )}
+    <div role={label ? 'group' : undefined} aria-label={label} className={`flex min-w-0 flex-wrap gap-1 rounded-chip border border-control bg-surface p-[3px] ${className}`}>
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           onClick={() => onChange(o.value)}
           aria-pressed={o.value === value}
-          className={`relative min-h-10 flex-auto rounded-inner px-3 text-sm font-semibold transition-colors ${
-            o.value === value ? `text-frame ${mark.width > 0 ? '' : 'bg-ink'}` : 'text-muted hover:text-ink'
+          className={`relative min-h-11 min-w-0 flex-auto rounded-inner px-2 text-sm font-semibold transition-colors ${
+            o.value === value ? 'bg-action-primary text-on-action-primary' : 'text-ink hover:bg-surface-2'
           }`}
         >
           {o.label}
+          {o.value === value && <span aria-hidden="true" className="absolute bottom-1 left-1/2 h-0.5 w-4 -translate-x-1/2 rounded-full bg-current" />}
         </button>
       ))}
     </div>
@@ -230,22 +214,22 @@ export function Chip({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`min-h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ${press} ${
-        active ? 'bg-ink text-frame' : 'bg-surface-2 text-muted hover:text-ink'
+      className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium ${press} ${
+        active ? 'border-action-primary-border bg-action-primary text-on-action-primary' : 'border-control bg-surface text-ink hover:bg-surface-2'
       }`}
     >
-      {label}
+      {active && <Icon name="check" size={14} />}{label}
     </button>
   );
 }
 
 /** Rail de progression, dans la couleur de l'habitude quand il y en a une. */
-export function ProgressBar({ pct, color = 'var(--color-ink)' }: { pct: number; color?: string }) {
+export function ProgressBar({ pct, color = 'var(--color-progress)' }: { pct: number; color?: string }) {
   return (
-    <div className="h-2.5 overflow-hidden rounded-full bg-surface-2">
+    <div role="progressbar" aria-label="Progression" aria-valuenow={Math.min(100,Math.max(0,pct))} aria-valuemin={0} aria-valuemax={100} className="h-2.5 overflow-hidden rounded-full bg-surface-2">
       <div
         className="h-full rounded-full transition-[width] duration-300"
-        style={{ width: `${pct}%`, background: color }}
+        style={{ width: `${Math.min(100,Math.max(0,pct))}%`, background: color }}
       />
     </div>
   );
@@ -274,7 +258,7 @@ export function Field({
   children: ReactNode;
 }) {
   const aside = optional ? 'facultatif' : hint;
-  const id = `groupe-${label.replace(/\W+/g, '-').toLowerCase()}`;
+  const id = useId();
   const style = 'mb-2 block text-sm font-semibold text-ink';
   const content = (
     <>
@@ -311,8 +295,8 @@ export function FieldError({ id, children }: { id?: string; children: ReactNode 
 }
 
 /**
- * Bas d'un formulaire : au téléphone un bouton pleine largeur, toujours sous le
- * pouce ; sur grand écran, aligné sur la colonne du formulaire, avec l'annulation.
+ * Bas d'un formulaire : deux actions explicites sur mobile, alignées à gauche
+ * sur la colonne du formulaire sur ordinateur.
  */
 export function FormActions({
   onSubmit,
@@ -327,16 +311,14 @@ export function FormActions({
   return (
     <div className="sticky bottom-0 z-10 bg-frame pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 md:pb-3">
       <div className={pageWidth}>
-        <div className="mx-auto flex max-w-2xl justify-end gap-2">
-          <button onClick={onCancel} className={`${secondaryButton} max-md:hidden`}>
-            Annuler
-          </button>
+        <div className="mx-auto flex max-w-[640px] flex-col gap-2 md:flex-row">
           <button
             onClick={onSubmit}
             className={`${primaryButton} w-full md:w-auto md:min-w-44`}
           >
             {label}
           </button>
+          <button onClick={onCancel} className={secondaryButton}>Annuler</button>
         </div>
       </div>
     </div>

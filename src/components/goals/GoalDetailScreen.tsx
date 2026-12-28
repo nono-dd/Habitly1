@@ -20,7 +20,8 @@ import { useFormCheck } from '../../hooks/useFormCheck.ts';
 import { useUndoDelete } from '../../hooks/useNotice.ts';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { useReviewsForGoal } from '../../hooks/useGoalReviews.ts';
-import { useGoal } from '../../hooks/useGoals.ts';
+import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { useGoal, deleteGoal } from '../../hooks/useGoals.ts';
 import {
   describeForecast,
   goalFacts,
@@ -80,12 +81,13 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
   const measurements = useMeasurementsForGoal(goal.id);
   const reviews = useReviewsForGoal(goal.id);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [confirmDelete,setConfirmDelete]=useState(false);
 
   const tracking = goal.tracking;
   const habitId = linkedHabitId(goal);
   const known = habitId ? habits?.find((h) => h.id === habitId) : undefined;
   // Archivée, une habitude n'a plus de régularité à juger ; ses quantités, elles, restent.
-  const linkedHabit = tracking.type === 'QUALITATIVE' && known?.archived ? undefined : known;
+  const linkedHabit = known;
   /* Seule l'habitude liée est tracée ici : la lire par son index plutôt que de
      relire tout l'historique de toutes les habitudes pour n'en garder qu'une. */
   const habitLogs = useLogsOfHabit(habitId) ?? [];
@@ -118,7 +120,7 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
 
   return (
     <div>
-      <BackHeader title="Objectif" parent={parent} onBack={onBack}>
+      <BackHeader title="Objectif" parent={parent} onBack={onBack} asHeading={false}>
         <IconButton icon="pen" label="Modifier" labelled className="text-muted hover:text-ink md:bg-surface-2 md:text-ink" onClick={() => onEdit(goal)} />
       </BackHeader>
 
@@ -137,7 +139,7 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
 
           <div className="mt-6 flex items-end justify-between gap-4">
             <div>
-              <div className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">{formatPct(pct)}</div>
+              <div className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">{tracking.type==='QUALITATIVE'&&!facts?'—':formatPct(pct)}</div>
               {/* Lié à une habitude, c'est ce qui a été tenu jusqu'ici, pas un chemin parcouru. */}
               <div className="mt-2 text-sm text-muted">
                 {tracking.type === 'QUALITATIVE' ? 'Tenu jusqu’ici' : 'Progression'}
@@ -165,9 +167,11 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
             )}
           </div>
           <div className="mt-4">
-            <ProgressBar pct={pct} {...(linkedHabit ? { color: linkedHabit.color } : {})} />
+            {tracking.type==='QUALITATIVE'&&!facts?<p className="text-sm text-muted">Progression non disponible</p>:<ProgressBar pct={pct} />}
           </div>
           <div className="mt-3 flex flex-col gap-1 text-base text-muted">
+            {goal.sourceRemoved&&<p>Une habitude liée a été supprimée. Seules les données restantes sont comptées.</p>}
+            {goal.status==='completed'&&goal.sourceRemoved&&pct<100&&<p className="font-semibold">Réussite historique non vérifiable.</p>}
             {facts && <p className="font-semibold text-ink">{facts}</p>}
             {upcoming && (
               <p>
@@ -282,12 +286,17 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
         )}
       </div>
 
+      <div className={pageWidth+' pb-8'}>
+        <button className="min-h-12 text-danger font-semibold" onClick={()=>setConfirmDelete(true)}>Supprimer définitivement l’objectif</button>
+      </div>
+      {confirmDelete&&<ConfirmDialog title="Supprimer cet objectif ?" message="Ses étapes, relevés et révisions seront effacés. Les habitudes, tâches et leurs historiques seront conservés. Une ancienne sauvegarde peut encore contenir cet objectif."
+        destructive confirmLabel="Supprimer" onCancel={()=>setConfirmDelete(false)} onConfirm={async()=>{await deleteGoal(goal.id);onBack();}}/>}
       {reviewOpen && (
         <GoalReviewSheet
           goalId={goal.id}
           startDate={goal.startDate}
           currentTargetDate={goal.targetDate}
-          state={`${formatPct(pct)}${facts ? ` : ${facts}` : ''}`}
+          state={tracking.type==='QUALITATIVE'&&!facts?'Progression non disponible':`${formatPct(pct)}${facts ? ` : ${facts}` : ''}`}
           remaining={
             overdue
               ? `en retard de ${plural(-remaining, 'jour')}`
@@ -440,7 +449,7 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
                 className="flex h-11 w-11 shrink-0 items-center justify-center"
               >
                 {m.done ? (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-inner bg-ink text-frame">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-inner bg-brand-green text-brand-night">
                     <Icon name="check" size={16} stroke={3} />
                   </span>
                 ) : (

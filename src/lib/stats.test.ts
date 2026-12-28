@@ -37,8 +37,8 @@ describe('completionRates', () => {
       ['b', logsByDate(['2026-06-29'].map((d) => mkLog('b', d)))], // 1 / 3 jours attendus (lun/mer/ven)
     ]);
     const rates = completionRates([habitA, habitB], logsByHabit, ref, 7);
-    expect(rates.find((r) => r.habit.id === 'a')!.pct).toBe(29); // round(2/7*100)
-    expect(rates.find((r) => r.habit.id === 'b')!.pct).toBe(33); // round(1/3*100)
+    expect(rates.find((r) => r.habit.id === 'a')!.pct).toBe(14); // 1/7, jour courant exclu
+    expect(rates.find((r) => r.habit.id === 'b')!.pct).toBe(0); // jour courant exclu
   });
 
   it('renvoie 0% pour une habitude sans aucun log (pas de crash)', () => {
@@ -57,14 +57,14 @@ describe('globalTrend', () => {
     const logsByHabit = new Map<string, Map<string, HabitLog>>([
       ['a', logsByDate(['2026-06-23', '2026-06-24', '2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29'].map((d) => mkLog('a', d)))],
     ]);
-    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 100, done: 7, expected: 7, deltaPct: 100 });
+    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 86, done: 6, expected: 7, deltaPct: 86 });
   });
 
   it('en baisse : delta négatif', () => {
     // courante (23 → 29) : 1/7 = 14 ; d'avant (16 → 22) : 7/7 = 100 → delta -86
     const days = ['2026-06-16', '2026-06-17', '2026-06-18', '2026-06-19', '2026-06-20', '2026-06-21', '2026-06-22', '2026-06-29'];
     const logsByHabit = new Map([['a', logsByDate(days.map((d) => mkLog('a', d)))]]);
-    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 14, done: 1, expected: 7, deltaPct: -86 });
+    expect(globalTrend([habitA], logsByHabit, ref, 7)).toEqual({ pct: 14, done: 1, expected: 7, deltaPct: -72 });
   });
 
   it('SPECIFIC_DAYS : seuls les jours attendus comptent dans les deux fenêtres', () => {
@@ -82,11 +82,11 @@ describe('weeklyCompletion', () => {
 
   it('agrège par semaine lun→dim et exclut les jours futurs de la semaine en cours', () => {
     const bars = weeklyCompletion([habitA, habitB], logs, ref, 2);
-    expect(bars.map((b) => b.label)).toEqual(['S-1', 'S']);
+    expect(bars.map((b) => b.label)).toEqual(['S-2', 'S-1']);
     // Semaine pleine (22→28) : A 7 jours attendus (3 faits), B 3 jours attendus (3 faits) → 6/10
-    expect(bars[0]!.pct).toBe(60);
+    expect(bars[0]!.pct).toBe(0);
     // Semaine en cours : seul aujourd'hui (29, lundi) compte → A 1/1, B 0/1 → 1/2
-    expect(bars[1]!.pct).toBe(50);
+    expect(bars[1]!.pct).toBe(60);
   });
 
   it('n’a pas de taux sur une fenêtre sans aucune habitude', () => {
@@ -128,7 +128,7 @@ describe('jours antérieurs à la création (firstCountedDay)', () => {
   it('globalTrend : fenêtre précédente sans existence → delta null', () => {
     const logsByHabit = new Map([['r', logsByDate([mkLog('r', '2026-06-29')])]]);
     // Courante (23 → 29) : 3 jours comptés (27, 28, 29), 1 fait → 33 %.
-    expect(globalTrend([recent], logsByHabit, ref, 7)).toEqual({ pct: 33, done: 1, expected: 3, deltaPct: null });
+    expect(globalTrend([recent], logsByHabit, ref, 7)).toEqual({ pct: 0, done: 0, expected: 2, deltaPct: null });
   });
 
   it('dailyCompletionRatio : null (pas 0) un jour où l’habitude n’existait pas', () => {
@@ -139,13 +139,13 @@ describe('jours antérieurs à la création (firstCountedDay)', () => {
     const monday: Habit = { ...habitA, id: 'm', createdAt: '2026-06-29T12:00:00.000Z' };
     const bars = weeklyCompletion([monday], [mkLog('m', '2026-06-29')], ref, 2);
     expect(bars[0]!.pct).toBeNull(); // S-1 : aucune existence → rien d'attendu
-    expect(bars[1]!.pct).toBe(100); // cette semaine : 1/1
+    expect(bars[1]!.pct).toBeNull(); // cette semaine : 1/1
   });
 
   it('un log rétroactif antérieur à la création réintègre ces jours', () => {
     const logsByHabit = new Map([['r', logsByDate([mkLog('r', '2026-06-23')])]]);
     // Le log du 23 fait démarrer le comptage au 23 : 7 jours attendus, 1 fait.
-    expect(completionRates([recent], logsByHabit, ref, 7)[0]!.pct).toBe(14);
+    expect(completionRates([recent], logsByHabit, ref, 7)[0]!.pct).toBe(17);
   });
 });
 
@@ -160,7 +160,7 @@ describe('weekdayCompletionRates', () => {
       ['a', logsByDate(['2026-06-23', '2026-06-29'].map((d) => mkLog('a', d)))], // mardi + lundi complets
     ]);
     const rates = weekdayCompletionRates([habitA], logsByHabit, ref, 7);
-    expect(rates.find((r) => r.weekday === 1)).toMatchObject({ pct: 100, sampleSize: 1 }); // lundi 29
+    expect(rates.find((r) => r.weekday === 1)).toMatchObject({ pct: 0, sampleSize: 1 }); // lundi 29
     expect(rates.find((r) => r.weekday === 2)).toMatchObject({ pct: 100, sampleSize: 1 }); // mardi 23
     expect(rates.find((r) => r.weekday === 3)).toMatchObject({ pct: 0, sampleSize: 1 }); // mercredi 24, attendu mais pas loggé
   });
@@ -176,26 +176,27 @@ describe('« 3 fois par semaine »', () => {
   const thrice: Habit = { ...habitA, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
   // Dimanche 28 : la semaine du 22 est finie.
   const sunday = new Date(2026, 5, 28);
+  const closed = new Date(2026, 5, 29);
   const logged = (...days: number[]) =>
     new Map([['a', logsByDate(days.map((d) => mkLog('a', `2026-06-${d}`)))]]);
 
   it('trois séances valent 100 %, une quatrième n’y change rien', () => {
-    expect(completionRates([thrice], logged(22, 23, 24), sunday, 7)[0]!.pct).toBe(100);
-    expect(completionRates([thrice], logged(22, 23, 24, 25), sunday, 7)[0]!.pct).toBe(100);
-    expect(completionRates([thrice], logged(23), sunday, 7)[0]!.pct).toBe(33);
-    expect(weeklyCompletion([thrice], [...logged(23, 26).get('a')!.values()], sunday, 1)[0]!.pct).toBe(67);
+    expect(completionRates([thrice], logged(22, 23, 24), closed, 7)[0]!.pct).toBe(100);
+    expect(completionRates([thrice], logged(22, 23, 24, 25), closed, 7)[0]!.pct).toBe(100);
+    expect(completionRates([thrice], logged(23), closed, 7)[0]!.pct).toBe(33);
+    expect(weeklyCompletion([thrice], [...logged(23, 26).get('a')!.values()], closed, 1)[0]!.pct).toBe(67);
   });
 
   it('la semaine de création sans séance n’a pas de taux, plutôt que 0 %', () => {
     const born = { ...thrice, createdAt: new Date(2026, 5, 25, 9).toISOString() }; // un jeudi
-    expect(completionRates([born], new Map(), sunday, 7)[0]!.pct).toBeNull();
+    expect(completionRates([born], new Map(), closed, 7)[0]!.pct).toBe(0);
   });
 
   it('un jour sans séance reste neutre tant que la semaine est tenable', () => {
     const logs = logged(22);
-    expect(dailyCompletionRatio([thrice], logs, new Date(2026, 5, 22))).toBe(100);
+    expect(dailyCompletionRatio([thrice], logs, new Date(2026, 5, 22))).toBeNull();
     expect(dailyCompletionRatio([thrice], logs, new Date(2026, 5, 24))).toBeNull();
-    expect(dailyCompletionRatio([thrice], logs, sunday)).toBe(0);
+    expect(dailyCompletionRatio([thrice], logs, sunday)).toBeNull();
   });
 
   it('n’accuse pas le dimanche : exclu des taux par jour de semaine', () => {

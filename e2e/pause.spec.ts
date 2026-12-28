@@ -8,6 +8,7 @@ import { ouvrir } from './app.ts';
 test('passer un jour manqué répare la série, et le choix survit au rechargement', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await ouvrir(page);
+  await page.getByRole('button', { name: 'Gérer', exact: true }).click();
   // Habitude 3 : onze jours de suite jusqu'à hier. On crée un manque avant que la série ait gagné un gel.
   const cas = (etat: string) =>
     page.getByRole('button', { name: new RegExp(`Habitude 3, mercredi 5 août : ${etat}$`) });
@@ -22,20 +23,23 @@ test('passer un jour manqué répare la série, et le choix survit au rechargeme
   await feuille.getByRole('button', { name: 'Fermer' }).click();
 
   await page.reload();
+  await page.getByRole('button', { name: 'Gérer', exact: true }).click();
   await expect(cas('Passé')).toBeVisible();
 });
 
 test('une habitude en pause sort du décompte du jour, puis revient', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await ouvrir(page);
+  await page.getByRole('button', { name: 'Gérer', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Voir le mercredi 12 août, 2 sur 24/ })).toBeVisible();
 
-  await page.getByText('Habitude 3', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Habitude 3 11 jours/ }).click();
   await page.getByRole('button', { name: 'Mettre en pause' }).click();
   await page.getByRole('button', { name: /^Une semaine/ }).click();
   await expect(page.locator('main').getByText(/Reprise le mercredi 19 août/)).toBeVisible();
 
   await page.getByRole('button', { name: /Retour/ }).first().click();
+  await expect(page.getByRole('heading', { name: 'Gérer mes habitudes' })).toBeVisible();
   await expect(page.getByText('En pause, reprise le 19 août')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Voir le mercredi 12 août, 2 sur 23/ })).toBeVisible();
 

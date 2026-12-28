@@ -188,8 +188,11 @@ describe('PrivateGate — import de sauvegarde', () => {
     });
 
     await act(async () => {
+      setInput(screen.getByLabelText('Mot de passe de la sauvegarde') as HTMLInputElement, 'mot-de-passe');
+    });
+    await act(async () => {
       screen.getByText('Remplacer').click();
     });
-    expect(ecrire.importPrivateBackup).toHaveBeenCalledWith(file);
+    expect(ecrire.importPrivateBackup).toHaveBeenCalledWith(file, 'mot-de-passe');
   });
 });

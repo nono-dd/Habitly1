@@ -5,9 +5,14 @@ import { ouvrir, allerA } from './app.ts';
 const cliquer = (page: Page, nom: string | RegExp) =>
   page.getByRole('button', { name: nom }).locator('visible=true').first().click();
 
-async function creer(page: Page, phrase: string) {
-  await cliquer(page, 'Nouvelle habitude');
+async function creer(page: Page, phrase: string, moment?: 'morning' | 'evening') {
+  await page.getByRole('navigation').getByRole('button', { name: 'Créer', exact: true }).click();
+  await page.getByRole('button', { name: 'Une habitude', exact: true }).click();
   await page.getByLabel('Que veux-tu faire ?').fill(phrase);
+  if (moment) {
+    await cliquer(page, /^Moment de la journée/);
+    await page.getByRole('combobox', { name: 'Moment de la journée' }).selectOption(moment);
+  }
   await cliquer(page, 'Créer l’habitude');
   await expect(page.getByText(/est ajoutée/)).toBeVisible();
 }
@@ -39,17 +44,17 @@ test('« tous les 3 jours » se crée d’une phrase, se retrouve, et peut finir
   await expect(page.getByText(/jusqu’au/).locator('visible=true')).toBeVisible();
 });
 
-test('la liste se range par moment, et chaque moment se réordonne seul', async ({ page }) => {
+test('la liste se range par moment choisi, distinct du rappel', async ({ page }) => {
   await ouvrir(page);
-  await creer(page, 'Tisane à 21h');
-  await creer(page, 'Étirements à 7h');
+  await creer(page, 'Tisane à 7h', 'evening');
+  await creer(page, 'Étirements à 21h', 'morning');
   await cliquer(page, 'Réglages');
   await cliquer(page, 'Par moment');
   await allerA(page, 'Aujourd’hui');
-  await expect(page.getByRole('heading', { level: 2, name: /^(Matin|Soir|Sans heure)$/ })).toHaveText(['Matin', 'Soir', 'Sans heure']);
-  await expect(page.getByRole('region', { name: 'Matin' }).getByText('Étirements', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: /^(Matin|Soir|Sans moment)$/ })).toHaveText(['Matin', 'Soir', 'Sans moment']);
+  await expect(page.getByRole('group', { name: 'Matin' }).getByText('Étirements', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('region', { name: 'Soir' }).getByText('Tisane', { exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Soir' }).getByText('Tisane', { exact: true })).toBeVisible();
 });
 
 test('le bilan de l’année s’ouvre depuis les stats, et le retour y ramène', async ({ page }) => {

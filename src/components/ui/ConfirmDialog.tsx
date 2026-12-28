@@ -1,3 +1,4 @@
+import { useId, useState, type ReactNode } from 'react';
 import { Sheet } from './Sheet.tsx';
 import { dangerButton, primaryButton, secondaryButton } from './kit.tsx';
 
@@ -9,7 +10,9 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   /** Action irréversible : bouton rouge. */
   destructive?: boolean;
-  onConfirm: () => void;
+  confirmDisabled?: boolean;
+  children?: ReactNode;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -25,31 +28,45 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = 'Annuler',
   destructive = false,
+  confirmDisabled = false,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const titleId = useId();
+  const messageId = useId();
+  async function confirm(){
+    if(busy||confirmDisabled)return;
+    setBusy(true);
+    setError('');
+    try{const pending=onConfirm();if(pending)await pending}catch{setError('Action impossible. Réessaie.')}finally{setBusy(false)}
+  }
   return (
     <Sheet
       role="alertdialog"
-      labelledBy="confirm-titre"
-      describedBy="confirm-message"
-      onClose={onCancel}
+      labelledBy={titleId}
+      describedBy={messageId}
+      onClose={()=>{if(!busy)onCancel()}}
     >
-      <h2 id="confirm-titre" className="text-xl font-extrabold tracking-tight text-ink">
+      <h2 id={titleId} className="text-xl font-extrabold tracking-tight text-ink">
         {title}
       </h2>
-      <p id="confirm-message" className="mt-2 text-base leading-relaxed text-muted">
+      <p id={messageId} className="mt-2 break-words text-base leading-relaxed text-muted">
         {message}
       </p>
-      <div className="mt-6 flex gap-2">
-        <button autoFocus onClick={onCancel} className={`${secondaryButton} flex-1`}>
+      {children}
+      {error&&<p role="alert" className="mt-3 text-danger">{error}</p>}
+      <div className="mt-6 flex flex-wrap gap-2">
+        <button autoFocus disabled={busy} onClick={onCancel} className={`${secondaryButton} flex-1`}>
           {cancelLabel}
         </button>
         <button
-          onClick={onConfirm}
+          disabled={busy||confirmDisabled} onClick={()=>void confirm()}
           className={`${destructive ? dangerButton : primaryButton} flex-1`}
         >
-          {confirmLabel}
+          {busy?'En cours…':confirmLabel}
         </button>
       </div>
     </Sheet>

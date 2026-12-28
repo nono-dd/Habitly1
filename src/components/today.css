@@ -1,0 +1,317 @@
+.today {
+  color: var(--color-ink);
+  font-size: 16px;
+}
+.today header {
+  display: flex;
+  align-items: center;
+  gap: 4%;
+  padding: clamp(22px, 3vw, 48px) 4%;
+  background: #1b3df2;
+  color: white;
+  border-radius: 0 0 0 36px;
+  position: relative;
+}
+.today header > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.today h1,
+.today h2 {
+  font-weight: 850;
+  letter-spacing: -0.035em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.today h1 {
+  font-size: clamp(30px, 3.8vw, 60px);
+}
+.today header p {
+  margin-top: 8px;
+}
+.today header p:first-letter {
+  text-transform: uppercase;
+}
+.avatar {
+  order: 3;
+  flex: none;
+  background: white;
+  color: #1b3df2;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  font-weight: 800;
+}
+.today header :focus-visible {
+  outline-color: white;
+}
+.summaryline,
+.todaygrid,
+.goals > div:last-child {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: clamp(16px, 3vw, 48px);
+}
+.summaryline {
+  grid-template-columns: 1fr 1.2fr;
+  font-size: 14px;
+  gap: 20px;
+}
+.summaryline strong {
+  display: block;
+  font-size: 16px;
+}
+.steps {
+  display: flex;
+  gap: 3px;
+  height: 40px;
+  align-items: end;
+  margin-top: 10px;
+}
+.steps i {
+  flex: 1;
+  display: flex;
+  align-items: end;
+  background: #ffffff38;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.steps b {
+  width: 100%;
+  background: #2fe38c;
+}
+.todaygrid {
+  padding: 24px 4% 64px;
+  max-width: 1600px;
+  margin: auto;
+}
+.todaygrid section {
+  min-width: 0;
+}
+.sectiontitle,
+.goalcard strong,
+.goalcard > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sectiontitle {
+  margin-bottom: 10px;
+}
+.sectiontitle button,
+.taskadd {
+  min-height: 48px;
+  font-weight: 700;
+  color: var(--color-action-link);
+}
+.today h2 {
+  font-size: clamp(21px, 2vw, 31px);
+}
+.habitrow,
+.taskrow,
+.habitlabel,
+.taskadd {
+  display: flex;
+  align-items: center;
+}
+.habitrow {
+  color: #0a1240;
+  border-radius: 20px;
+  min-height: 68px;
+  padding: 6px 10px 6px 16px;
+  gap: 5px;
+  margin-bottom: 9px;
+  color-scheme: light;
+}
+.habitrow :focus-visible {
+  outline-color: #1b3df2;
+}
+.habitlabel {
+  gap: 14px;
+  text-align: left;
+  min-height: 52px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.habitlabel svg,
+.goalcard svg {
+  flex: none;
+}
+.habitlabel strong {
+  font-size: 17px;
+}
+.habitlabel small,
+.taskrow small {
+  display: block;
+  font-size: 14px;
+}
+.fast,
+.adjust {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  font-weight: 750;
+  border: 2px solid;
+}
+.adjust {
+  border: 0;
+  width: 46px;
+}
+.fast.checked {
+  color: #2fe38c;
+  background: #0a1240;
+  border-color: #0a1240;
+}
+.tasklist {
+  background: var(--color-surface);
+  border-radius: 20px;
+  padding: 8px;
+  color: var(--color-ink);
+}
+.taskrow label {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 52px;
+  flex: none;
+  cursor: pointer;
+}
+.taskrow input {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--color-control);
+  border-radius: 6px;
+  background: var(--color-surface);
+  cursor: pointer;
+}
+.taskrow input:checked {
+  border-color: #0a1240;
+  background: #2fe38c;
+  /* La coche foncée reste lisible sur le vert, y compris en thème sombre. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230a1240' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  background-position: center;
+  background-size: 20px 20px;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) {
+  .taskrow input, .taskrow input:checked {
+    appearance: auto;
+    background: revert;
+    border: revert;
+  }
+  .habitrow :focus-visible, .today header :focus-visible, .hability-rail :focus-visible {
+    outline-color: Highlight;
+  }
+}
+.taskrow button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  flex: 1;
+  text-align: left;
+  min-height: 52px;
+  font-weight: 550;
+  padding: 6px 10px 6px 4px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.tasklist summary,
+.tasklist h3 {
+  padding: 14px 12px;
+  font-weight: 700;
+  border-top: 1px solid var(--color-line);
+}
+.tasklist summary {
+  cursor: pointer;
+}
+.taskadd {
+  gap: 12px;
+  padding: 8px 14px;
+  width: 100%;
+}
+.goals {
+  grid-column: 1/-1;
+}
+.goalcard {
+  padding: 22px;
+  border-radius: 24px;
+  color: white;
+  text-align: left;
+  background: #0a1240;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.goalcard:first-child {
+  background: #db0f5c;
+}
+.goalcard strong {
+  font-size: 18px;
+}
+.goalcard > span {
+  margin: 18px 0 3px;
+  font-size: clamp(26px, 3vw, 46px);
+  letter-spacing: -0.04em;
+}
+.goalcard .steps {
+  width: 55%;
+  height: 58px;
+}
+.goalcard:first-child .steps b {
+  background: white;
+}
+.goalcard:first-child .steps i {
+  background: #0a124042;
+}
+@media (max-width: 1050px) {
+  .todaygrid,
+  .goals > div:last-child {
+    grid-template-columns: 1fr;
+  }
+  .today header {
+    flex-wrap: wrap;
+    gap: 18px;
+    border-radius: 0 0 28px 28px;
+  }
+  .summaryline {
+    width: 100%;
+    order: 4;
+    grid-template-columns: 1fr 1.15fr;
+  }
+  .summaryline strong {
+    font-size: 14px;
+  }
+  .todaygrid {
+    padding-top: 14px;
+  }
+  .today header > div:first-child {
+    max-width: calc(100% - 60px);
+  }
+  .avatar {
+    align-self: flex-start;
+  }
+  .steps {
+    height: 32px;
+  }
+  .habitlabel {
+    gap: 9px;
+  }
+  .habitlabel strong {
+    font-size: 16px;
+  }
+  .habitrow {
+    padding-left: 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .steps b {
+    transition: height 0.2s;
+  }
+}

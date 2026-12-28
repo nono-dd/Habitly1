@@ -53,11 +53,11 @@ test('un rappel privé part espace verrouillé, sans rien révéler', async ({ p
 
   await ouvrir(page); // il est 10 h 30
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
-  await page.getByRole('button', { name: 'Réglages' }).locator('visible=true').first().click();
-  await page.getByRole('button', { name: 'Notes' }).click();
+  await page.getByRole('button', { name: 'Menu personnel', exact: true }).click();
+  await page.getByRole('button', { name: 'Espace privé', exact: true }).click();
   await page.getByLabel(/^Mot de passe/).fill('essai-local');
   await page.getByLabel('Confirmer le mot de passe').fill('essai-local');
-  await page.getByRole('button', { name: 'Créer', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: 'Créer', exact: true }).click();
   await page.locator('main').getByRole('button', { name: 'Nouvelle habitude' }).click();
   await page.getByLabel('Que veux-tu faire ?').fill('Zorglub à 10h');
   await expect(page.getByText(/ne sont pas chiffrés/).first()).toBeVisible();

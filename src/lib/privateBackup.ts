@@ -1,3 +1,4 @@
+import { duplicateDays, validDay } from './tasks.ts';
 import type {
   VaultMeta,
   EncryptedPayload,
@@ -27,9 +28,12 @@ export interface PrivateBackupFile {
 /** L'heure d'un rappel n'est en clair que sur l'appareil : un fichier circule. Elle
  *  se retrouve au premier déverrouillage (cf. `syncClearReminders`). */
 function withoutClearReminder(habit: StoredPrivateHabit): StoredPrivateHabit {
-  const { reminder: _reminder, ...rest } = habit;
-  return rest;
+  const { id, createdAt, archived, activeTimerStartedAt, timerAccumulatedMs, iv, cipher } = habit;
+  return { id, createdAt, archived, activeTimerStartedAt, ...(timerAccumulatedMs !== undefined ? { timerAccumulatedMs } : {}), iv, cipher };
 }
+const cleanLog = ({ id, habitId, date, iv, cipher }: StoredPrivateHabitLog): StoredPrivateHabitLog => ({ id, habitId, date, iv, cipher });
+const cleanEntry = ({ id, createdAt, iv, cipher }: StoredPrivateJournalEntry): StoredPrivateJournalEntry => ({ id, createdAt, iv, cipher });
+const cleanVault = ({ id, salt, verifier: { iv, cipher } }: VaultMeta): VaultMeta => ({ id, salt, verifier: { iv, cipher } });
 
 export function buildPrivateVaultBackup(
   vault: VaultMeta,
@@ -41,10 +45,10 @@ export function buildPrivateVaultBackup(
     app: 'habit-tracker-private',
     version: 1,
     exportedAt: new Date().toISOString(),
-    vault,
+    vault: cleanVault(vault),
     privateHabits: privateHabits.map(withoutClearReminder),
-    privateHabitLogs,
-    privateJournalEntries,
+    privateHabitLogs: privateHabitLogs.map(cleanLog),
+    privateJournalEntries: privateJournalEntries.map(cleanEntry),
   };
 }
 
@@ -66,15 +70,17 @@ function isValidPrivateHabit(h: unknown): h is StoredPrivateHabit {
   return (
     isRecord(h) &&
     typeof h.id === 'string' &&
-    typeof h.createdAt === 'string' &&
+    typeof h.createdAt === 'string' && Number.isFinite(Date.parse(h.createdAt)) &&
     typeof h.archived === 'boolean' &&
+    (h.activeTimerStartedAt === null || (typeof h.activeTimerStartedAt === 'string' && Number.isFinite(Date.parse(h.activeTimerStartedAt)))) &&
+    (h.timerAccumulatedMs === undefined || (typeof h.timerAccumulatedMs === 'number' && Number.isSafeInteger(h.timerAccumulatedMs) && h.timerAccumulatedMs >= 0)) &&
     isEncrypted(h)
   );
 }
 
 function isValidPrivateLog(l: unknown): l is StoredPrivateHabitLog {
   return (
-    isRecord(l) && typeof l.id === 'string' && typeof l.habitId === 'string' && typeof l.date === 'string' && isEncrypted(l)
+    isRecord(l) && typeof l.id === 'string' && typeof l.habitId === 'string' && validDay(l.date) && isEncrypted(l)
   );
 }
 
@@ -102,9 +108,15 @@ export function parsePrivateVaultBackup(raw: unknown): ParsePrivateResult {
   if (!privateHabitLogs.every(isValidPrivateLog)) {
     return { ok: false, error: 'Un ou plusieurs check-ins sont invalides.' };
   }
+  if (duplicateDays(privateHabitLogs)) return { ok: false, error: 'Journaux en double. Import annulé.' };
   if (!privateJournalEntries.every(isValidJournalEntry)) {
     return { ok: false, error: 'Une ou plusieurs entrées de journal sont invalides.' };
   }
+  if ([privateHabits, privateHabitLogs, privateJournalEntries].some(rows => new Set(rows.map(r => r.id)).size !== rows.length)) {
+    return { ok: false, error: 'Identifiants en double. Import annulé.' };
+  }
+  const ids = new Set(privateHabits.map(h => h.id));
+  if (privateHabitLogs.some(l => !ids.has(l.habitId))) return { ok: false, error: 'Des suivis ont perdu leur habitude. Import annulé.' };
 
   return {
     ok: true,
@@ -112,10 +124,10 @@ export function parsePrivateVaultBackup(raw: unknown): ParsePrivateResult {
       app: 'habit-tracker-private',
       version: 1,
       exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : new Date().toISOString(),
-      vault: raw.vault,
+      vault: cleanVault(raw.vault),
       privateHabits: privateHabits.map(withoutClearReminder),
-      privateHabitLogs,
-      privateJournalEntries,
+      privateHabitLogs: privateHabitLogs.map(cleanLog),
+      privateJournalEntries: privateJournalEntries.map(cleanEntry),
     },
   };
 }

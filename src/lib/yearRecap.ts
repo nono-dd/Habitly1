@@ -1,7 +1,8 @@
-import { addDays, endOfYear, parseISO, startOfYear } from 'date-fns';
+import { addDays, addMonths, differenceInCalendarDays, endOfYear, parseISO, startOfYear, startOfDay } from 'date-fns';
 import type { EarnedBadge, Habit, HabitLog } from '../db/types.ts';
 import { dayKey } from './frequency.ts';
 import { judge } from './stats.ts';
+import { regularity } from './regularity.ts';
 import { scanStreaks } from './streaks.ts';
 import { trackingOf } from './tracking.ts';
 
@@ -69,14 +70,12 @@ export function buildYearRecap(
   const rows = habits.map((habit) => ({
     ...judge(habit, logsByHabit.get(habit.id)),
     count: 0,
-    kept: 0,
-    planned: 0,
   }));
 
   let done = 0;
   let activeDays = 0;
   let perfectDays = 0;
-  const months = Array.from({ length: 12 }, () => ({ kept: 0, planned: 0, days: [] as YearDay[] }));
+  const months = Array.from({ length: 12 }, () => ({ days: [] as YearDay[] }));
 
   for (let date = start; date <= end; date = addDays(date, 1)) {
     const key = dayKey(date);
@@ -97,18 +96,14 @@ export function buildYearRecap(
       }
       if (!row.expected(date, key)) continue;
       // La journée en cours n'est pas finie : elle ne compte que ce qui y est fait.
-      if (!complete && key === todayKey) continue;
+      if (key === todayKey) continue;
       planned++;
-      row.planned++;
       if (complete) {
         kept++;
-        row.kept++;
       }
     }
     if (any) activeDays++;
     if (planned > 0 && kept === planned && key !== todayKey) perfectDays++;
-    month.kept += kept;
-    month.planned += planned;
     month.days.push({ key, ratio: share(kept, planned), future: false });
   }
   if (done === 0) return null;
@@ -117,22 +112,35 @@ export function buildYearRecap(
   const to = dayKey(end);
   const asOf = end < today ? end : today;
   let longest: YearRecap['longest'] = null;
-  const list = rows.flatMap<YearHabit>(({ habit, count, kept, planned }) => {
+  const list = rows.flatMap<YearHabit>(({ habit, count }) => {
     if (count === 0) return [];
     const logs = [...logsByHabit.get(habit.id)!.values()].filter((l) => l.date >= from && l.date <= to);
     const { best } = scanStreaks(habit, logs, asOf);
     if (best > (longest?.streak ?? 1)) longest = { habit, streak: best };
     const tracking = trackingOf(habit);
-    const value = logs.reduce((sum, l) => sum + (l.value ?? 0), 0);
+    const yearEnd = end < today ? addDays(startOfDay(end), 1) : startOfDay(today);
+    const r = regularity(habit, logsByHabit.get(habit.id), yearEnd, differenceInCalendarDays(yearEnd, start));
+    const value = logs.filter(l => l.date <= todayKey).reduce((sum, l) => sum + (l.value ?? 0), 0);
     return {
       habit,
       done: count,
-      pct: share(kept, planned),
+      pct: r.pct,
       total: tracking.type === 'QUANTITY' ? { value: Math.round(value * 100) / 100, unit: tracking.unit } : null,
     };
   });
 
-  const rates = months.map((m) => share(m.kept, m.planned));
+  const rates = months.map((_, index) => {
+    const from = addMonths(start, index);
+    const until = addMonths(from, 1) < today ? addMonths(from, 1) : startOfDay(today);
+    const days = differenceInCalendarDays(until, from);
+    if (days <= 0) return null;
+    let done = 0, expected = 0;
+    for (const habit of habits) {
+      const r = regularity(habit, logsByHabit.get(habit.id), until, days);
+      done += r.done; expected += r.expected;
+    }
+    return share(done, expected);
+  });
   const known = rates.filter((r) => r !== null);
   const top = Math.max(...known);
   return {

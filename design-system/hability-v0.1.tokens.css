@@ -1,0 +1,109 @@
+/* Hability — jetons candidats v0.1, 26/12/2026.
+   NON IMPORTÉ PAR L'APP. Thème clair uniquement, mode sombre à concevoir.
+   Primitives fournies par l'utilisateur ; les valeurs proposées sont signalées.
+   Pas d'import réseau : Archivo devra être auto-hébergée lors de la migration. */
+:root {
+  /* Couleurs de référence fournies */
+  --hb-brand-blue: #1B3DF2;
+  --hb-brand-green: #2FE38C;
+  --hb-brand-pink: #DB0F5C;
+  --hb-brand-night: #0A1240;
+  --hb-brand-air: #EBEFFF;
+  --hb-brand-white: #FFFFFF;
+  --hb-secondary: #4A5280;
+  --hb-on-blue-muted: #D5DCFF;
+  --hb-on-night-muted: #BAC5FF;
+  --hb-overdue: var(--hb-secondary); /* COL06 : retard ordinaire neutre */
+  --hb-step-decorative-blue: #4A66FF;
+  --hb-step-decorative-night: #2E3A7D;
+
+  /* Primitives fonctionnelles proposées, contrastes mesurés sur fonds cibles */
+  --hb-control-border: #6571A5;
+  --hb-step-outline-blue: #A8B5FF;
+  --hb-step-outline-night: #6979BB;
+  --hb-danger: #B3263E;
+
+  /* Rôles : les composants n'utilisent pas de codes hexadécimaux directs. */
+  --hb-bg: var(--hb-brand-air);
+  --hb-surface: var(--hb-brand-white);
+  --hb-text: var(--hb-brand-night);
+  --hb-text-muted: var(--hb-secondary);
+  --hb-action-primary: var(--hb-brand-blue);
+  --hb-on-primary: var(--hb-brand-white);
+  --hb-action-create: var(--hb-brand-night); /* COL08 : déclencheur de création globale */
+  --hb-on-create: var(--hb-brand-white);
+  --hb-create-border-on-blue: var(--hb-on-blue-muted); /* candidat, contour visible par défaut sur rail bleu */
+  --hb-create-hover: #0D1A60; /* candidat : mélange sRGB nuit + 18 % élan */
+  --hb-create-pressed: #102180; /* candidat : mélange sRGB nuit + 36 % élan */
+  --hb-action-primary-inverse: var(--hb-brand-white);
+  --hb-on-primary-inverse: var(--hb-brand-blue);
+  --hb-progress: var(--hb-brand-green);
+  --hb-on-progress: var(--hb-brand-night);
+  --hb-goal-surface: var(--hb-brand-night);
+  --hb-on-goal: var(--hb-brand-white);
+  --hb-on-goal-muted: var(--hb-on-night-muted);
+  --hb-action-destructive: var(--hb-danger);
+  --hb-on-destructive: var(--hb-brand-white);
+  --hb-focus-light: var(--hb-brand-night);
+  --hb-focus-dark: var(--hb-brand-white);
+  --hb-border: var(--hb-control-border);
+
+  /* Typographie : tailles en rem. Les titres larges sont des rôles, non un logo. */
+  --hb-font: Archivo, "Helvetica Neue", Arial, system-ui, sans-serif;
+  --hb-font-width-normal: 100%;
+  --hb-font-width-title: 125%;
+  --hb-font-weight-body: 400;
+  --hb-font-weight-label: 600;
+  --hb-font-weight-section: 700;
+  --hb-font-weight-title: 750;
+  --hb-font-size-caption: .75rem;
+  --hb-font-size-small: .875rem;
+  --hb-font-size-body: 1rem;
+  --hb-font-size-row: 1.125rem;
+  --hb-font-size-section: 1.375rem;
+  --hb-font-size-page: 1.75rem;
+  --hb-font-size-display: clamp(2rem, 4vw, 2.5rem);
+  --hb-font-size-counter: clamp(2.25rem, 4vw, 3rem);
+  --hb-leading-tight: 1.1;
+  --hb-leading-title: 1.25;
+  --hb-leading-body: 1.5;
+  --hb-tracking-title: -.02em;
+
+  /* Échelle proposée de 4 px, en rem pour s'adapter à la taille racine. */
+  --hb-space-1: .25rem;
+  --hb-space-2: .5rem;
+  --hb-space-3: .75rem;
+  --hb-space-4: 1rem;
+  --hb-space-5: 1.25rem;
+  --hb-space-6: 1.5rem;
+  --hb-space-8: 2rem;
+  --hb-space-10: 2.5rem;
+  --hb-space-12: 3rem;
+  --hb-space-16: 4rem;
+  --hb-radius-mark: 4px; /* proposé */
+  --hb-radius-control: 12px; /* proposé */
+  --hb-radius-line: 20px; /* fourni */
+  --hb-radius-card: 24px; /* fourni */
+  --hb-radius-panel: 32px; /* fourni */
+  --hb-radius-pill: 999px; /* proposé */
+  --hb-target-min: 44px;
+  --hb-field-min: 48px;
+  --hb-habit-row-min: 64px;
+  --hb-icon: 24px;
+  --hb-focus-width: 2px;
+  --hb-focus-offset: 2px;
+
+  /* Mouvement proposé ; la préférence réduite est aussi traitée par base.css. */
+  --hb-motion-fast: 120ms;
+  --hb-motion-normal: 180ms;
+  --hb-motion-panel: 240ms;
+  --hb-motion-ease: cubic-bezier(.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --hb-motion-fast: 0ms;
+    --hb-motion-normal: 0ms;
+    --hb-motion-panel: 0ms;
+  }
+}

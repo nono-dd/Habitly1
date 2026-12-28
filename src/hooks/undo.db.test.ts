@@ -7,7 +7,10 @@ import { addMeasurement, deleteMeasurement, restoreMeasurement, updateMeasuremen
 import { addJournalEntry, deleteJournalEntry, restoreJournalEntry } from './usePrivateJournal.ts';
 import { deriveKey, generateSalt } from '../lib/vaultCrypto.ts';
 
-beforeEach(() => Promise.all([db.milestones.clear(), db.measurements.clear(), db.privateJournalEntries.clear()]));
+beforeEach(async () => {
+  await Promise.all([db.milestones.clear(),db.measurements.clear(),db.privateJournalEntries.clear(),db.goals.clear()]);
+  await db.goals.add({id:'g',title:'Test',description:'',category:'',priority:'medium',tracking:{type:'MILESTONES'},status:'active',startDate:'2026-08-01',targetDate:'2026-12-31',createdAt:'2026-08-01'});
+});
 
 const etapes = async () => (await db.milestones.where('goalId').equals('g').sortBy('order')).map((m) => m.title);
 
@@ -54,9 +57,10 @@ describe('relevés', () => {
 });
 
 it('une note privée supprimée revient telle quelle, toujours chiffrée', async () => {
-  await addJournalEntry(await deriveKey('mot-de-passe-de-test', generateSalt()), 'XylophoneSecret');
+  const key = await deriveKey('mot-de-passe-de-test', generateSalt());
+  await addJournalEntry(key, 'XylophoneSecret');
   const [avant] = await db.privateJournalEntries.toArray();
-  const retiree = await deleteJournalEntry(avant!.id);
+  const retiree = await deleteJournalEntry(key, avant!.id);
   expect(await db.privateJournalEntries.count()).toBe(0);
   expect(JSON.stringify(retiree)).not.toContain('XylophoneSecret');
   await restoreJournalEntry(retiree!);

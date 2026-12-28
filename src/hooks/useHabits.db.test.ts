@@ -24,7 +24,7 @@ import {
   resumeHabit,
   setDay,
 } from './useHabits.ts';
-import { timerState } from '../lib/tracking.ts';
+import { isDayComplete, timerState } from '../lib/tracking.ts';
 import { getCurrentStreak } from '../lib/streaks.ts';
 import { dayKey, isHabitDueOn } from '../lib/frequency.ts';
 import { subDays } from 'date-fns';
@@ -45,6 +45,17 @@ const habitude = (): Habit => ({
 });
 
 const lire = () => db.habits.get('h1');
+
+it('AT-05: switching from quantity to boolean preserves partial and complete historical days', async () => {
+  await addQuantityValue('h1', subDays(DEPART, 2), 5);
+  await addQuantityValue('h1', subDays(DEPART, 1), 10);
+  await updateHabit('h1', { tracking: { type: 'BOOLEAN' } });
+  const h = (await lire())!;
+  const logs = await db.habitLogs.orderBy('date').toArray();
+  expect(logs.map((l) => [l.value, l.target, isDayComplete(h, l)])).toEqual([
+    [5, 10, false], [10, 10, true],
+  ]);
+});
 /** Avance l'horloge de `secondes` (seule `Date` est simulée, comme ailleurs). */
 const avancer = (secondes: number) =>
   vi.setSystemTime(new Date(Date.now() + secondes * 1_000));
@@ -199,6 +210,26 @@ describe('chronomètre oublié — app fermée après l’objectif', () => {
   });
 });
 
+it('répartit une session avec pause à minuit et résiste au double arrêt',async()=>{
+  vi.setSystemTime(new Date(2026,7,12,23,55));
+  await startTimer('h1');
+  avancer(120);
+  await pauseTimer('h1');
+  avancer(60);
+  await resumeTimer('h1');
+  avancer(300);
+  await Promise.all([stopTimer('h1'),stopTimer('h1')]);
+  const logs=await db.habitLogs.orderBy('date').toArray();
+  expect(logs.map(l=>[l.date,l.value])).toEqual([['2026-08-12',4],['2026-08-13',3]]);
+});
+
+it('empêche deux démarrages concurrents sans révéler le nom',async()=>{
+  await db.habits.add({...habitude(),id:'h2'});
+  const result=await Promise.allSettled([startTimer('h1'),startTimer('h2')]);
+  expect(result.filter(r=>r.status==='rejected')).toHaveLength(1);
+  expect((await db.habits.toArray()).filter(h=>timerState(h)==='running')).toHaveLength(1);
+});
+
 describe('updateHabit — modifier une habitude ne réécrit pas son passé', () => {
   const serie = async () => {
     const h = (await lire())!;
@@ -222,12 +253,14 @@ describe('updateHabit — modifier une habitude ne réécrit pas son passé', ()
     expect(await serie()).toBe(21);
   });
 
-  it('objectif relevé : un ancien check-in sans cible figée garde son verdict', async () => {
+  it('objectif modifie : un ancien resultat sans cible reste incertain', async () => {
     await db.habitLogs.add({ id: 'l', habitId: 'h1', date: '2026-08-11', createdAt: '', value: 10 });
     await updateHabit('h1', {
       tracking: { type: 'QUANTITY', unit: 'min', target: 30, inputMode: 'timer' },
     });
-    expect(await serie()).toBe(1);
+    expect(await serie()).toBe(0);
+    expect((await db.habitLogs.get('l'))?.target).toBeUndefined();
+    expect((await db.habitLogs.get('l'))?.legacyComplete).toBe(true);
   });
 
   it('lun/mer/ven → tous les jours : les anciens jours de repos ne cassent rien', async () => {

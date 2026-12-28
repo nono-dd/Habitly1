@@ -12,6 +12,7 @@ import type {
   Measurement,
   GoalReview,
   Challenge,
+  Task,
   Snapshot,
 } from './types.ts';
 
@@ -24,7 +25,7 @@ import type {
  * - habits      : `createdAt` pour trier ; `archived` est un booléen, donc NON
  *                 indexé (IndexedDB n'indexe pas les booléens) — on filtre côté JS.
  *                 La `frequency` est un objet non indexé (pas besoin de la requêter).
- * - habitLogs   : index composé `[habitId+date]` pour garantir l'unicité d'un
+ * - habitLogs   : index composé `[habitId+date]` non unique pour retrouver un
  *                 check-in par jour et requêter rapidement « les logs d'aujourd'hui ».
  * - earnedBadges: phase 2.
  * - vault / privateHabits / privateHabitLogs / privateJournalEntries : phase 4
@@ -35,6 +36,7 @@ import type {
  *   indexable sans le même problème.
  */
 export const db = new Dexie('habit-tracker') as Dexie & {
+  tasks: EntityTable<Task, 'id'>;
   habits: EntityTable<Habit, 'id'>;
   habitLogs: EntityTable<HabitLog, 'id'>;
   earnedBadges: EntityTable<EarnedBadge, 'id'>;
@@ -82,3 +84,5 @@ db.version(4).stores({
 db.version(5).stores({
   snapshots: 'id, kind',
 });
+
+db.version(6).stores({ tasks: 'id, date, createdAt, completedOn' });

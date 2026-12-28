@@ -1,4 +1,6 @@
+import { trackingOn } from '../lib/versions.ts';
 import { useEffect, useState } from 'react';
+import { sessionValues, SessionDatesUnavailable, validSessionBank } from '../lib/session.ts';
 import Dexie from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
@@ -15,7 +17,7 @@ import {
   correctQuantity,
   currentTarget,
   hasProgress,
-  timerResult,
+
   timerState,
   trackingOf,
   unchecked,
@@ -78,12 +80,17 @@ async function rewriteLog(
   key: CryptoKey,
   habitId: string,
   date: Date,
-  next: (current: PrivateHabitLogPayload | undefined) => PrivateHabitLogPayload | null | undefined,
+  next: (current: PrivateHabitLogPayload | undefined, tracking: TrackingType) => PrivateHabitLogPayload | null | undefined,
 ): Promise<void> {
-  await db.transaction('rw', db.privateHabitLogs, async () => {
+  await db.transaction('rw', [db.privateHabits,db.privateHabitLogs], async () => {
+    const habit = await db.privateHabits.get(habitId);
+    if(!habit)throw new Error('Habitude supprimée');
+    // Même si aucun journal n'existe encore, une clé d'avant restauration ne peut pas écrire.
+    const tracking = trackingOn(await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, habit)), dayKey(date));
     const existing = await dayRows(habitId, date).first();
     const payload = next(
       existing && (await Dexie.waitFor(decryptJson<PrivateHabitLogPayload>(key, existing))),
+      tracking,
     );
     if (payload === undefined) return;
     if (payload === null) {
@@ -96,14 +103,9 @@ async function rewriteLog(
   });
 }
 
-/** Suivi d'une habitude privée, déchiffré depuis la base. */
-async function trackingOfPrivate(key: CryptoKey, habitId: string): Promise<TrackingType | undefined> {
-  const row = await db.privateHabits.get(habitId);
-  return row && trackingOf(await decryptJson<PrivateHabitPayload>(key, row));
-}
-
 export async function togglePrivateCheckin(key: CryptoKey, habitId: string, date: Date): Promise<void> {
-  await db.transaction('rw', db.privateHabitLogs, async () => {
+  await db.transaction('rw', [db.privateHabits,db.privateHabitLogs], async () => {
+    if(!await db.privateHabits.get(habitId))throw new Error('Habitude supprimée');
     // Un doublon hérité rendrait le jour impossible à décocher.
     const [, ...twins] = await dayRows(habitId, date).primaryKeys();
     await db.privateHabitLogs.bulkDelete(twins);
@@ -127,8 +129,7 @@ export async function addPrivateQuantityValue(
   amount: number,
   note?: string,
 ): Promise<void> {
-  const tracking = await trackingOfPrivate(key, habitId);
-  await rewriteLog(key, habitId, date, (current) => {
+  await rewriteLog(key, habitId, date, (current, tracking) => {
     const target = current?.target ?? (tracking && currentTarget(tracking));
     return {
       ...current,
@@ -148,8 +149,7 @@ export async function setPrivateQuantityValue(
   value: number,
   note?: string,
 ): Promise<void> {
-  const tracking = await trackingOfPrivate(key, habitId);
-  await rewriteLog(key, habitId, date, (current) => {
+  await rewriteLog(key, habitId, date, (current, tracking) => {
     const entry = note === undefined ? current : { ...current, note };
     const next = correctQuantity(entry, value, tracking);
     return next && { ...next, createdAt: new Date().toISOString() };
@@ -190,8 +190,7 @@ export async function togglePrivateChecklistItem(
 
 /** Mêmes règles que `setNote` côté public, y compris sans check-in ce jour-là. */
 export async function setPrivateNote(key: CryptoKey, habitId: string, date: Date, note: string): Promise<void> {
-  const tracking = await trackingOfPrivate(key, habitId);
-  await rewriteLog(key, habitId, date, (current) => {
+  await rewriteLog(key, habitId, date, (current, tracking) => {
     const next = withNote(current, note, tracking);
     return next && { createdAt: new Date().toISOString(), ...next };
   });
@@ -201,13 +200,21 @@ export async function setPrivateNote(key: CryptoKey, habitId: string, date: Date
  *  règles que côté public (cf. `timerResult`). L'état du chrono est en clair,
  *  l'unité et l'objectif sont déchiffrés depuis l'habitude. */
 export async function stopPrivateTimer(key: CryptoKey, habitId: string, note?: string): Promise<void> {
-  const habit = await db.privateHabits.get(habitId);
-  if (!habit || timerState(habit) === 'idle') return;
-  const tracking = trackingOf(await decryptJson<PrivateHabitPayload>(key, habit));
-  const { value, at } = timerResult(habit, tracking, new Date());
-  await db.privateHabits.update(habitId, (h) => {
-    h.activeTimerStartedAt = null;
-    delete h.timerAccumulatedMs;
+  await db.transaction('rw',[db.privateHabits,db.privateHabitLogs],async()=>{
+    const habit = await db.privateHabits.get(habitId);
+    if (!habit || timerState(habit) === 'idle') return;
+    const payload = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, habit));
+    if (!validSessionBank({ ...habit, timerDays: payload.timerDays })) throw new SessionDatesUnavailable();
+    const tracking = trackingOf(payload);
+    for (const {at,value} of sessionValues({ ...habit, timerDays: payload.timerDays },tracking,new Date())) {
+      await addPrivateQuantityValue(key,habitId,at,value,note);
+    }
+    delete payload.timerDays;
+    const encrypted = await Dexie.waitFor(encryptJson(key, payload));
+    await db.privateHabits.update(habitId,h=>{
+      Object.assign(h, encrypted);
+      h.activeTimerStartedAt=null;
+      delete h.timerAccumulatedMs;
+    });
   });
-  if (value > 0) await addPrivateQuantityValue(key, habitId, at, value, note);
 }

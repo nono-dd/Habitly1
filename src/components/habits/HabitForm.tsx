@@ -48,6 +48,7 @@ import {
 } from '../../constants/measures.ts';
 import type { HabitTemplate } from '../../constants/habitTemplates.ts';
 import { requestReminderPermission } from '../../hooks/useReminders.ts';
+import { MOMENT_LABELS, type Moment } from '../../lib/moments.ts';
 import { onEnterInField } from '../ui/a11y.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 import {
@@ -60,7 +61,7 @@ import {
   pageWidth,
   secondaryButton,
 } from '../ui/kit.tsx';
-import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { DeleteHabitDialog } from './DeleteHabitDialog.tsx';
 import { NumberInput } from '../ui/NumberInput.tsx';
 import { Setting } from '../ui/Setting.tsx';
 import { StepFields } from '../ui/StepFields.tsx';
@@ -172,15 +173,17 @@ interface Manual {
   end?: string;
   goal?: GoalDraft;
   reminder?: string;
+  moment?: Moment;
   icon?: IconName;
   color?: string;
   category?: string;
 }
 
 /** Les lignes de réglage ; une seule s'ouvre à la fois. */
-type Section = FoundKind | 'look';
+type Section = FoundKind | 'look' | 'moment';
 
 interface HabitFormProps {
+  parent?: string;
   /** Habitude à éditer ; absent = création. */
   habit?: Habit;
   /** Modèle de départ, choisi sur l'accueil. Ignoré en édition. */
@@ -192,6 +195,7 @@ interface HabitFormProps {
   onSubmit: (draft: HabitDraft) => void | Promise<void>;
   onArchive?: () => void | Promise<void>;
   /** Suppression définitive (édition uniquement, cf. `deleteHabit`). */
+  privateSpace?: boolean;
   onDelete?: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -210,7 +214,7 @@ interface HabitFormProps {
  * En édition, ce champ redevient un simple nom : renommer « Lire 20 pages » ne
  * doit pas changer l'objectif sans prévenir.
  */
-export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit, onArchive, onDelete, onCancel }: HabitFormProps) {
+export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit, onArchive, onDelete, onCancel, privateSpace, parent }: HabitFormProps) {
   const [model, setModel] = useState(habit ? undefined : template);
   const base = habit ?? model;
 
@@ -246,6 +250,7 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
       : goalFromTracking(base?.tracking);
   const goal = manual.goal ?? initialGoal;
   const reminderTime = manual.reminder ?? phrase.reminderTime ?? habit?.reminderTime ?? '';
+  const moment = manual.moment ?? habit?.moment ?? 'any';
 
   const guessed = useMemo(
     () => guessLook(text, (allHabits ?? []).map((h) => h.color)),
@@ -259,6 +264,7 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
   // pas plus que remettre un réglage à sa valeur d'origine.
   useUnsavedGuard(
     text.trim() !== (base?.name ?? '') ||
+      moment !== (habit?.moment ?? 'any') ||
       settingsKey(rhythm, endDate, goal, items, reminderTime, manual.icon ?? base?.icon, manual.color ?? base?.color, category) !==
         settingsKey(
           rhythmOf(base?.frequency, today),
@@ -411,6 +417,7 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
       // `undefined` explicite pour effacer la valeur en édition (Dexie retire la clé).
       category: sanitizeText(category, CATEGORY_MAX_LENGTH) || undefined,
       reminderTime: reminderTime || undefined,
+      moment: moment === 'any' ? undefined : moment,
       endDate: endDate || undefined,
     });
   }
@@ -427,11 +434,11 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
 
   return (
     <div>
-      <BackHeader title={habit ? 'Modifier l’habitude' : 'Nouvelle habitude'} parent="Aujourd’hui" onBack={onCancel} />
+      <BackHeader title={habit ? "Modifier l'habitude" : 'Nouvelle habitude'} parent={parent ?? (privateSpace ? 'Espace privé' : "Aujourd'hui")} onBack={onCancel} />
 
       <div className={`${pageWidth} pb-6 pt-2 md:pt-8`}>
         <div
-          className="mx-auto flex max-w-2xl flex-col gap-5"
+          className="mx-auto flex max-w-[640px] flex-col gap-5"
           onKeyDown={onEnterInField(() => void handleSubmit())}
         >
           <Field label={habit ? 'Nom' : 'Que veux-tu faire ?'} htmlFor="habit-nom" error={form.error('habit-nom')}>
@@ -711,6 +718,13 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                 )}
               </Setting>
 
+              <Setting label="Moment de la journée" value={MOMENT_LABELS[moment]} {...section('moment')}>
+                <select aria-label="Moment de la journée" value={moment} onChange={e => set({ moment: e.target.value as Moment })} className={inputClass}>
+                  {Object.entries(MOMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                <p className="mt-2 text-sm text-muted">Organise ta liste, sans déclencher de rappel.</p>
+              </Setting>
+
               <Setting
                 label="Rappel"
                 value={reminderTime || 'Aucun'}
@@ -839,17 +853,9 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
       />
 
       {confirmDelete && habit && onDelete && (
-        <ConfirmDialog
-          title={`Supprimer « ${habit.name} » ?`}
-          message="L’habitude disparaît définitivement de l’application. Ses check-ins et ses badges sont conservés : ils resteront dans tes statistiques passées et tes sauvegardes, mais ne seront plus rattachés à une habitude."
-          confirmLabel="Supprimer"
-          destructive
-          onConfirm={() => {
-            setConfirmDelete(false);
-            void onDelete();
-          }}
-          onCancel={() => setConfirmDelete(false)}
-        />
+        <DeleteHabitDialog habit={habit} privateSpace={!!privateSpace}
+          onConfirm={async () => {await onDelete();setConfirmDelete(false);}}
+          onCancel={() => setConfirmDelete(false)}/>
       )}
     </div>
   );

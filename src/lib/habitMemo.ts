@@ -26,7 +26,7 @@ export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string)
   // `| 0` en tronquait les décimales, et 1 L se confondait avec 1,5 L.
   let empreinte = 0;
   for (const log of logs) {
-    const t = `${log.date}:${log.value ?? ''}:${log.target ?? ''};`;
+    const t = `${log.date}:${log.value ?? ''}:${log.target ?? ''}:${log.legacyComplete ?? ''};`;
     for (let i = 0; i < t.length; i++) empreinte = (empreinte * 31 + t.charCodeAt(i)) | 0;
   }
 
@@ -44,5 +44,9 @@ export function habitSignature(habit: Habit, logs: HabitLog[], todayKey: string)
     JSON.stringify(habit.pauses ?? null),
     habit.endDate ?? '',
     JSON.stringify(habit.tracking ?? null),
+    JSON.stringify(habit.trackingVersions ?? null),
+    habit.archived,
+    habit.archivedFrom ?? '',
+    JSON.stringify(habit.archivePeriods ?? null),
   ].join('|');
 }

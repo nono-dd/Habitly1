@@ -41,6 +41,16 @@ function build() {
 }
 
 describe('buildBackup / parseBackup', () => {
+  it('refuse les doublons et les références sans parent, sans jeter de données', () => {
+    const base = build();
+    for (const invalid of [
+      {...base, habits:[habit,habit]},
+      {...base, habitLogs:[{...log,habitId:'missing'}]},
+      {...base, goals:[{...goal,tracking:{type:'QUALITATIVE',habitId:'missing'}}]},
+      {...base, measurements:[{...measurement,goalId:'missing'}]},
+      {...base, earnedBadges:[{...badge,habitId:'missing'}]},
+    ]) expect(parseBackup(invalid).ok).toBe(false);
+  });
   it('aller-retour : un backup construit se reparse à l’identique', () => {
     const result = parseBackup(JSON.parse(JSON.stringify(build())));
     expect(result.ok).toBe(true);

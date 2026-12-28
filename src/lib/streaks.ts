@@ -1,4 +1,6 @@
-import { startOfDay, startOfMonth, startOfWeek, addDays, addMonths, parseISO } from 'date-fns';
+import { evaluateQuota } from './quotaEvaluation.ts';
+import { archivedOn, knownTracking } from './versions.ts';
+import { startOfDay, startOfMonth, startOfWeek, addDays, parseISO } from 'date-fns';
 import type { Frequency, Habit, HabitLog } from '../db/types.ts';
 import { isHabitDueOn, dayKey, nextDueDate, quotaOf, type Quota } from './frequency.ts';
 import { pauseOn } from './pauses.ts';
@@ -39,7 +41,7 @@ export function nextTime(date: Date, habit: Habit): Date | null {
 
 /** Ce jour fait-il partie du rythme de l'habitude, en pause ou non ? */
 export function isScheduledDay(date: Date, habit: Habit): boolean {
-  return isHabitDueOn(frequencyOn(date, habit), date) && !isOver(date, habit);
+  return isHabitDueOn(frequencyOn(date, habit), date) && !isOver(date, habit) && !archivedOn(habit, dayKey(date));
 }
 
 /** `dayKey` coûte cher à l'échelle d'un historique : on ne le calcule que s'il y a
@@ -56,109 +58,80 @@ export function isOpenDay(date: Date, habit: Habit): boolean {
 
 type LogsByDate = ReadonlyMap<string, HabitLog>;
 
+type Entries = ReadonlyMap<string, HabitLog> | undefined;
+export function historicalResult(h: Habit, entry: HabitLog | undefined): boolean | null {
+  if (!entry) return false;
+  if (entry.target === undefined && entry.legacyComplete !== undefined) return null;
+  if (
+    entry.target === undefined &&
+    entry.value !== undefined &&
+    entry.value > 0 &&
+    !knownTracking(h, entry.date)
+  )
+    return null;
+  return isDayComplete(h, entry);
+}
+export function quotaFor(
+  h: Habit,
+  entries: Entries,
+  date: Date,
+  today: Date,
+  first = firstCountedDay(h, entries?.values()),
+) {
+  const q = quotaOf(frequencyOn(date, h));
+  if (!q) return null;
+  return evaluateQuota(q, date, today, (key) => {
+    const d = parseISO(key),
+      f = quotaOf(frequencyOn(d, h));
+    const eligible =
+      h.archived && !h.archivedFrom ? null : key < first || archivedOn(h, key)
+        ? false
+        : f?.period !== q.period || f.times !== q.times
+          ? null
+          : isOpenDay(d, h);
+    return { eligible, complete: historicalResult(h, entries?.get(key)) };
+  });
+}
+
+
 const startOf = (date: Date, period: Quota['period']) =>
   period === 'week' ? startOfWeek(date, { weekStartsOn: 1 }) : startOfMonth(date);
 
-/** La semaine ou le mois de `date` : ses bornes, ses jours complets dans l'ordre, et
- *  si une pause ou la fin de l'habitude l'entame. */
-function readPeriod(habit: Habit, byDate: LogsByDate | undefined, date: Date, period: Quota['period']) {
-  const first = startOf(date, period);
-  const next = period === 'week' ? addDays(first, 7) : addMonths(first, 1);
-  const days: Date[] = [];
-  for (let d = first; d < next; d = addDays(d, 1)) days.push(d);
-  return {
-    period,
-    start: first.getTime(),
-    end: next.getTime(),
-    startKey: dayKey(first),
-    complete: days.map((d) => isDayComplete(habit, byDate?.get(dayKey(d)))),
-    cut: days.some((d) => isPaused(d, habit) || isOver(d, habit)),
-  };
-}
-
-const count = (days: boolean[]) => days.filter(Boolean).length;
-
-/** Où en est la semaine ou le mois de `date`, pour une habitude « N fois par… » ;
- *  `null` pour les autres. `done` peut dépasser `times`. */
+/** Period progress uses the same adjusted quota as regularity. */
 export function periodCount(
   habit: Habit,
   byDate: LogsByDate | undefined,
   date: Date,
-): { done: number; times: number; period: Quota['period'] } | null {
+  asOf: Date = date,
+): { done: number; times: number | null; period: Quota['period'] } | null {
   const quota = quotaOf(frequencyOn(date, habit));
   if (!quota) return null;
-  return { ...quota, done: count(readPeriod(habit, byDate, date, quota.period).complete) };
+  const result = quotaFor(habit, byDate, date, asOf)!;
+  return { period: quota.period, done: result.eligibleCompleted, times: result.adjustedQuota };
 }
 
-/** « 2 / 3 cette semaine », « 1 / 2 ce mois-ci » ; `null` si l'habitude a des jours
- *  prévus, ou si elle est en pause ce jour-là. */
 export function describePeriod(
   habit: Habit,
   byDate: LogsByDate | undefined,
   date: Date,
   today: Date,
 ): string | null {
-  const count = periodCount(habit, byDate, date);
+  const count = periodCount(habit, byDate, date, date < today ? date : today);
   if (!count || isPaused(date, habit) || isOver(date, habit)) return null;
   const { done, times, period } = count;
+  if (times === null) return 'Quota non reconstructible';
+  if (times === 0) return 'Période neutralisée';
   const current = dayKey(startOf(date, period)) === dayKey(startOf(today, period));
   return `${done} / ${times} ${
     period === 'week' ? `cette semaine${current ? '' : '-là'}` : `ce mois-${current ? 'ci' : 'là'}`
   }`;
 }
 
-/**
- * Quels jours sont « attendus » pour cette habitude ? Rend le test à appliquer à
- * chaque jour, jugé avec la fréquence en vigueur ce jour-là.
- *
- * « N fois par semaine » n'a pas de jour prévu d'avance (« N fois par mois » suit les
- * mêmes règles, sur le mois). Un jour y est attendu :
- *   - s'il est fait, tant que les N séances ne sont pas atteintes ;
- *   - ou s'il a laissé passer la dernière chance : il ne restait plus assez de
- *     jours jusqu'au dimanche pour s'en passer.
- * Une semaine entière compte donc exactement N jours attendus, et ceux qui
- * manquent tombent le jour où ils sont devenus irrattrapables. Séries, gels,
- * taux et badges n'ont rien d'autre à savoir de ce rythme.
- *
- * Une semaine prise en route (création, changement de rythme) ne réclame rien :
- * demander 3 séances à une habitude née le samedi serait la condamner d'office.
- *
- * Un jour en pause (cf. lib/pauses) n'est jamais attendu, sauf s'il est fait quand
- * même : une séance tenue compte toujours. Une semaine « N fois » touchée par une
- * pause ne réclame rien non plus : ses manques tombant en fin de semaine, les
- * compter sur les jours restants ferait surgir après coup un oubli AVANT la pause.
- * La date de fin se lit comme une pause qui ne finit pas.
- *
- * `byDate` doit contenir tous les logs de l'habitude sur la période jugée.
- */
+/** Fixed-day expectations only. Flexible quotas are accounted for by period. */
 export function expectedDays(habit: Habit, byDate: LogsByDate | undefined): (date: Date) => boolean {
-  /** Dernière période lue : les jours se suivent, la relire à chacun triplait le
-   *  coût du scan (mesuré sur 1 200 jours). */
-  let read: ReturnType<typeof readPeriod> | undefined;
-  let first: string | undefined;
-
-  return (date) => {
-    const { frequency, since } = frequencyInForce(date, habit);
-    const quota = quotaOf(frequency);
-    if (!quota) {
-      if (!isHabitDueOn(frequency, date)) return false;
-      return (!isPaused(date, habit) && !isOver(date, habit)) || isDayComplete(habit, byDate?.get(dayKey(date)));
-    }
-
-    const time = date.getTime();
-    if (!read || read.period !== quota.period || time < read.start || time >= read.end) {
-      read = readPeriod(habit, byDate, date, quota.period);
-    }
-
-    const index = quota.period === 'week' ? (date.getDay() + 6) % 7 : date.getDate() - 1;
-    const before = count(read.complete.slice(0, index));
-    if (before >= quota.times) return false; // période déjà tenue : le reste est du bonus
-    if (read.complete[index]) return true;
-    if (read.cut) return false;
-    first ??= firstCountedDay(habit, byDate?.values());
-    if ((since ?? first) > read.startKey) return false;
-    return quota.times - before > read.complete.length - 1 - index;
-  };
+  const first = firstCountedDay(habit, byDate?.values());
+  return (date) => dayKey(date) >= first && !(habit.archived && !habit.archivedFrom) &&
+    !quotaOf(frequencyOn(date, habit)) && isOpenDay(date, habit);
 }
 
 /**
@@ -177,9 +150,6 @@ export function firstCountedDay(habit: Habit, logs?: Iterable<HabitLog>): string
 }
 
 /** Plus ancienne date de log (les `date` sont des clés ISO triables lexicalement). */
-function earliestLogDate(logs: HabitLog[]): string {
-  return logs.reduce((min, l) => (l.date < min ? l.date : min), logs[0]!.date);
-}
 
 /* ── Gel de série ──
  * Un « gel » est gagné chaque fois que la série consécutive atteint un multiple
@@ -229,24 +199,45 @@ export function scanStreaks(habit: Habit, logs: HabitLog[], asOf: Date = new Dat
   let freezes = 0;
   const frozenDays: string[] = [];
   const isExpected = expectedDays(habit, logged);
-  let d = startOfDay(parseISO(earliestLogDate(logs)));
+  const first = firstCountedDay(habit, logs);
+  let quotaPeriod: ReturnType<typeof quotaFor> = null;
+  let quotaConfig = '';
+  let credited = 0;
+  const quotaMisses: string[] = [];
+  function complete() {
+    current++;
+    best = Math.max(best,current);
+    if(current % FREEZE_EARN_EVERY === 0 && freezes < FREEZE_BANK_CAP) freezes++;
+  }
+  function miss(key: string) {
+    if(freezes > 0) { freezes--; frozenDays.push(key); }
+    else current = 0;
+  }
+  let d = startOfDay(parseISO(first));
 
   while (d.getTime() <= refTime) {
-    if (isExpected(d)) {
-      if (isDayComplete(habit, logged.get(dayKey(d)))) {
-        current++;
-        if (current > best) best = current;
-        if (current % FREEZE_EARN_EVERY === 0 && freezes < FREEZE_BANK_CAP) freezes++;
-      } else if (d.getTime() < refTime) {
-        // jour attendu incomplet dans le passé : un gel le sauve, sinon la série casse
-        if (freezes > 0) {
-          freezes--;
-          frozenDays.push(dayKey(d));
-        } else {
-          current = 0;
-        }
+    const key = dayKey(d);
+    const quota = quotaOf(frequencyOn(d,habit));
+    if(quota) {
+      const config = quota.period + ':' + quota.times;
+      if(!quotaPeriod || config !== quotaConfig || key < quotaPeriod.start || key >= quotaPeriod.endExclusive) {
+        quotaConfig = config;
+        quotaPeriod = quotaFor(habit, logged, d, asOf, first);
+        credited = 0; quotaMisses.length = 0;
       }
-      // sinon (jour de référence incomplet) : grâce, sans casser ni consommer
+      if(quotaPeriod?.adjustedQuota != null && key >= first && isOpenDay(d,habit)) {
+        if(historicalResult(habit,logged.get(key)) === true) {
+          if(credited < quotaPeriod.adjustedQuota) { complete(); credited++; }
+        } else quotaMisses.push(key);
+      }
+      if(quotaPeriod?.closed && dayKey(addDays(d,1)) === quotaPeriod.endExclusive && quotaPeriod.adjustedQuota != null) {
+        const deficit = quotaPeriod.adjustedQuota - credited;
+        for(const marker of quotaMisses.slice(Math.max(0,quotaMisses.length-deficit))) miss(marker);
+      }
+    } else if(isExpected(d)) {
+      const verdict = historicalResult(habit, logged.get(key));
+      if(verdict === true) complete();
+      else if(verdict === false && d.getTime() < refTime) miss(key);
     }
     d = addDays(d, 1);
   }
@@ -283,10 +274,17 @@ export function missedExpectedDaysBeforeLastLog(habit: Habit, logs: HabitLog[]):
   const prev = startOfDay(parseISO(sorted[sorted.length - 2]!.date));
   const last = startOfDay(parseISO(sorted[sorted.length - 1]!.date)).getTime();
 
-  const isExpected = expectedDays(habit, logsByDate(logs));
+  const entries = logsByDate(logs);
+  const isExpected = expectedDays(habit, entries);
   let missed = 0;
   for (let d = addDays(prev, 1); d.getTime() < last; d = addDays(d, 1)) {
     if (isExpected(d)) missed++;
+    const quota = quotaOf(frequencyOn(d, habit));
+    if (quota && dayKey(d) === dayKey(startOf(d, quota.period))) {
+      const r = quotaFor(habit, entries, d, new Date(last));
+      if (r?.closed && r.endExclusive <= dayKey(new Date(last)) && r.adjustedQuota !== null)
+        missed += r.adjustedQuota - (r.credited ?? 0);
+    }
   }
   return missed;
 }
@@ -294,7 +292,7 @@ export function missedExpectedDaysBeforeLastLog(habit: Habit, logs: HabitLog[]):
 /** Nombre de jours « complets » (cf. `isDayComplete`) — pas juste le nombre de
  *  lignes de log, pour rester cohérent avec le streak sur les habitudes QUANTITY. */
 export function countCompleteDays(habit: Habit, logs: HabitLog[]): number {
-  return logs.filter((l) => isDayComplete(habit, l)).length;
+  return logs.filter((l) => historicalResult(habit, l) === true).length;
 }
 
 /** Compte-t-on des fois plutôt que des jours ? Oui dès que les jours tenus ne sont pas
@@ -332,9 +330,24 @@ export function recentRecord(habit: Habit, logs: HabitLog[], asOf: Date = new Da
 
   let done = 0;
   let expected = 0;
+  const visited = new Set<string>();
   for (let d = today; expected < RECORD_WINDOW && dayKey(d) >= first; d = addDays(d, -1)) {
+    const quota = quotaOf(frequencyOn(d, habit));
+    if (quota) {
+      const r = quotaFor(habit, byDate, d, today, first);
+      if (r && visited.has(r.start + quota.period)) continue;
+      if (r) visited.add(r.start + quota.period);
+      if (r?.closed && r.adjustedQuota !== null) {
+        // Do not split an evaluated period across an arbitrary 14-credit boundary.
+        if (expected + r.adjustedQuota > RECORD_WINDOW && expected >= 3) break;
+        expected += r.adjustedQuota;
+        done += r.credited ?? 0;
+      }
+      continue;
+    }
     if (!isExpected(d)) continue;
-    const complete = isDayComplete(habit, byDate.get(dayKey(d)));
+    const complete = historicalResult(habit, byDate.get(dayKey(d)));
+    if (complete === null) continue;
     if (!complete && d.getTime() === today.getTime()) continue;
     expected++;
     if (complete) done++;
@@ -370,7 +383,7 @@ export function getHabitStats(habit: Habit, logs: HabitLog[], asOf: Date = new D
   return {
     current: scan.current,
     best: scan.best,
-    total: countCompleteDays(habit, logs),
+    total: countCompleteDays(habit, logs.filter(log => log.date <= dayKey(asOf))),
     freezes: scan.freezes,
     frozenDays: scan.frozenDays,
   };

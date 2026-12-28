@@ -9,6 +9,7 @@ import {
   expectedDays,
   describePeriod,
   periodCount,
+  quotaFor,
   FREEZE_BANK_CAP,
   recentRecord,
   describeRecord,
@@ -36,21 +37,22 @@ const log = (date: string, value?: number): HabitLog => ({
   habitId: 'h',
   date,
   createdAt: `${date}T08:00:00.000Z`,
-  ...(value !== undefined ? { value } : {}),
+  ...(value !== undefined ? { value, target: 2 } : {}),
 });
 
 describe('« 2 fois par mois »', () => {
   const twice: Habit = { ...daily, frequency: { type: 'TIMES_PER_MONTH', times: 2 } };
   const day = (key: string) => new Date(`${key}T00:00`);
 
-  it('compte exactement 2 jours attendus par mois, les manqués tombant à la fin', () => {
+  it('un quota mensuel ne cree aucun jour fixe attendu', () => {
     const isExpected = expectedDays(twice, logsByDate([log('2026-02-03')]));
     const wanted: string[] = [];
     for (let d = 1; d <= 28; d++) {
       const key = `2026-02-${String(d).padStart(2, '0')}`;
       if (isExpected(day(key))) wanted.push(key);
     }
-    expect(wanted).toEqual(['2026-02-03', '2026-02-28']);
+    expect(wanted).toEqual([]);
+    expect(quotaFor(twice, logsByDate([log('2026-02-03')]), day('2026-02-28'), day('2026-03-01'))).toMatchObject({ adjustedQuota: 2, credited: 1 });
   });
 
   it('la série traverse les mois, et ne casse qu’une fois le mois perdu', () => {
@@ -64,7 +66,8 @@ describe('« 2 fois par mois »', () => {
   it('un mois pris en route, ou touché par une pause, ne réclame rien', () => {
     const born: Habit = { ...twice, createdAt: '2026-06-10T10:00:00' };
     expect(expectedDays(born, new Map())(day('2026-06-30'))).toBe(false);
-    expect(expectedDays(born, new Map())(day('2026-07-31'))).toBe(true);
+    expect(expectedDays(born, new Map())(day('2026-07-31'))).toBe(false);
+    expect(quotaFor(born, new Map(), day('2026-06-30'), day('2026-07-01'))?.adjustedQuota).toBe(1);
     const paused: Habit = { ...twice, pauses: [{ from: '2026-03-04', until: '2026-03-05' }] };
     expect(expectedDays(paused, new Map())(day('2026-03-31'))).toBe(false);
   });
@@ -296,22 +299,30 @@ describe('« 3 fois par semaine »', () => {
     expect(streakAt(thrice, june(1, 2, 3, 12, 13, 14, 15, 18, 20), 21)).toBe(9);
   });
 
-  it('attend exactement 3 jours par semaine, quel que soit ce qui est fait', () => {
-    expect(expectedIn(thrice, june(9, 10, 13), 8)).toEqual([9, 10, 13]);
-    expect(expectedIn(thrice, june(8), 8)).toEqual([8, 13, 14]); // manques en fin de semaine
-    expect(expectedIn(thrice, june(13, 14), 8)).toEqual([12, 13, 14]);
-    expect(expectedIn(thrice, [], 8)).toEqual([12, 13, 14]);
+  it('aucun jour fixe attendu pour un quota hebdomadaire', () => {
+    expect(expectedIn(thrice, june(9, 10, 13), 8)).toEqual([]);
+    expect(expectedIn(thrice, june(8), 8)).toEqual([]); // manques en fin de semaine
+    expect(expectedIn(thrice, june(13, 14), 8)).toEqual([]);
+    expect(expectedIn(thrice, [], 8)).toEqual([]);
   });
 
   it('une quatrième séance est un bonus : ni attendue, ni comptée dans la série', () => {
-    expect(expectedIn(thrice, june(8, 9, 10, 11), 8)).toEqual([8, 9, 10]);
+    expect(expectedIn(thrice, june(8, 9, 10, 11), 8)).toEqual([]);
     expect(streakAt(thrice, june(8, 9, 10, 11), 14)).toBe(3);
   });
 
-  it('ne casse qu’au jour où la semaine devient impossible à tenir', () => {
+  it('ne casse qu’après la clôture de la semaine', () => {
     const logs = june(1, 2, 3, 8); // semaine du 8 : une seule séance
     expect(streakAt(thrice, logs, 13)).toBe(4); // samedi : samedi et dimanche suffisent encore
-    expect(streakAt(thrice, logs, 14)).toBe(0); // samedi raté : trop tard
+    expect(streakAt(thrice, logs, 14)).toBe(4); // aucun échec avant clôture
+    expect(streakAt(thrice, logs, 15)).toBe(0);
+  });
+
+  it('un quota interrompu perd un seul gel à la clôture, et les jours bonus ne rapportent rien', () => {
+    const paused = {...thrice, pauses: [{from: '2026-06-17', until: '2026-06-19'}]};
+    const logs = june(1,2,3,4,8,9,10,15);
+    expect(scanStreaks(paused,logs,at(21))).toMatchObject({current:7,freezes:1});
+    expect(scanStreaks(paused,logs,at(22))).toMatchObject({current:7,freezes:0});
   });
 
   it('un gel sauve une séance manquée', () => {
@@ -327,8 +338,9 @@ describe('« 3 fois par semaine »', () => {
 
   it('la semaine de création, prise en route, ne réclame rien ; la suivante si', () => {
     const born = { ...thrice, createdAt: new Date(2026, 5, 11, 9).toISOString() }; // un jeudi
-    expect(expectedIn(born, june(13), 8)).toEqual([13]);
-    expect(expectedIn(born, june(13), 15)).toEqual([19, 20, 21]);
+    expect(expectedIn(born, june(13), 8)).toEqual([]);
+    expect(quotaFor(born, logsByDate(june(13)), at(13), at(15))).toMatchObject({ adjustedQuota: 2, credited: 1 });
+    expect(expectedIn(born, june(13), 15)).toEqual([]);
   });
 
   it('changer de rythme en route garde la série et ne réclame rien cette semaine-là', () => {
@@ -338,15 +350,16 @@ describe('« 3 fois par semaine »', () => {
     };
     const logs = june(1, 2, 3, 4, 5, 6, 7, 8, 9);
     expect(streakAt(changed, logs, 14)).toBe(9);
-    expect(scanStreaks(changed, logs, at(20))).toMatchObject({ current: 9, freezes: 0 }); // le 19 est gelé
+    expect(scanStreaks(changed, logs, at(20))).toMatchObject({ current: 9, freezes: 1 }); // période ouverte
+    expect(scanStreaks(changed, logs, at(22))).toMatchObject({ current: 0, freezes: 0 });
   });
 
-  it('une pause ne fait surgir aucun manque, ni après ni avant elle dans la semaine', () => {
+  it('une pause ajuste le quota, les déficits ne comptent qu’à la clôture', () => {
     const paused: Habit = { ...thrice, pauses: [{ from: '2026-06-10', until: '2026-06-18' }] };
     const logs = june(1, 2, 3, 22, 23, 24); // rien les 8 et 9 : la semaine restait tenable
     expect(expectedIn(paused, logs, 8)).toEqual([]);
     expect(expectedIn(paused, logs, 15)).toEqual([]);
-    expect(streakAt(paused, logs, 24)).toBe(6);
+    expect(streakAt(paused, logs, 24)).toBe(3);
     expect(streakAt(thrice, logs, 24)).toBe(3);
     expect(describePeriod(paused, logsByDate(logs), at(10), at(24))).toBeNull();
   });
@@ -354,7 +367,7 @@ describe('« 3 fois par semaine »', () => {
   it('compte la semaine, quantités incomplètes exclues', () => {
     const drink: Habit = { ...water, frequency: { type: 'TIMES_PER_WEEK', times: 3 } };
     const logs = [log('2026-06-08', 2), log('2026-06-09', 1), log('2026-06-14', 3), log('2026-06-15', 2)];
-    expect(periodCount(drink, logsByDate(logs), at(10))).toEqual({ done: 2, times: 3, period: 'week' });
+    expect(periodCount(drink, logsByDate(logs), at(10))).toEqual({ done: 1, times: 3, period: 'week' });
     expect(periodCount(daily, logsByDate(logs), at(10))).toBeNull();
   });
 
@@ -388,9 +401,9 @@ describe('jours passés et pauses', () => {
     expect(scan(skipped, logs, 23)).toMatchObject({ current: 8, freezes: 1, frozenDays: [] });
   });
 
-  it('une séance faite pendant la pause compte quand même', () => {
+  it('une seance pendant la pause reste une activite hors serie', () => {
     const paused: Habit = { ...daily, pauses: [{ from: '2026-06-20' }] };
-    expect(scan(paused, june(18, 19, 25)).current).toBe(3);
+    expect(scan(paused, june(18, 19, 25)).current).toBe(2);
   });
 
   it('au jour de la reprise, les manques recomptent', () => {

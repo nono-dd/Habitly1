@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { LaunchIntro } from './components/LaunchIntro.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { requestPersistentStorage } from './hooks/useStorageHealth.ts';
 import './index.css';
@@ -18,7 +19,9 @@ if (import.meta.env.MODE === 'demo') await (await import('./dev/demo.ts')).fillD
 createRoot(rootEl).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <LaunchIntro>
+        <App />
+      </LaunchIntro>
     </ErrorBoundary>
   </StrictMode>,
 );

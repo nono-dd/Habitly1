@@ -25,21 +25,21 @@ import {
   setNote,
   toggleChecklistItem,
 } from '../../hooks/useHabitLogs.ts';
-import { useProfile } from '../../hooks/useProfile.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { getLastBackupAt, getFirstSeenAt } from '../../hooks/useBackup.ts';
 import { needsBackupReminder } from '../../lib/backupReminder.ts';
 import {
   describeEnd,
   describeFrequency,
-  greeting,
   dayKey,
   WEEKDAY_INITIALS,
 } from '../../lib/frequency.ts';
 import type { Weekday } from '../../db/types.ts';
+import { trackingOn } from '../../lib/versions.ts';
 import {
   describePeriod,
   expectedDays,
+  historicalResult,
   firstCountedDay,
   isScheduledDay,
   nextTime,
@@ -75,7 +75,7 @@ import {
   formatProgress,
   trackingOf,
   logsByDate,
-  progressPct,
+  targetOf,
   plural,
   formatPct,
 } from '../../lib/tracking.ts';
@@ -105,7 +105,7 @@ import { HabitTableHead, HabitTableRow, TABLE_DAYS } from './HabitTable.tsx';
 import { DayCard, OngoingChallenges } from './HomeAside.tsx';
 import type { HabitMeta, WeekDayCell, WeekStripDay } from './homeTypes.ts';
 import { Skeleton } from '../ui/Skeleton.tsx';
-import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { DeleteHabitDialog } from '../habits/DeleteHabitDialog.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
 import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 
@@ -116,6 +116,7 @@ type Variant = 'compact' | 'detailed';
 const MINI_WEEKS = 26;
 
 interface HomeScreenProps {
+  onBack?: () => void;
   /** `logs` : son historique, déjà lu ici. */
   onOpenHabit: (habit: Habit, logs: HabitLog[]) => void;
   onOpenSettings: () => void;
@@ -133,7 +134,7 @@ interface HomeScreenProps {
  * Écran « Aujourd'hui » : check-in en un tap. La semaine en haut est aussi une
  * navigation — toucher un jour l'affiche, pour le consulter ou corriger un oubli.
  */
-export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart = 0, onOpenYear }: HomeScreenProps) {
+export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, freshStart = 0, onOpenYear }: HomeScreenProps) {
   const today = useToday();
   const todayKey = dayKey(today);
 
@@ -156,7 +157,6 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
   }
   /** Saisie rapide ouverte : habitude + jour visé (aujourd'hui ou rétroactif). */
   const [sheet, setSheet] = useState<{ habit: Habit; date: Date } | null>(null);
-  const [profile] = useProfile();
 
   const habits = useActiveHabits();
 
@@ -212,23 +212,24 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
       }
       const scan = cache.scan;
 
-      const tracking = trackingOf(habit);
       const stateOf = dayStates(habit, byDate, today, scan.frozenDays);
       const week: WeekDayCell[] = [];
       for (let i = shownDays - 1; i >= 0; i--) {
         const d = subDays(today, i);
         const key = dayKey(d);
+        const entry = byDate.get(key);
+        const target = targetOf(trackingOn(habit, key), entry);
         week.push({
           date: d,
           key,
           label: WEEKDAY_INITIALS[d.getDay() as Weekday],
           state: stateOf(d),
-          pct: tracking.type === 'BOOLEAN' ? 0 : progressPct(tracking, byDate.get(key)?.value),
+          pct: stateOf(d) === 'partial' && target > 0 ? Math.min(100, Math.round(100 * (entry?.value ?? 0) / target)) : 0,
           isToday: i === 0,
         });
       }
-      const done = isDayComplete(habit, byDate.get(selectedKey));
-      const count = periodCount(habit, byDate, selected);
+      const done = historicalResult(habit, byDate.get(selectedKey)) === true;
+      const count = periodCount(habit, byDate, selected, selected);
       const pause = done ? undefined : pauseOn(habit, selectedKey);
       m.set(habit.id, {
         done,
@@ -236,7 +237,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
           label: describePause(pause, selectedKey, todayKey),
           ...(selectedKey === todayKey ? { onResume: () => void resumeHabit(habit.id) } : {}),
         },
-        optional: !done && !pause && count !== null && count.done < count.times,
+        optional: !done && !pause && count !== null && count.times !== null && count.done < count.times,
         streak: scan.current,
         record: cache.record,
         weekLabel: describePeriod(habit, byDate, selected, today),
@@ -272,8 +273,8 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
         if (!log && (day.key < first || !isScheduledDay(day.date, habit))) continue;
         day.listed.push(habit.id);
         // Attendue ce jour-là, ou saisie en plus : les deux comptent dans la journée.
-        if (!log && !isExpected(day.date)) continue;
-        day.cells.push({ id: habit.id, color: habit.color, done: isDayComplete(habit, log) });
+        if (!isExpected(day.date) || historicalResult(habit, log) === null) continue;
+        day.cells.push({ id: habit.id, color: habit.color, done: historicalResult(habit, log) === true });
       }
     }
     return days;
@@ -395,6 +396,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
     isToday && doneCount === total && (dueHabits?.some((h) => meta.get(h.id)?.optional) ?? false);
 
   const loading = dueHabits === undefined || logs === undefined;
+  const noFixedExpectations = total === 0 && !onlyOptional;
   const hasHabits = (habits?.length ?? 0) > 0;
   const asTable = wide && hasHabits && variant === 'compact';
 
@@ -469,24 +471,25 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
   return (
     <div>
       <PageHeader
+        {...(onBack ? { onBack } : {})}
         title={
           <>
-            {greeting(today)}
-            {profile?.firstName && <> {profile.firstName}</>}
+            Gérer mes habitudes
           </>
         }
         subtitle={
           // Au téléphone, la phrase passe sous les icônes au lieu de se couper en deux.
-          <span className="block max-md:-mr-[90px]">
+          <span className="block">
             <span className="inline-block first-letter:uppercase">
               {format(selected, 'EEEE d MMMM', { locale: fr })}
             </span>
             {!loading && onlyOptional && <>. {total > 0 ? 'Plus rien' : 'Rien'} d’obligatoire.</>}
             {!loading && total > 0 && !onlyOptional && <>. {daySummary(doneCount, total, isToday)}</>}
+            {!loading && noFixedExpectations && <>. Aucune habitude obligatoire ce jour.</>}
           </span>
         }
       >
-        <div className="-mr-2.5 flex shrink-0 self-start md:mr-0 md:self-center">
+        <div className="flex shrink-0 self-start md:self-center">
           {hasHabits && (
             <IconButton
               icon="grid"
@@ -496,7 +499,7 @@ export function HomeScreen({ onOpenHabit, onOpenSettings, onCreate, freshStart =
               onClick={() => setVariant(variant === 'detailed' ? 'compact' : 'detailed')}
               className={
                 variant === 'detailed'
-                  ? 'bg-ink text-frame'
+                  ? 'bg-action-primary text-on-action-primary'
                   : 'text-muted hover:text-ink md:bg-surface-2 md:text-ink'
               }
             />
@@ -1192,18 +1195,9 @@ function ArchivedSection() {
         ))}
 
       {toDelete && (
-        <ConfirmDialog
-          title={`Supprimer « ${toDelete.name} » ?`}
-          message="L’habitude disparaît définitivement de l’application. Ses check-ins et ses badges sont conservés : ils resteront dans tes statistiques passées et tes sauvegardes, mais ne seront plus rattachés à une habitude."
-          confirmLabel="Supprimer"
-          destructive
-          onConfirm={() => {
-            const id = toDelete.id;
-            setToDelete(null);
-            void deleteHabit(id);
-          }}
-          onCancel={() => setToDelete(null)}
-        />
+        <DeleteHabitDialog habit={toDelete}
+          onConfirm={async()=>{await deleteHabit(toDelete.id);setToDelete(null);}}
+          onCancel={()=>setToDelete(null)}/>
       )}
     </div>
   );

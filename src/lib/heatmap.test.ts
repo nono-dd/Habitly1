@@ -18,7 +18,7 @@ const log = (date: string, value?: number): HabitLog => ({
   habitId: 'h',
   date,
   createdAt: `${date}T08:00:00.000Z`,
-  ...(value !== undefined ? { value } : {}),
+  ...(value !== undefined ? { value, target: 2 } : {}),
 });
 
 /** Reproduit l'alignement « début de grille » de buildYearHeatmap pour pouvoir

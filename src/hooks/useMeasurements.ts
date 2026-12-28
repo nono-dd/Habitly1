@@ -26,13 +26,16 @@ export async function addMeasurement(
   note?: string,
 ): Promise<string> {
   const id = crypto.randomUUID();
-  await db.measurements.add({
+  await db.transaction('rw',[db.goals,db.measurements],async()=>{
+    if(!await db.goals.get(goalId))throw new Error('Objectif supprimé');
+    await db.measurements.add({
     id,
     goalId,
     date: dayKey(date),
     createdAt: new Date().toISOString(),
     value,
     ...(note !== undefined ? { note } : {}),
+  });
   });
   return id;
 }
@@ -60,5 +63,8 @@ export async function deleteMeasurement(id: string): Promise<Measurement | undef
 }
 
 export async function restoreMeasurement(row: Measurement): Promise<void> {
-  await db.measurements.put(row);
+  await db.transaction('rw',[db.goals,db.measurements],async()=>{
+    if(!await db.goals.get(row.goalId))throw new Error('Objectif supprimé');
+    await db.measurements.add(row);
+  });
 }

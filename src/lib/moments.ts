@@ -1,8 +1,8 @@
 import type { Habit } from '../db/types.ts';
 
 /**
- * Moments de la journée (pur), déduits de l'heure du rappel : rien de plus à remplir
- * en créant une habitude. Celles qui n'ont pas d'heure ferment la marche.
+ * Moments de la journée choisis par l'utilisateur ; un rappel ne constitue
+ * pas un choix de moment. Les anciennes habitudes restent sans moment.
  */
 export type Moment = 'morning' | 'afternoon' | 'evening' | 'any';
 
@@ -10,20 +10,17 @@ export const MOMENT_LABELS: Record<Moment, string> = {
   morning: 'Matin',
   afternoon: 'Après-midi',
   evening: 'Soir',
-  any: 'Sans heure',
+  any: 'Sans moment',
 };
 
 const ORDER = Object.keys(MOMENT_LABELS) as Moment[];
 
-export function momentOf({ reminderTime }: Pick<Habit, 'reminderTime'>): Moment {
-  if (!reminderTime) return 'any';
-  // Avant 5 h, la soirée n'est pas finie.
-  if (reminderTime < '05:00' || reminderTime >= '18:00') return 'evening';
-  return reminderTime < '12:00' ? 'morning' : 'afternoon';
+export function momentOf({ moment }: Pick<Habit, 'moment' | 'reminderTime'>): Moment {
+  return moment ?? 'any';
 }
 
 /** Les habitudes par moment, dans l'ordre reçu ; les moments vides n'y sont pas. */
-export function byMoment<T extends Pick<Habit, 'reminderTime'>>(
+export function byMoment<T extends Pick<Habit, 'moment' | 'reminderTime'>>(
   habits: readonly T[],
 ): { moment: Moment; habits: T[] }[] {
   return ORDER.map((moment) => ({ moment, habits: habits.filter((h) => momentOf(h) === moment) })).filter(

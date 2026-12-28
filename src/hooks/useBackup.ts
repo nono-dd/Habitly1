@@ -2,7 +2,8 @@ import { db } from '../db/db.ts';
 import { parseBackup, type BackupFile } from '../lib/backup.ts';
 import type { Profile } from '../lib/profile.ts';
 import { BACKUP_TABLES, readAll } from './backupTables.ts';
-import { saveSnapshot } from './useSnapshots.ts';
+import { saveSnapshot, hasBackupData } from './useSnapshots.ts';
+import { timerState } from '../lib/tracking.ts';
 
 /**
  * Export / import de toutes les données. Seule couche qui lit/écrit `db` pour la
@@ -15,6 +16,7 @@ import { saveSnapshot } from './useSnapshots.ts';
  */
 
 export interface ImportSummary {
+  tasks?: number;
   habits: number;
   habitLogs: number;
   earnedBadges: number;
@@ -75,6 +77,7 @@ function readBackup(text: string): BackupFile {
 }
 
 export interface BackupCounts {
+  tasks?: number;
   habits: number;
   habitLogs: number;
   goals: number;
@@ -86,15 +89,16 @@ export async function previewBackup(
   file: File,
 ): Promise<{ exportedAt: string; incoming: BackupCounts; current: BackupCounts }> {
   const data = readBackup(await file.text());
-  const [habits, habitLogs, goals] = await Promise.all([
+  const [habits, habitLogs, goals, tasks] = await Promise.all([
     db.habits.count(),
     db.habitLogs.count(),
     db.goals.count(),
+    db.tasks.count(),
   ]);
   return {
     exportedAt: data.exportedAt,
-    incoming: { habits: data.habits.length, habitLogs: data.habitLogs.length, goals: data.goals.length },
-    current: { habits, habitLogs, goals },
+    incoming: { ...(data.tasks ? { tasks: data.tasks.length } : {}), habits: data.habits.length, habitLogs: data.habitLogs.length, goals: data.goals.length },
+    current: { habits, habitLogs, goals, ...(data.tasks ? { tasks } : {}) },
   };
 }
 
@@ -124,14 +128,19 @@ async function replaceAll(backup: BackupFile, current: Profile | null): Promise<
 
   await db.transaction(
     'rw',
-    [...BACKUP_TABLES, db.snapshots],
+    [...BACKUP_TABLES, db.snapshots, db.privateHabits],
     async () => {
+      const incoming = habits.filter(h => timerState(h) !== 'idle');
+      if (incoming.some(h => h.archived) || incoming.length + await db.privateHabits.filter(h => timerState(h) !== 'idle').count() > 1) {
+        throw new Error('Des chronomètres ouverts sont incompatibles avec cette restauration. Arrête les sessions avant de réessayer.');
+      }
       const before = await readAll(current);
-      if (before.habits.length > 0 || before.goals.length > 0) {
+      if (hasBackupData(before)) {
         await saveSnapshot('before', before.exportedAt, before);
       }
-      await Promise.all(BACKUP_TABLES.map((table) => table.clear()));
+      await Promise.all(BACKUP_TABLES.filter(table => table !== db.tasks || backup.tasks !== undefined).map((table) => table.clear()));
       await Promise.all([
+        db.tasks.bulkAdd(backup.tasks ?? []),
         db.habits.bulkAdd(habits),
         db.habitLogs.bulkAdd(habitLogs),
         db.earnedBadges.bulkAdd(earnedBadges),
@@ -145,6 +154,7 @@ async function replaceAll(backup: BackupFile, current: Profile | null): Promise<
   );
 
   return {
+    ...(backup.tasks ? { tasks: backup.tasks.length } : {}),
     habits: habits.length,
     habitLogs: habitLogs.length,
     earnedBadges: earnedBadges.length,

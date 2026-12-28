@@ -1,9 +1,13 @@
+import { linkedHabitId } from '../lib/goals.ts';
+import { beginSession } from './timerLock.ts';
+import { knownTracking, reviseTracking } from '../lib/versions.ts';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { Habit, Pause } from '../db/types.ts';
 import { awardForHabit, awardGlobal } from './useBadges.ts';
-import { addQuantityValue, setChecked } from './useHabitLogs.ts';
-import { timerElapsedMs, timerResult, timerState, trackingOf } from '../lib/tracking.ts';
+import { sessionDays, sessionValues } from '../lib/session.ts';
+import { writeQuantity, setChecked } from './useHabitLogs.ts';
+import { isDayComplete, timerElapsedMs, timerState, trackingOf } from '../lib/tracking.ts';
 import { nextFrequencyHistory, pausesAfterResuming, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
 import { sortHabits } from '../lib/habitOrder.ts';
 import { addPause, nextDayKey, removePause } from '../lib/pauses.ts';
@@ -17,11 +21,13 @@ import { addDays } from 'date-fns';
 
 export type HabitDraft = Omit<
   Habit,
+  | 'trackingVersions' | 'archivedFrom' | 'archivePeriods'
   | 'id'
   | 'createdAt'
   | 'archived'
   | 'activeTimerStartedAt'
   | 'timerAccumulatedMs'
+  | 'timerDays'
   | 'frequencyHistory'
   | 'pauses'
 >;
@@ -70,6 +76,7 @@ export async function createHabit(draft: HabitDraft): Promise<string> {
     archived: false,
     activeTimerStartedAt: null,
     ...draft,
+    trackingVersions: [{from: dayKey(new Date()), tracking: draft.tracking}],
   };
   await db.habits.add(habit);
   // Badges « globaux » (multi_habit) réévalués après tout changement d'habitudes.
@@ -96,14 +103,22 @@ export async function updateHabit(
         .where('habitId')
         .equals(id)
         .modify((log) => {
-          const target = targetToFreeze(log, tracking);
+          const known = knownTracking(before,log.date);
+          if (!known && log.target === undefined && log.value !== undefined) {
+            log.legacyComplete ??= isDayComplete(before,log);
+            return;
+          }
+          const target = targetToFreeze(log, known ?? tracking);
           if (target !== undefined) log.target = target;
         });
     }
-    const frequencyHistory = nextFrequencyHistory(before, changes.frequency, new Date());
+    const today = dayKey(new Date());
+    const recorded = await db.habitLogs.where('[habitId+date]').equals([id, today]).count();
+    const frequencyHistory = nextFrequencyHistory(before, changes.frequency, addDays(new Date(), recorded ? 1 : 0));
     const pauses = 'endDate' in changes ? pausesAfterResuming(before, changes.endDate, new Date()) : undefined;
     await db.habits.update(id, {
       ...changes,
+      ...reviseTracking(before, changes.tracking, today, !!recorded),
       ...(frequencyHistory ? { frequencyHistory } : {}),
       ...(pauses ? { pauses } : {}),
     });
@@ -163,41 +178,47 @@ export async function setDay(id: string, date: Date, choice: DayChoice): Promise
 }
 
 export async function archiveHabit(id: string): Promise<void> {
-  await db.habits.update(id, { archived: true });
+  await db.habits.update(id, h => {
+    if (timerState(h) !== 'idle') throw new Error('Arrête ou annule le chronomètre avant d’archiver cette habitude.');
+    if (!h.archived) h.archivedFrom = dayKey(new Date());
+    h.archived = true;
+  });
   await awardGlobal();
 }
 
 export async function unarchiveHabit(id: string): Promise<void> {
-  await db.habits.update(id, { archived: false });
+  await db.habits.update(id, h => {
+    const key = dayKey(new Date());
+    if (h.archivedFrom && h.archivedFrom < key) h.archivePeriods = addPause(h.archivePeriods, h.archivedFrom, key);
+    delete h.archivedFrom;
+    h.archived = false;
+  });
   await awardGlobal();
 }
 
-/**
- * Supprime définitivement une habitude — et ELLE SEULE.
- *
- * Ses check-ins et ses badges restent en base : les `EarnedBadge` sont
- * append-only (cf. CLAUDE.md), et effacer l'historique reviendrait à réécrire le
- * passé — le fil d'activité et les compteurs d'une année changeraient
- * rétroactivement parce qu'on a fait le ménage aujourd'hui.
- *
- * Les données ainsi orphelines sont ignorées partout où elles n'ont plus de sens
- * (le fil saute les logs sans habitude, les défis et badges affichent
- * « Habitude supprimée »), et restent incluses dans les sauvegardes.
- */
+/** Suppression explicite P-04. Les copies historiques restent restaurables. */
 export async function deleteHabit(id: string): Promise<void> {
-  await db.habits.delete(id);
-  await awardGlobal();
+  await db.transaction('rw', [db.habits, db.habitLogs, db.earnedBadges, db.challenges, db.goals], async () => {
+    const goals = await db.goals.filter(g => linkedHabitId(g) === id).toArray();
+    for (const goal of goals) {
+      const tracking = {...goal.tracking};
+      if (tracking.type !== 'MILESTONES') delete tracking.habitId;
+      if (tracking.type === 'QUANTITATIVE') delete tracking.habitUnit;
+      await db.goals.update(goal.id, { tracking, sourceRemoved: true });
+    }
+    await db.habitLogs.where('habitId').equals(id).delete();
+    await db.earnedBadges.where('habitId').equals(id).delete();
+    await db.challenges.where('habitId').equals(id).delete();
+    await db.habits.delete(id);
+  });
 }
+
 
 /** Démarre à zéro le chronomètre d'une habitude `QUANTITY` en mode `timer` :
  *  toute banque d'une session précédente est effacée, sans quoi « Démarrer »
  *  repartirait du temps d'hier. */
 export async function startTimer(habitId: string): Promise<void> {
-  await db.habits.update(habitId, (h) => {
-    h.activeTimerStartedAt = new Date().toISOString();
-    // La clé est RETIRÉE, pas mise à 0 : sa présence signale la pause.
-    delete h.timerAccumulatedMs;
-  });
+  await beginSession(habitId,false,false);
 }
 
 /**
@@ -207,20 +228,19 @@ export async function startTimer(habitId: string): Promise<void> {
  * No-op si rien ne tourne (deux clics rapides sur « Pause »).
  */
 export async function pauseTimer(habitId: string): Promise<void> {
-  const habit = await db.habits.get(habitId);
-  if (!habit?.activeTimerStartedAt) return;
-  await db.habits.update(habitId, {
-    activeTimerStartedAt: null,
-    timerAccumulatedMs: timerElapsedMs(habit, new Date()),
+  await db.habits.update(habitId,h=>{
+    if(!h.activeTimerStartedAt) return;
+    const now=new Date();
+    h.timerDays=sessionDays(h,now);
+    h.timerAccumulatedMs=timerElapsedMs(h,now);
+    h.activeTimerStartedAt=null;
   });
 }
 
 /** Reprend après une pause : un nouveau segment démarre, la banque est
  *  conservée. No-op si le chrono tourne déjà. */
 export async function resumeTimer(habitId: string): Promise<void> {
-  const habit = await db.habits.get(habitId);
-  if (!habit || habit.activeTimerStartedAt) return;
-  await db.habits.update(habitId, { activeTimerStartedAt: new Date().toISOString() });
+  await beginSession(habitId,false,true);
 }
 
 /** Annule le chronomètre sans enregistrer de valeur — y compris en pause, où il
@@ -228,24 +248,20 @@ export async function resumeTimer(habitId: string): Promise<void> {
 export async function cancelTimer(habitId: string): Promise<void> {
   await db.habits.update(habitId, (h) => {
     h.activeTimerStartedAt = null;
+    delete h.timerDays;
     delete h.timerAccumulatedMs;
   });
 }
 
-/**
- * Arrête le chronomètre : convertit le total écoulé (banque des pauses COMPRISE)
- * dans l'unité de l'habitude, plafonné à l'objectif (cf. `timerResult`), l'ajoute
- * (cumul) au total du jour, puis remet le chrono à zéro. Fonctionne aussi bien
- * sur un chrono en marche qu'en pause — on doit pouvoir enregistrer sans avoir à
- * reprendre d'abord. No-op si le chrono n'a jamais démarré.
- */
+/** Journal et arrêt partagent la transaction, même en cas de double appui. */
 export async function stopTimer(habitId: string, note?: string): Promise<void> {
-  const habit = await db.habits.get(habitId);
-  if (!habit || timerState(habit) === 'idle') return;
-  const { value, at } = timerResult(habit, trackingOf(habit), new Date());
-  await db.habits.update(habitId, (h) => {
-    h.activeTimerStartedAt = null;
-    delete h.timerAccumulatedMs;
+  const saved = await db.transaction('rw',[db.habits,db.habitLogs],async()=>{
+    const habit = await db.habits.get(habitId);
+    if (!habit || timerState(habit) === 'idle') return false;
+    const rows = sessionValues(habit,trackingOf(habit),new Date());
+    for (const {at,value} of rows) await writeQuantity(habitId,at,value,note);
+    await cancelTimer(habitId);
+    return rows.length>0;
   });
-  if (value > 0) await addQuantityValue(habitId, at, value, note);
+  if(saved) await awardForHabit(habitId);
 }

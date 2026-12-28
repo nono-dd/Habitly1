@@ -15,7 +15,7 @@ export async function changeGoalStatus(goal: Goal, status: GoalStatus): Promise<
   showNotice({
     // Il suit l'utilisateur sur les autres écrans : il dit de quel objectif il parle.
     message: `${DONE[status]} : ${goal.title}`,
-    action: { label: 'Annuler', run: () => setGoalStatus(goal.id, before) },
+    action: { label: 'Annuler', run: () => before === 'active' ? setGoalStatus(goal.id,before) : setGoalStatus(goal.id, before, { closedOn: goal.closedOn }) },
     seconds: 10,
   });
 }

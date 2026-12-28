@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
 import { announce, dismissLastingNotice, dismissNotice, showNotice, useUndoDelete } from './useNotice.ts';
 import { NoticeBar } from '../components/ui/NoticeBar.tsx';
+import { undoLast } from './useUndo.ts';
 
 const remettre = vi.fn(async (_row: string) => {});
 function Liste() {
@@ -25,6 +26,16 @@ afterEach(() => {
 });
 
 describe('message « Annuler »', () => {
+  it('un message remplacé ou un écran quitté ne laisse pas un raccourci obsolète', () => {
+    const run = vi.fn();
+    showNotice({message:'Ancienne action', action:{label:'Annuler',run}});
+    showNotice({message:'Données remplacées'});
+    expect(undoLast()).toBe(false);
+    showNotice({message:'Autre action', action:{label:'Annuler',run}});
+    dismissLastingNotice();
+    expect(undoLast()).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+  });
   it('remet la ligne supprimée, puis s’efface', async () => {
     render(<><Liste /><NoticeBar /></>);
     await cliquer('supprimer a');

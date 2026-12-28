@@ -15,6 +15,14 @@ import {
 } from '../lib/badges.ts';
 import { announce } from './useNotice.ts';
 
+/** Une récompense secondaire ne doit jamais faire croire qu'une saisie déjà
+ * enregistrée a échoué, notamment un cumul que l'utilisateur pourrait répéter. */
+function badgeFailure(error: unknown): undefined {
+  console.error('Réévaluation des réussites impossible :', error);
+  announce('Données enregistrées. Réussites non actualisées.');
+  return undefined;
+}
+
 /**
  * Persistance & évaluation des badges. Seule couche qui écrit dans `earnedBadges`.
  * L'évaluation lit la base, calcule le contexte via les fonctions pures de
@@ -31,8 +39,9 @@ export function useEarnedBadges(): EarnedBadge[] | undefined {
  * l'insertion d'un HabitLog. Un badge gagné s'annonce, une fois. Renvoie les ids nouvellement débloqués.
  */
 export async function awardForHabit(habitId: string): Promise<string[]> {
+  const result = await db.transaction('rw', [db.habits, db.habitLogs, db.earnedBadges], async () => {
   const habit = await db.habits.get(habitId);
-  if (!habit) return [];
+  if (!habit) return undefined;
   const logs = await db.habitLogs.where('habitId').equals(habitId).toArray();
 
   const ctx: BadgeContext = {
@@ -55,9 +64,11 @@ export async function awardForHabit(habitId: string): Promise<string[]> {
         earnedAt: new Date().toISOString(),
       })),
     );
-    announce(describeNewBadges(newly, habit.name));
   }
-  return newly;
+  return { newly, name: habit.name };
+  }).catch(badgeFailure);
+  if (result?.newly.length) announce(describeNewBadges(result.newly, result.name));
+  return result?.newly ?? [];
 }
 
 /**
@@ -65,6 +76,7 @@ export async function awardForHabit(habitId: string): Promise<string[]> {
  * création / modification / archivage d'habitude.
  */
 export async function awardGlobal(): Promise<string[]> {
+  const awarded = await db.transaction('rw', [db.habits, db.earnedBadges], async () => {
   const activeHabitsCount = await db.habits.filter((h) => !h.archived).count();
   const ctx: BadgeContext = {
     currentStreak: 0,
@@ -85,7 +97,9 @@ export async function awardGlobal(): Promise<string[]> {
         earnedAt: new Date().toISOString(),
       })),
     );
-    announce(describeNewBadges(newly));
   }
   return newly;
+  }).catch(badgeFailure);
+  if (awarded?.length) announce(describeNewBadges(awarded));
+  return awarded ?? [];
 }

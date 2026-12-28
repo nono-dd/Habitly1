@@ -83,6 +83,7 @@ interface Manual {
 type Section = GoalFound['kind'] | 'priority' | 'more';
 
 interface GoalFormProps {
+  parent?: string;
   /** Objectif à éditer ; absent = création. */
   goal?: Goal;
   /** `steps` : intitulés des premières étapes, toujours vide en édition. */
@@ -97,13 +98,13 @@ interface GoalFormProps {
  * création ce champ est une PHRASE (cf. `lib/goalPhrase`) qui remplit l'échéance et
  * le chiffre à atteindre ; en édition, il redevient un simple titre.
  */
-export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps) {
+export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Objectifs' }: GoalFormProps) {
   const [now] = useState(() => new Date());
   const [text, setText] = useState(goal?.title ?? '');
   const [ignored, setIgnored] = useState<string[]>([]);
   const [manual, setManual] = useState<Manual>({});
   const [steps, setSteps] = useState(() => [newStep(), newStep()]);
-  const [habitId, setHabitId] = useState(goal?.tracking.type === 'QUALITATIVE' ? goal.tracking.habitId : '');
+  const [habitId, setHabitId] = useState(goal?.tracking.type === 'QUALITATIVE' ? goal.tracking.habitId ?? '' : '');
   const [feederId, setFeederId] = useState(
     (goal?.tracking.type === 'QUANTITATIVE' && goal.tracking.habitId) || '',
   );
@@ -309,11 +310,11 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel }: GoalFormProps)
 
   return (
     <div>
-      <BackHeader title={goal ? 'Modifier l’objectif' : 'Nouvel objectif'} parent="Objectifs" onBack={onCancel} />
+      <BackHeader title={goal ? "Modifier l'objectif" : 'Nouvel objectif'} parent={parent} onBack={onCancel} />
 
       <div className={`${pageWidth} pb-6 pt-2 md:pt-8`}>
         <div
-          className="mx-auto flex max-w-2xl flex-col gap-5"
+          className="mx-auto flex max-w-[640px] flex-col gap-5"
           onKeyDown={onEnterInField(() => void handleSubmit())}
         >
           <Field

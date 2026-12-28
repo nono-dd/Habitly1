@@ -134,11 +134,11 @@ export function HabitTableRow({
 
 /** L'état du jour (cf. `cellStyle`) ; une quantité entamée remplit la case à mi-hauteur. */
 function DayCell({ habit, day }: { habit: Habit; day: HabitMeta['week'][number] }) {
-  const started = day.state !== 'done' && day.pct > 0;
+  const started = day.state === 'partial' && day.pct > 0;
   return (
     <span
       className="relative flex h-9 w-full max-w-11 items-center justify-center overflow-hidden rounded-inner text-ink outline-2 outline-transparent transition-[outline-color] group-hover:outline-ink"
-      style={started && day.state === 'rest' ? cellStyle(habit, { state: 'missed', level: 0 }) : cellStyle(habit, { state: day.state, level: 4 }, true)}
+      style={started ? cellStyle(habit, { state: 'missed', level: 0 }) : cellStyle(habit, { state: day.state, level: 4 }, true)}
     >
       {started && (
         <span

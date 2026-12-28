@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { Goal, GoalPriority, Habit, Milestone, Measurement } from '../../db/types.ts';
+import type { Goal, GoalPriority, Milestone, Measurement } from '../../db/types.ts';
 import { useActiveGoals, useCompletedOrAbandonedGoals } from '../../hooks/useGoals.ts';
 import { useAllMilestones } from '../../hooks/useMilestones.ts';
 import { useAllMeasurements } from '../../hooks/useMeasurements.ts';
@@ -10,7 +10,7 @@ import { useToday } from '../../hooks/useToday.ts';
 import { goalFacts, goalProgress, daysRemaining, linkedHabitId } from '../../lib/goals.ts';
 import { formatPct, plural } from '../../lib/tracking.ts';
 import { Icon } from '../ui/Icon.tsx';
-import { EmptyState, PageHeader, ProgressBar, clickableCard, pageWidth, primaryButton } from '../ui/kit.tsx';
+import { EmptyState, PageHeader, ProgressBar, clickableCard, pageWidth, createButton } from '../ui/kit.tsx';
 import { Waiting } from '../ui/Waiting.tsx';
 import { onActivateKey } from '../ui/a11y.ts';
 import { ChallengeSection } from './ChallengeSection.tsx';
@@ -65,7 +65,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
     <div>
       <PageHeader title="Objectifs">
         {/* Dès la tablette, la navigation latérale porte cette action. */}
-        <button onClick={onCreate} className={`${primaryButton} !px-4 text-sm md:hidden`}>
+        <button onClick={onCreate} className={`${createButton} !px-4 text-sm md:hidden`}>
           <Icon name="plus" size={18} stroke={2.4} />
           <span>Nouvel objectif</span>
         </button>
@@ -85,7 +85,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
               const habitId = linkedHabitId(goal);
               const linked = habitId ? habitsById.get(habitId) : undefined;
               // Archivée, une habitude n'a plus de régularité à juger ; ses quantités, elles, restent.
-              const habit = goal.tracking.type === 'QUALITATIVE' && linked?.archived ? undefined : linked;
+              const habit = linked;
               const habitLogs = (habitId && logsByHabit.get(habitId)) || [];
               const context = {
                 milestones: milestonesByGoal.get(goal.id) ?? [],
@@ -98,7 +98,6 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
                 <GoalCard
                   key={goal.id}
                   goal={goal}
-                  habit={habit}
                   pct={goalProgress(goal, context)}
                   facts={goalFacts(goal, context)}
                   today={today}
@@ -123,15 +122,12 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
 
 function GoalCard({
   goal,
-  habit,
   pct,
   facts,
   today,
   onOpen,
 }: {
   goal: Goal;
-  /** Habitude liée, s'il y en a une : elle prête sa couleur à la barre. */
-  habit: Habit | undefined;
   pct: number;
   /** Ce que le pourcentage résume (cf. `goalFacts`). */
   facts: string | null;
@@ -146,26 +142,26 @@ function GoalCard({
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={onActivateKey(onOpen)}
-      className={`flex flex-col rounded-card bg-surface p-4 md:min-h-[156px] md:p-5 ${clickableCard}`}
+      className={`flex flex-col rounded-card bg-brand-night p-4 text-white md:min-h-[156px] md:p-5 ${clickableCard}`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-lg font-bold leading-snug text-ink">{goal.title}</h2>
-          <div className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-muted">
+          <h2 className="text-lg font-bold leading-snug text-white">{goal.title}</h2>
+          <div className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-brand-air">
             {goal.category && <span>{goal.category}</span>}
             {/* « Moyenne » est la valeur de départ : la répéter partout ne classe rien. */}
             {goal.priority !== 'medium' && <span>Priorité {PRIORITY_LABEL[goal.priority]}</span>}
           </div>
         </div>
-        <span className="shrink-0 text-3xl font-extrabold leading-none tracking-tighter text-ink">
-          {formatPct(pct)}
+        <span className="shrink-0 text-3xl font-extrabold leading-none tracking-tighter text-white">
+          {goal.tracking.type==='QUALITATIVE'&&!facts?'—':formatPct(pct)}
         </span>
       </div>
       <div className="mt-auto pt-4">
-        <ProgressBar pct={pct} {...(habit ? { color: habit.color } : {})} />
-        <div className="mt-2 flex flex-wrap justify-between gap-x-3 text-sm text-muted">
+        {goal.tracking.type==='QUALITATIVE'&&!facts?<p className="text-sm text-brand-air">Progression non disponible</p>:<ProgressBar pct={pct} />}
+        <div className="mt-2 flex flex-wrap justify-between gap-x-3 text-sm text-brand-air">
           {facts && <span>{facts}</span>}
-          <span className={overdue ? 'font-semibold text-danger' : ''}>
+          <span className={overdue ? 'font-semibold' : ''}>
           {overdue ? `En retard de ${plural(-remaining, 'jour')}` : `${plural(remaining, 'jour')} ${remaining < 2 ? 'restant' : 'restants'}`}
           </span>
         </div>

@@ -28,13 +28,13 @@ test('aucune requête ne sort vers un tiers', async ({ page, baseURL }) => {
   expect(externes, 'requêtes sortantes vers un domaine tiers').toEqual([]);
 });
 
-test('la typographie tient sans réseau', async ({ page, context }) => {
+test('la typographie tient sans réseau', async ({ page, context, baseURL }) => {
   await ouvrir(page);
 
   // Coupe tout ce qui n'est pas déjà chargé, puis recharge : une police restée
   // sur un CDN se verrait immédiatement (repli système).
   await context.route('**', (route) =>
-    route.request().url().startsWith('http://localhost') ? route.continue() : route.abort(),
+    new URL(route.request().url()).origin === new URL(baseURL!).origin ? route.continue() : route.abort(),
   );
   await page.reload();
   await expect(page.getByRole('heading', { name: /Bonjour|Bonsoir/ })).toBeVisible();

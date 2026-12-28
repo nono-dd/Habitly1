@@ -27,7 +27,7 @@ interface BadgeProgress {
 
 /** Écran Réussites (Phase 2) : catalogue de badges avec état débloqué /
  *  verrouillé, date d'obtention, et progression vers les prochains badges. */
-export function BadgesScreen() {
+export function BadgesScreen({ onBack }: { onBack?: () => void }) {
   const earned = useEarnedBadges();
   const habits = useActiveHabits();
   const logs = useAllLogs();
@@ -94,11 +94,12 @@ export function BadgesScreen() {
   return (
     <div>
       <PageHeader
+        {...(onBack ? { onBack } : {})}
         title="Réussites"
         // Pas de « 0 badge » le temps de lire la base.
         subtitle={ready ? `${unlockedCount} badges sur ${BADGE_CATALOG.length} débloqués` : '\u00a0'}
       >
-        <Segmented className="w-full max-w-[420px] md:w-[340px]" options={FILTERS} value={filter} onChange={setFilter} />
+        <Segmented label="Filtrer les réussites" className="w-full max-w-[420px] md:w-[340px]" options={FILTERS} value={filter} onChange={setFilter} />
       </PageHeader>
 
       <div className={`${pageWidth} pb-8`}>

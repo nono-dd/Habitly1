@@ -49,7 +49,7 @@ export function dueReminders(
     if (alreadyNotified.has(reminderKey(habit.id, now))) return false;
     const byDate = logsByDate(logsByHabit.get(habit.id) ?? []);
     const period = periodCount(habit, byDate, now);
-    if (period && period.done >= period.times) return false;
+    if (period && (period.times === null || period.done >= period.times)) return false;
     return !isDayComplete(habit, byDate.get(today));
   });
 }

@@ -13,7 +13,7 @@ import type { Habit, PrivateJournalEntry } from '../../db/types.ts';
 const etat = vi.hoisted(() => ({ entries: [] as unknown[] }));
 const ecrire = vi.hoisted(() => ({
   addJournalEntry: vi.fn(async () => {}),
-  deleteJournalEntry: vi.fn(async (id: string) => ({ id })),
+  deleteJournalEntry: vi.fn(async (_key: CryptoKey, id: string) => ({ id })),
   restoreJournalEntry: vi.fn(async () => {}),
 }));
 
@@ -98,7 +98,7 @@ describe('PrivateJournalView — entrées existantes', () => {
     await act(async () => {
       screen.getByLabelText('Supprimer').click();
     });
-    expect(ecrire.deleteJournalEntry).toHaveBeenCalledWith('e1');
+    expect(ecrire.deleteJournalEntry).toHaveBeenCalledWith(FAKE_KEY, 'e1');
     // Le message ne répète pas le texte d'une note privée.
     expect(screen.getByRole('status').textContent).toBe('Note supprimée.Annuler');
 

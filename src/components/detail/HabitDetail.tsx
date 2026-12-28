@@ -159,10 +159,10 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit, onOpenGo
     <div>
       {/* L'en-tête prend la couleur de l'habitude : on sait où on est avant de lire.
           Au téléphone une carte arrondie, sur grand écran un bandeau bord à bord. */}
-      <div className="rounded-b-sheet pb-6 text-on-color md:rounded-none" style={{ background: habit.color }}>
+      <div className="rounded-b-sheet bg-brand-blue pb-6 text-white md:rounded-none">
         <header className={`${pageWidth} flex items-center justify-between !px-2.5 py-2.5 md:min-h-[72px] md:!pl-5 md:!pr-7 xl:!pr-8 2xl:!pl-7 2xl:!pr-10`}>
           <div className="flex items-center gap-1.5">
-            <IconButton icon="chevronLeft" label="Retour" onClick={onBack} className="text-on-color" />
+            <IconButton icon="chevronLeft" label="Retour" onClick={onBack} className="text-white" />
             <span aria-hidden="true" className="hidden text-base font-medium md:block">{parent}</span>
           </div>
           <IconButton
@@ -170,12 +170,12 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit, onOpenGo
             label="Modifier"
             labelled
             onClick={() => onEdit(habit)}
-            className="text-on-color md:bg-on-color/10 md:hover:bg-on-color/20"
+            className="text-white md:bg-white/10 md:hover:bg-white/20"
           />
         </header>
         <div className={`${pageWidth} md:flex md:items-end md:justify-between md:gap-10`}>
           <div className="flex min-w-0 items-center gap-5">
-            <span className="hidden h-16 w-16 shrink-0 xl:h-20 xl:w-20 items-center justify-center rounded-card bg-on-color md:flex" style={{ color: habit.color }}>
+            <span className="hidden h-16 w-16 shrink-0 xl:h-20 xl:w-20 items-center justify-center rounded-card bg-white text-brand-night md:flex">
               <Icon name={habit.icon} size={38} stroke={1.8} />
             </span>
             <div className="min-w-0">
@@ -222,7 +222,7 @@ export function HabitDetail({ habit: opened, knownLogs, onBack, onEdit, onOpenGo
             className="absolute inset-y-0 left-0 -z-10 transition-[width] duration-300"
             style={{
               width: `${isBoolean ? (doneToday ? 100 : 0) : progressPct(tracking, todayLog?.value)}%`,
-              background: `color-mix(in srgb, ${habit.color} 32%, var(--color-surface))`,
+              background: 'color-mix(in srgb, #2fe38c 32%, var(--color-surface))',
             }}
           />
           <span className="text-ink">
