@@ -4,8 +4,9 @@ import { fr } from 'date-fns/locale';
 import type { ChecklistItem, Goal, GoalPriority, GoalTracking } from '../../db/types.ts';
 import type { GoalDraft } from '../../hooks/useGoals.ts';
 import { useActiveHabits } from '../../hooks/useHabits.ts';
+import { useBackLayer } from '../../hooks/useBackButton.ts';
 import { useFormCheck, type Problems } from '../../hooks/useFormCheck.ts';
-import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { feedFactor } from '../../lib/goals.ts';
 import { parseGoalPhrase, type GoalFound, type GoalPhrase } from '../../lib/goalPhrase.ts';
@@ -32,15 +33,14 @@ import {
   BackHeader,
   Chip,
   Field,
-  FieldError,
   FormActions,
+  RadioList,
   Segmented,
   inputClass,
+  linkButton,
   pageWidth,
-  secondaryButton,
 } from '../ui/kit.tsx';
 import { NumberInput } from '../ui/NumberInput.tsx';
-import { Setting } from '../ui/Setting.tsx';
 import { StepFields } from '../ui/StepFields.tsx';
 
 const PHRASE_MAX_LENGTH = 140;
@@ -79,26 +79,33 @@ interface Manual {
   other?: boolean;
 }
 
-/** Les lignes de réglage ; une seule s'ouvre à la fois. */
-type Section = GoalFound['kind'] | 'priority' | 'more';
+const METHODS = [
+  { value: 'QUANTITATIVE', label: 'Atteindre une valeur', hint: 'Comme 850 points ou 1 000 pages.' },
+  { value: 'MILESTONES', label: 'Accomplir des étapes', hint: 'Une liste à terminer.' },
+  { value: 'QUALITATIVE', label: 'Maintenir une régularité', hint: 'Avec une de tes habitudes.' },
+] as const;
+
+const QUESTION: Record<Mode, string> = {
+  QUANTITATIVE: 'Quelle est ta cible ?',
+  MILESTONES: 'Quelles sont les étapes ?',
+  QUALITATIVE: 'Quelle habitude suivre ?',
+};
 
 interface GoalFormProps {
-  parent?: string;
   /** Objectif à éditer ; absent = création. */
   goal?: Goal;
   /** `steps` : intitulés des premières étapes, toujours vide en édition. */
   onSubmit: (draft: GoalDraft, steps: string[]) => void | Promise<void>;
-  onAbandon?: () => void | Promise<void>;
   onCancel: () => void;
 }
 
 /**
- * Création et édition d'un objectif, sur le modèle de `HabitForm` : un titre suffit,
- * le reste a déjà une valeur, sur une ligne qu'on n'ouvre que pour la changer. En
- * création ce champ est une PHRASE (cf. `lib/goalPhrase`) qui remplit l'échéance et
- * le chiffre à atteindre ; en édition, il redevient un simple titre.
+ * Création et édition d'un objectif. La création tient en deux étapes : le nom et la
+ * méthode, puis ce que la méthode demande. Le nom y est une PHRASE (cf. `lib/goalPhrase`)
+ * qui remplit d'avance l'échéance et le chiffre à atteindre ; en édition, il redevient un
+ * simple nom et tout est sur une page.
  */
-export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Objectifs' }: GoalFormProps) {
+export function GoalForm({ goal, onSubmit, onCancel }: GoalFormProps) {
   const [now] = useState(() => new Date());
   const [text, setText] = useState(goal?.title ?? '');
   const [ignored, setIgnored] = useState<string[]>([]);
@@ -112,7 +119,11 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Object
   const [category, setCategory] = useState(goal?.category ?? '');
   const [startDate, setStartDate] = useState(goal?.startDate ?? dayKey(now));
   const [priority, setPriority] = useState<GoalPriority>(goal?.priority ?? 'medium');
-  const [open, setOpen] = useState<Section | null>(null);
+  /** Création : 1, nom et méthode ; 2, le reste. L'édition montre tout. */
+  const [step, setStep] = useState<1 | 2>(1);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const naming = !goal && step === 1;
+  useBackLayer(() => setStep(1), !goal && step === 2);
   const titleRef = useRef<HTMLInputElement>(null);
 
   const habits = useActiveHabits();
@@ -147,7 +158,6 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Object
   for (const u of [initialUnit, manual.other ? undefined : unit])
     if (u && !units.some((m) => m.unit === u)) units.push({ unit: u });
 
-  const habit = habits?.find((h) => h.id === habitId);
   /** Habitudes qui comptent la même chose : leurs quantités peuvent s'ajouter seules. */
   const feeders = (habits ?? []).filter((h) => feedFactor(h, unit) !== null);
   const feeder = feeders.find((h) => h.id === feederId);
@@ -170,7 +180,7 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Object
   const targetWillFollow = startValue === null && amount?.delta !== undefined && manual.target === undefined;
   const beforeStart = targetDate !== '' && targetDate < startDate;
   const problems: Problems = {
-    'objectif-titre': title.length === 0 && 'Donne un titre à ton objectif.',
+    'objectif-titre': title.length === 0 && 'Donne un nom à ton objectif.',
     'objectif-echeance': !targetDate
       ? 'Choisis une date.'
       : beforeStart &&
@@ -188,17 +198,15 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Object
           isNumber &&
           startValue !== null &&
           startValue === targetValue &&
-          'Tu vises déjà ton point de départ : change l’un des deux.',
+          'La cible est déjà ta valeur de départ : change l’une des deux.',
     'objectif-habitude': mode === 'QUALITATIVE' && !habitId && 'Choisis l’habitude à suivre.',
     'objectif-debut': !startDate && 'Choisis une date de début.',
   };
-  const hasMeasureError = ['objectif-unite', 'objectif-depart', 'objectif-cible', 'objectif-habitude'].some(
-    (id) => problems[id],
-  );
-  const form = useFormCheck(problems, (id) => {
-    if (id !== 'objectif-titre')
-      setOpen(id === 'objectif-echeance' ? 'date' : id === 'objectif-debut' ? 'more' : 'amount');
+  // À la première étape, seul le nom se juge : le reste n'est pas encore à l'écran.
+  const form = useFormCheck(naming ? { 'objectif-titre': problems['objectif-titre']! } : problems, (id) => {
+    if (id === 'objectif-debut') setStartOpen(true);
   });
+  const [startOpen, setStartOpen] = useState(startDate !== dayKey(now));
 
   const set = (change: Partial<Manual>) => setManual((prev) => ({ ...prev, ...change }));
 
@@ -245,7 +253,10 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Object
     titleRef.current?.focus();
   }
 
-  const handleSubmit = () => form.submit(save);
+  const handleSubmit = () => form.submit(naming ? () => setStep(2) : save);
+
+  /** Sans unité connue, on la demande tout de suite. */
+  const pickMethod = (next: Mode) => set({ mode: next, other: next === 'QUANTITATIVE' && unit === '' });
 
   async function save() {
     // Archivée, l'habitude déjà liée n'est plus proposée : la retirer d'office effacerait
@@ -290,229 +301,139 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Object
     { label: '1 an', value: dayKey(addYears(now, 1)) },
   ];
 
-  const measure =
-    mode === 'QUANTITATIVE'
-      ? `De ${formatNumber(startValue ?? 0)} à ${formatNumber(targetValue ?? 0)} ${unit.trim()}${feeder ? `, avec ${feeder.name}` : ''}`
-      : mode === 'QUALITATIVE'
-        ? (habit?.name ?? 'Une habitude')
-        : !goal && filledSteps.length > 0
-          ? `${filledSteps.length} étape${filledSteps.length > 1 ? 's' : ''}`
-          : 'Des étapes';
+  /** Ce que la phrase a réglé, dit sous le nom : on peut rendre les mots au nom. */
+  const understood = phrase.found.filter(isUsed).map((f) => ({
+    // Le chiffre reste de toute façon dans le nom ; seule la date en sort.
+    words: f.kind === 'date' ? f.words : null,
+    key: f.words,
+    text:
+      f.kind === 'date'
+        ? `Échéance : ${format(parseISO(targetDate), 'd MMMM yyyy', { locale: fr })}`
+        : `Cible : ${targetValue === null ? 'à calculer depuis ton départ' : `${formatNumber(targetValue)} ${unit}`}`,
+  }));
 
-  /** Commun à toutes les lignes, comme dans `HabitForm`. */
-  const section = (kind: Section) => ({
-    open: open === kind,
-    onToggle: () => setOpen(open === kind ? null : kind),
-    words: phrase.found.filter((f) => f.kind === kind && isUsed(f)).map((f) => f.words),
-    onKeepWords: (words: string[]) => setIgnored((prev) => [...prev, ...words]),
-    wordsGoTo: 'titre',
-  });
+  const nameField = (
+    <Field label="Nom de l’objectif" htmlFor="objectif-titre" error={form.error('objectif-titre')}>
+      <input
+        ref={titleRef}
+        {...form.field('objectif-titre')}
+        value={text}
+        maxLength={goal ? HABIT_NAME_MAX_LENGTH : PHRASE_MAX_LENGTH}
+        onChange={(e) => handleText(e.target.value)}
+        autoComplete="off"
+        autoFocus={!goal}
+        data-premier-champ={goal ? undefined : ''}
+        className={inputClass}
+      />
+      {phrase.rhythm && mode !== 'QUALITATIVE' && (
+        <p aria-live="polite" className="mt-2 text-sm text-ink">
+          « {phrase.rhythm} » est un rythme : il se suit avec une habitude.{' '}
+          {habits?.length === 0
+            ? 'Crée-la d’abord, tu pourras ensuite la lier à un objectif.'
+            : 'Choisis « Maintenir une régularité » pour la lier à cet objectif.'}
+        </p>
+      )}
+      {understood.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-1" aria-label="Ce que dit le nom">
+          {understood.map((u) => (
+            <li key={u.key} className="flex flex-wrap items-center gap-x-3 text-base text-ink">
+              {u.text}
+              {u.words && (
+                <button type="button" className={`${linkButton} text-sm`} onClick={() => setIgnored((prev) => [...prev, u.words!])}>
+                  Garder « {u.words} » dans le nom
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Field>
+  );
 
   return (
     <div>
-      <BackHeader title={goal ? "Modifier l'objectif" : 'Nouvel objectif'} parent={parent} onBack={onCancel} />
+      <BackHeader
+        look="fermer"
+        title={goal ? 'Modifier l’objectif' : naming ? 'Nouvel objectif' : QUESTION[mode]}
+        {...(goal ? {} : { step: `${step} sur 2` })}
+        subtitle={!goal && !naming ? title : undefined}
+        onPrevious={!goal && !naming ? () => setStep(1) : undefined}
+        onBack={onCancel}
+      />
 
-      <div className={`${pageWidth} pb-6 pt-2 md:pt-8`}>
+      <div className={`${pageWidth} pb-4 pt-6 md:pt-8`}>
         <div
-          className="mx-auto flex max-w-[640px] flex-col gap-5"
+          key={step}
+          className="mx-auto flex max-w-[640px] flex-col gap-6"
           onKeyDown={onEnterInField(() => void handleSubmit())}
         >
-          <Field
-            label={goal ? 'Titre' : 'Que veux-tu atteindre ?'}
-            htmlFor="objectif-titre"
-            error={form.error('objectif-titre')}
-          >
-            <input
-              ref={titleRef}
-              {...form.field('objectif-titre')}
-              value={text}
-              maxLength={goal ? HABIT_NAME_MAX_LENGTH : PHRASE_MAX_LENGTH}
-              onChange={(e) => handleText(e.target.value)}
-              placeholder="ex. Lire 12 livres en un an"
-              autoComplete="off"
-              autoFocus={!goal}
-              className={`${inputClass} md:py-3 md:text-lg`}
-            />
-            {phrase.rhythm && mode !== 'QUALITATIVE' && (
-              <p aria-live="polite" className="mt-2 text-sm text-ink">
-                « {phrase.rhythm} » est un rythme : il se suit avec une habitude.{' '}
-                {habits?.length === 0
-                  ? 'Crée-la d’abord sur l’accueil, tu pourras ensuite la lier à un objectif.'
-                  : 'Dans « Mesure », choisis « Avec une habitude » pour la lier à cet objectif.'}
-              </p>
-            )}
-          </Field>
+          {(naming || goal) && nameField}
 
-          {!goal && text.trim() === '' && (
-            <div role="group" aria-label="Exemples" className="flex flex-wrap gap-1.5">
+          {naming && text.trim() === '' && (
+            <div role="group" aria-label="Exemples" className="-mt-2 flex flex-wrap gap-1.5">
               {EXAMPLES.map((example) => (
                 <Chip key={example} label={example} active={false} onClick={() => pickExample(example)} />
               ))}
             </div>
           )}
+          {naming && (
+            <Field label="Méthode">
+              <RadioList name="objectif-methode" options={METHODS} value={mode} onChange={pickMethod} />
+            </Field>
+          )}
 
-          {(title || goal) && (
-            <section className="min-w-0 overflow-hidden rounded-card bg-surface">
-              <div className="flex min-h-[76px] items-center gap-3.5 px-4 py-3 sm:px-5">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-chip bg-ink text-frame">
-                  <Icon name="target" size={23} stroke={1.9} />
-                </span>
-                <div
-                  data-testid="objectif-apercu"
-                  className="line-clamp-2 min-w-0 break-words text-lg font-extrabold leading-tight tracking-tight text-ink"
-                >
-                  {title}
-                </div>
-              </div>
+          {!naming && (
+            <>
+              {goal && !isNumber && (
+                <p className="text-base text-ink">
+                  <span className="block text-sm text-muted">Méthode, fixée à la création</span>
+                  <span className="font-semibold">{METHODS.find((m) => m.value === mode)!.label}</span>
+                </p>
+              )}
 
-              <Setting
-                label="Échéance"
-                value={!problems['objectif-echeance'] && format(parseISO(targetDate), 'd MMMM yyyy', { locale: fr })}
-                {...section('date')}
-              >
-                <input
-                  {...form.field('objectif-echeance')}
-                  aria-label="Date d’échéance"
-                  type="date"
-                  value={targetDate}
-                  onChange={(e) => set({ targetDate: e.target.value })}
-                  className={inputClass}
-                />
-                {!goal && (
-                  <div role="group" aria-label="Dans combien de temps" className="mt-2 flex flex-wrap gap-1.5">
-                    {dates.map((d) => (
-                      <Chip
-                        key={d.label}
-                        label={d.label}
-                        active={targetDate === d.value}
-                        onClick={() => set({ targetDate: d.value })}
-                      />
-                    ))}
-                  </div>
-                )}
-                {/* Dit tout de suite : les deux dates peuvent se croiser sans qu'on le voie. */}
-                {(beforeStart || form.error('objectif-echeance')) && (
-                  <FieldError id="objectif-echeance-erreur">{problems['objectif-echeance']}</FieldError>
-                )}
-              </Setting>
-
-              <Setting
-                label="Mesure"
-                value={!hasMeasureError && measure}
-                // Dit même replié : sans lui, « Perdre 5 kg » ne peut pas se suivre.
-                note={
-                  isNumber && amount && start.trim() === ''
-                    ? `Il manque ton point de départ${
-                        amount.delta !== undefined ? ' : ce que tu vises se calculera tout seul.' : '.'
-                      }`
-                    : ''
-                }
-                {...section('amount')}
-              >
-                {/* Des réponses plutôt que des types de suivi, comme pour une habitude. */}
-                {goal && !isNumber ? (
-                  <p className="text-base text-ink">
-                    {mode === 'MILESTONES' ? 'En étapes' : 'Avec une habitude'}{' '}
-                    <span className="text-muted">(fixé à la création)</span>
-                  </p>
-                ) : (
-                  <div role="group" aria-label="Façon de mesurer" className="flex flex-wrap gap-1.5">
-                    {units.map((m) => (
-                      <Chip
-                        key={m.unit}
-                        label={measureLabel(m.unit)}
-                        active={isNumber && !manual.other && unit === m.unit}
-                        onClick={() => pickUnit(m)}
-                      />
-                    ))}
-                    {!goal && (
-                      <>
-                        <Chip
-                          label="En étapes"
-                          active={mode === 'MILESTONES'}
-                          onClick={() => set({ mode: 'MILESTONES', other: false })}
-                        />
-                        <Chip
-                          label="Avec une habitude"
-                          active={mode === 'QUALITATIVE'}
-                          onClick={() => set({ mode: 'QUALITATIVE', other: false })}
-                        />
-                      </>
-                    )}
-                    <Chip
-                      label="Autre"
-                      active={isNumber && manual.other === true}
-                      onClick={() => {
-                        if (!manual.other) set({ mode: 'QUANTITATIVE', unit: '', other: true });
-                      }}
-                    />
-                  </div>
-                )}
-
-                {isNumber && manual.other && (
-                  <div className="mt-4">
-                    <Field label="Tu comptes quoi ?" htmlFor="objectif-unite" error={form.error('objectif-unite')}>
-                      <input
-                        {...form.field('objectif-unite')}
-                        value={unit}
-                        onChange={(e) => set({ unit: e.target.value })}
-                        placeholder="ex. chansons"
-                        className={inputClass}
-                      />
-                    </Field>
-                    <div role="group" aria-label="Unités courantes" className="mt-2 flex flex-wrap gap-1.5">
-                      {OTHER_GOAL_UNITS.filter((u) => !units.some((m) => m.unit === u)).map((u) => (
-                        <Chip key={u} label={u} active={false} onClick={() => pickUnit({ unit: u })} />
+              {isNumber && (
+                <>
+                  <div role="group" aria-label="Unité">
+                    <div className="mb-2 text-sm font-semibold text-ink">Unité</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {units.map((m) => (
+                        <Chip key={m.unit} label={measureLabel(m.unit)} active={!manual.other && unit === m.unit} onClick={() => pickUnit(m)} />
                       ))}
+                      <Chip
+                        label="Autre"
+                        active={manual.other === true}
+                        onClick={() => {
+                          if (!manual.other) set({ mode: 'QUANTITATIVE', unit: '', other: true });
+                        }}
+                      />
                     </div>
                   </div>
-                )}
-
-                {mode === 'MILESTONES' && !goal && (
-                  <div className="mt-3 flex flex-col gap-2">
-                    <p className="text-sm text-muted">
-                      Facultatif : tu pourras en ajouter à tout moment depuis l’objectif.
-                    </p>
-                    <StepFields
-                      items={steps}
-                      onChange={setSteps}
-                      onAdd={() => setSteps((prev) => [...prev, newStep()])}
-                      idPrefix="objectif-etape"
-                    />
-                  </div>
-                )}
-
-                {isNumber && (
-                  <div className="mt-4 grid grid-cols-2 gap-3">
-                    <Field label="Tu pars de" htmlFor="objectif-depart" error={form.error('objectif-depart')}>
-                      <NumberInput
-                        {...form.field('objectif-depart')}
-                        value={start}
-                        onChange={(next) => set({ start: next })}
-                        unit={unitName(unit.trim())}
-                      />
-                    </Field>
-                    <Field label="Tu vises" htmlFor="objectif-cible" error={form.error('objectif-cible')}>
-                      <NumberInput
-                        {...form.field('objectif-cible')}
-                        value={target}
-                        onChange={(next) => set({ target: next })}
-                        unit={unitName(unit.trim())}
-                      />
-                    </Field>
-                  </div>
-                )}
-
-                {isNumber && feeders.length > 0 && (
-                  <div className="mt-4">
+                  {manual.other && (
+                    <div>
+                      <Field label="Ce que tu comptes" htmlFor="objectif-unite" error={form.error('objectif-unite')}>
+                        <input {...form.field('objectif-unite')} value={unit} onChange={(e) => set({ unit: e.target.value })} className={inputClass} />
+                      </Field>
+                      <div role="group" aria-label="Unités courantes" className="mt-2 flex flex-wrap gap-1.5">
+                        {OTHER_GOAL_UNITS.filter((u) => !units.some((m) => m.unit === u)).map((u) => (
+                          <Chip key={u} label={u} active={false} onClick={() => pickUnit({ unit: u })} />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <Field label="Valeur de départ" htmlFor="objectif-depart" error={form.error('objectif-depart')}>
+                    <div className="max-w-[260px]">
+                      <NumberInput {...form.field('objectif-depart')} value={start} onChange={(next) => set({ start: next })} unit={unitName(unit.trim())} />
+                    </div>
+                  </Field>
+                  <Field label="Cible" htmlFor="objectif-cible" error={form.error('objectif-cible')}>
+                    <div className="max-w-[260px]">
+                      <NumberInput {...form.field('objectif-cible')} value={target} onChange={(next) => set({ target: next })} unit={unitName(unit.trim())} />
+                    </div>
+                    {targetWillFollow && <p className="mt-2 text-sm text-muted">Elle se calculera depuis ta valeur de départ.</p>}
+                  </Field>
+                  {feeders.length > 0 && (
                     <Field label="Avancer avec une habitude" optional htmlFor="objectif-source">
-                      <HabitPicker
-                        id="objectif-source"
-                        habits={feeders}
-                        value={feeder?.id ?? ''}
-                        onChange={setFeederId}
-                        none="Non, je note moi-même"
-                      />
+                      <HabitPicker id="objectif-source" habits={feeders} value={feeder?.id ?? ''} onChange={setFeederId} none="Non, je note moi-même" />
                       {feeder && (
                         <p className="mt-2 text-sm text-muted">
                           Ce que tu notes sur « {feeder.name} » s’ajoutera ici, à partir du{' '}
@@ -520,110 +441,89 @@ export function GoalForm({ goal, onSubmit, onAbandon, onCancel, parent = 'Object
                         </p>
                       )}
                     </Field>
-                  </div>
-                )}
+                  )}
+                </>
+              )}
 
-                {mode === 'QUALITATIVE' && (
-                  <div className="mt-3 flex flex-col gap-2">
-                    {habits?.length === 0 ? (
-                      <p className="text-sm text-muted">
-                        Tu n’as pas encore d’habitude à lier. Crée-la d’abord sur l’accueil.
-                      </p>
-                    ) : (
-                      <>
-                        <p className="text-sm text-muted">
-                          L’objectif avance avec ta régularité sur cette habitude.
-                        </p>
-                        <HabitPicker
-                          id="objectif-habitude"
-                          habits={habits ?? []}
-                          value={habitId}
-                          onChange={setHabitId}
-                        />
-                      </>
-                    )}
-                    {form.error('objectif-habitude') && habits?.length !== 0 && (
-                      <FieldError>{form.error('objectif-habitude')}</FieldError>
-                    )}
-                  </div>
-                )}
-              </Setting>
-
-              <Setting
-                label="Priorité"
-                value={PRIORITIES.find((p) => p.value === priority)!.label}
-                {...section('priority')}
-              >
-                <Segmented options={PRIORITIES} value={priority} onChange={setPriority} />
-              </Setting>
-
-              <Setting
-                label="Description, début, catégorie"
-                value={!problems['objectif-debut'] && category.trim()}
-                {...section('more')}
-              >
-                <div className="flex flex-col gap-5">
-                  <Field label="Description" optional htmlFor="objectif-description">
-                    <textarea
-                      id="objectif-description"
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      placeholder="Pourquoi cet objectif compte pour toi"
-                      rows={2}
-                      className={`${inputClass} resize-none`}
-                    />
-                  </Field>
-
-                  <Field label="Début" htmlFor="objectif-debut" error={form.error('objectif-debut')}>
-                    <input
-                      {...form.field('objectif-debut')}
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className={inputClass}
-                    />
-                  </Field>
-
-                  <Field label="Catégorie" optional htmlFor="objectif-categorie">
-                    <input
-                      id="objectif-categorie"
-                      value={category}
-                      maxLength={CATEGORY_MAX_LENGTH}
-                      onChange={(e) => setCategory(e.target.value)}
-                      placeholder="ex. Santé, Finances, Sport"
-                      className={inputClass}
-                    />
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {CATEGORY_SUGGESTIONS.map((c) => (
-                        <Chip
-                          key={c}
-                          label={c}
-                          active={category.trim() === c}
-                          onClick={() => setCategory(category.trim() === c ? '' : c)}
-                        />
-                      ))}
-                    </div>
-                  </Field>
+              {mode === 'MILESTONES' && !goal && (
+                <div className="flex flex-col gap-4">
+                  <StepFields items={steps} onChange={setSteps} onAdd={() => setSteps((prev) => [...prev, newStep()])} idPrefix="objectif-etape" />
+                  <p className="text-sm text-muted">Tu pourras en ajouter à tout moment depuis l’objectif.</p>
                 </div>
-              </Setting>
-            </section>
-          )}
+              )}
 
-          {goal && onAbandon && goal.status === 'active' && (
-            // Sans confirmation : le message d'arrivée permet de revenir en arrière.
-            <button onClick={() => leave(() => void onAbandon())} className={secondaryButton}>
-              <Icon name="archive" size={16} />
-              Abandonner l’objectif
-            </button>
+              {mode === 'QUALITATIVE' && (
+                <Field label="Habitude suivie" error={form.error('objectif-habitude')}>
+                  {habits?.length === 0 ? (
+                    <p id="objectif-habitude" tabIndex={-1} className="text-base text-ink">Tu n’as pas encore d’habitude à lier. Crée-la d’abord.</p>
+                  ) : (
+                    <HabitPicker id="objectif-habitude" habits={habits ?? []} value={habitId} onChange={setHabitId} />
+                  )}
+                </Field>
+              )}
+
+              <Field label="Début">
+                <Segmented
+                  options={[{ value: 'today', label: 'Aujourd’hui' }, { value: 'other', label: 'Autre date' }] as const}
+                  value={startOpen ? 'other' : 'today'}
+                  onChange={(next) => {
+                    setStartOpen(next === 'other');
+                    if (next === 'today') setStartDate(dayKey(now));
+                  }}
+                />
+              </Field>
+              {startOpen && (
+                <Field label="Date de début" htmlFor="objectif-debut" error={form.error('objectif-debut')}>
+                  <input {...form.field('objectif-debut')} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className={`${inputClass} max-w-[220px]`} />
+                </Field>
+              )}
+
+              {/* Dit tout de suite : les deux dates peuvent se croiser sans qu'on le voie. */}
+              <Field
+                label="Échéance"
+                htmlFor="objectif-echeance"
+                error={form.error('objectif-echeance') ?? (beforeStart ? (problems['objectif-echeance'] || undefined) : undefined)}
+              >
+                <input {...form.field('objectif-echeance')} type="date" value={targetDate} onChange={(e) => set({ targetDate: e.target.value })} className={`${inputClass} max-w-[220px]`} />
+                {!goal && (
+                  <div role="group" aria-label="Dans combien de temps" className="mt-2 flex flex-wrap gap-1.5">
+                    {dates.map((d) => (
+                      <Chip key={d.label} label={d.label} active={targetDate === d.value} onClick={() => set({ targetDate: d.value })} />
+                    ))}
+                  </div>
+                )}
+              </Field>
+
+              <div>
+                <button type="button" className={linkButton} aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}>
+                  <Icon name={moreOpen ? 'chevronUp' : 'chevronDown'} size={20} />
+                  Priorité, description, catégorie
+                </button>
+                {moreOpen && (
+                  <div className="mt-4 flex flex-col gap-6">
+                    <Field label="Priorité">
+                      <Segmented options={PRIORITIES} value={priority} onChange={setPriority} />
+                    </Field>
+                    <Field label="Description" optional htmlFor="objectif-description">
+                      <textarea id="objectif-description" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className={`${inputClass} resize-none`} />
+                    </Field>
+                    <Field label="Catégorie" optional htmlFor="objectif-categorie">
+                      <input id="objectif-categorie" value={category} maxLength={CATEGORY_MAX_LENGTH} onChange={(e) => setCategory(e.target.value)} className={inputClass} />
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {CATEGORY_SUGGESTIONS.map((c) => (
+                          <Chip key={c} label={c} active={category.trim() === c} onClick={() => setCategory(category.trim() === c ? '' : c)} />
+                        ))}
+                      </div>
+                    </Field>
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </div>
       </div>
 
-      <FormActions
-        label={goal ? 'Enregistrer' : 'Créer l’objectif'}
-        onSubmit={() => void handleSubmit()}
-        onCancel={onCancel}
-      />
+      <FormActions label={naming ? 'Continuer' : 'Enregistrer'} onSubmit={() => void handleSubmit()} onCancel={onCancel} />
     </div>
   );
 }

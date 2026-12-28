@@ -92,7 +92,7 @@ export function ActivityScreen({ onBack }: { onBack?: () => void }) {
           <>
             {groups.map((group) => (
               <section key={group.day} className="mb-3 rounded-card bg-surface px-4 py-3 lg:grid lg:grid-cols-[180px_minmax(0,1fr)] lg:gap-6 lg:px-5 lg:py-4 2xl:grid-cols-[240px_minmax(0,1fr)]">
-                <h2 className="text-base font-extrabold tracking-tight text-ink first-letter:uppercase lg:pt-2">
+                <h2 className="text-base titre text-ink first-letter:uppercase lg:pt-2">
                   {dayLabel(group.day, today)}
                 </h2>
                 <div>
@@ -135,10 +135,9 @@ function ActivityRow({ item }: { item: ActivityItem }) {
   return (
     <div className="flex gap-3 py-2.5 lg:items-center lg:py-1.5">
       <span
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-chip lg:h-9 lg:w-9 ${
-          item.color ? 'text-on-color' : 'bg-ink text-frame'
+        className={`flex size-10 shrink-0 items-center justify-center rounded-chip text-ink lg:size-9 ${
+          item.icon === 'award' || !item.color ? 'bg-surface-2' : 'bg-progress'
         }`}
-        style={item.color ? { background: item.color } : undefined}
       >
         <Icon name={item.icon} size={20} stroke={1.9} />
       </span>

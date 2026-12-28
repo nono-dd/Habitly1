@@ -124,7 +124,7 @@ describe('GoalsScreen — chargement et vide', () => {
 
   it('sans objectif, affiche le message vide et pas de grille', () => {
     render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
-    expect(screen.getByText('Aucun objectif. Choisis « Nouvel objectif » pour commencer.')).toBeTruthy();
+    expect(screen.getByText('Aucun objectif en cours')).toBeTruthy();
   });
 
   it('« Nouvel objectif » appelle onCreate', async () => {
@@ -138,7 +138,7 @@ describe('GoalsScreen — chargement et vide', () => {
 });
 
 describe('GoalsScreen — progression MILESTONES et jours restants', () => {
-  it('calcule le % sur les jalons et signale un retard à la date affichée', async () => {
+  it('compte les jalons et signale une échéance passée à la date affichée', async () => {
     const g = goal({ id: 'g1', title: 'Semi-marathon', targetDate: '2026-08-10' }); // avant AUJOURD_HUI
     etat.goals = [g];
     const ms: Milestone[] = [
@@ -150,12 +150,12 @@ describe('GoalsScreen — progression MILESTONES et jours restants', () => {
     const onOpenGoal = vi.fn();
     render(<GoalsScreen onOpenGoal={onOpenGoal} onCreate={vi.fn()} />);
 
-    expect(screen.getByText('50 %')).toBeTruthy();
-    expect(screen.getByText('1 étape sur 2')).toBeTruthy();
-    expect(screen.getByText('En retard de 2 jours')).toBeTruthy(); // 10 août -> 12 août
+    expect(screen.getByText('1')).toBeTruthy();
+    expect(screen.getByText('étape sur 2')).toBeTruthy();
+    expect(screen.getByText('Échéance passée, le 10 août 2026')).toBeTruthy();
 
     await act(async () => {
-      screen.getByText('Semi-marathon').closest('div[role="button"]')!.dispatchEvent(
+      screen.getByText('Semi-marathon').closest('button')!.dispatchEvent(
         new MouseEvent('click', { bubbles: true }),
       );
     });
@@ -187,28 +187,47 @@ describe('GoalsScreen — objectif QUALITATIVE lié à une habitude', () => {
     render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
 
     expect(screen.getByText('55 %')).toBeTruthy(); // 6/11
-    expect(screen.getByText('6 jours sur 11 prévus')).toBeTruthy();
-    expect(screen.getByText('19 jours restants')).toBeTruthy(); // 31 août -> 12 août
+    expect(screen.getByText('6/11 jours prévus')).toBeTruthy();
+    expect(screen.getByText('Jusqu’au 31 août 2026')).toBeTruthy();
   });
 });
 
-describe('GoalsScreen — terminés / abandonnés', () => {
+describe('GoalsScreen — rangement', () => {
+  it('sépare ce qui est prêt à clôturer, en cours et programmé', () => {
+    etat.goals = [
+      goal({ id: 'a', title: 'Atteint' }),
+      goal({ id: 'b', title: 'En route' }),
+      goal({ id: 'c', title: 'Plus tard', startDate: '2026-09-01' }),
+    ];
+    etat.milestones = [
+      { id: 'm1', goalId: 'a', title: 'x', done: true, order: 0 },
+      { id: 'm2', goalId: 'b', title: 'x', done: false, order: 0 },
+    ];
+    render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={vi.fn()} />);
+    const sous = (titre: string) => screen.getByRole('heading', { name: titre }).closest('section')!.textContent;
+    expect(sous('Prêts à clôturer')).toContain('Atteint');
+    expect(sous('En cours')).toContain('En route');
+    expect(sous('Programmés')).toContain('Commence le 1er septembre 2026');
+  });
+});
+
+describe('GoalsScreen — clôturés', () => {
   it('repliés par défaut, dépliés au clic, ouvrent au clic sur une ligne', async () => {
     const done = goal({ id: 'g3', title: 'Objectif clos', status: 'completed' });
     etat.completedOrAbandoned = [done];
     const onOpenGoal = vi.fn();
 
     render(<GoalsScreen onOpenGoal={onOpenGoal} onCreate={vi.fn()} />);
-    expect(screen.getByText(/Terminés \/ abandonnés \(1\)/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Clôturés 1' })).toBeTruthy();
     expect(screen.queryByText('Objectif clos')).toBeNull();
 
     await act(async () => {
-      screen.getByText(/Terminés \/ abandonnés \(1\)/).click();
+      screen.getByRole('button', { name: 'Clôturés 1' }).click();
     });
     expect(screen.getByText('Objectif clos')).toBeTruthy();
 
     await act(async () => {
-      screen.getByText('Objectif clos').closest('div[role="button"]')!.dispatchEvent(
+      screen.getByText('Objectif clos').closest('button')!.dispatchEvent(
         new MouseEvent('click', { bubbles: true }),
       );
     });

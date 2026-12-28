@@ -43,7 +43,7 @@ export function SideNav({
         onClick={onCreate}
         aria-label={createLabel}
         title={createLabel}
-        className={`mx-auto mt-6 flex h-12 w-12 shrink-0 items-center justify-center gap-2 rounded-chip border border-nav-create-border bg-action-create text-sm font-semibold text-on-action-create hover:bg-action-create-hover active:bg-action-create-pressed xl:mx-0 xl:h-11 xl:w-full ${press}`}
+        className={`mx-auto mt-6 flex h-12 w-12 shrink-0 items-center justify-center gap-2 rounded-chip bg-action-create text-sm font-semibold text-on-action-create hover:bg-action-create-hover active:bg-action-create-pressed xl:mx-0 xl:h-11 xl:w-full ${press}`}
       >
         <Icon name="plus" size={18} stroke={2.2} />
         <span className="hidden xl:inline">{createLabel}</span>
@@ -79,7 +79,7 @@ function SideItem({
       aria-current={active ? 'page' : undefined}
       className={`flex w-full shrink-0 flex-col items-center gap-1 rounded-chip px-1 py-2.5 text-xs tracking-tight ${press} xl:flex-row xl:gap-3 xl:px-3 xl:py-2.5 xl:text-left xl:text-sm xl:tracking-normal ${
         active
-          ? 'bg-brand-white font-extrabold text-brand-blue'
+          ? 'bg-brand-white font-bold text-brand-blue'
           : 'font-medium text-on-nav hover:bg-brand-night/30'
       }`}
     >

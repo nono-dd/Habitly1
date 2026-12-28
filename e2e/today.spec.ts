@@ -12,7 +12,7 @@ for (const width of [320, 1280]) {
     await field.press('Enter');
     const done = page.getByRole('checkbox', { name: 'Aller au supermarché' });
     await done.click();
-    await expect(page.getByText('Terminées aujourd’hui (1)')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Terminées aujourd’hui 1' })).toBeVisible();
     await expect(done).toBeChecked();
     await page.reload();
     await expect(done).toBeChecked();
@@ -22,7 +22,7 @@ for (const width of [320, 1280]) {
     await button('Sans date').click();
     await button('Enregistrer').click();
     await expect(done).toHaveCount(0);
-    await button('Tout voir').first().click();
+    await button('Tout voir, tâches').click();
     await expect(done).toBeVisible();
     await button('Aller au supermarché').click();
     await button('Supprimer la tâche').click();
@@ -39,8 +39,8 @@ for (const width of [320, 1280]) {
     await confirmation.getByRole('button', { name: 'Supprimer' }).click();
     await expect(page.getByRole('heading', { name: 'Toutes les tâches' })).toBeVisible();
     await expect(done).toHaveCount(0);
-    await button('Fermer').click();
+    await page.locator('main').getByRole('button', { name: 'Retour' }).first().click();
     await button('Menu personnel').click();
-    await expect(page.getByText('Espace privé', { exact: false })).toBeVisible();
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Espace privé', exact: true })).toBeVisible();
   });
 }

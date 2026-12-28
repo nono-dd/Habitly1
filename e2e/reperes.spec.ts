@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { ouvrir } from './app.ts';
+import { ouvrir, ouvrirDerniersJours, ouvrirReglages } from './app.ts';
 
 /**
- * Le repère qui glisse (sélecteurs, bande de la semaine) doit finir EXACTEMENT sous le
+ * Le repère qui glisse sur la bande de la semaine doit finir EXACTEMENT sous le
  * choix : décalé, il désignerait une option et en mettrait une autre en gras.
  */
 async function calé(repère: Locator, choix: Locator) {
@@ -20,6 +20,7 @@ for (const réduit of [false, true]) {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.emulateMedia({ reducedMotion: réduit ? 'reduce' : 'no-preference' });
     await ouvrir(page);
+    await ouvrirDerniersJours(page);
 
     // La semaine : du dernier jour au premier.
     const jours = page.getByRole('button', { name: /^Voir le / });
@@ -28,12 +29,13 @@ for (const réduit of [false, true]) {
     await jours.first().click();
     await calé(repèreJour, jours.first());
 
-    // Des libellés de largeurs très différentes.
-    await page.getByRole('button', { name: 'Réglages' }).click();
-    const repère = page.locator('main span.bg-ink[aria-hidden="true"]').first();
-    await calé(repère, choisi(page, 'Automatique'));
-    await choisi(page, 'Clair').click();
-    await calé(repère, choisi(page, 'Clair'));
+    // Un seul choix marqué à la fois, par la couleur et par un trait.
+    await ouvrirReglages(page);
+    const trait = (nom: string) => choisi(page, nom).locator('span[aria-hidden="true"]');
+    await expect(trait('En bas')).toHaveCount(1);
+    await choisi(page, 'Masquées').click();
+    await expect(trait('Masquées')).toHaveCount(1);
+    await expect(trait('En bas')).toHaveCount(0);
     expect(await page.evaluate(() => document.querySelector('main')!.scrollWidth)).toBeLessThanOrEqual(320);
   });
 }

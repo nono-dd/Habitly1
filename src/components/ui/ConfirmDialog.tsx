@@ -50,23 +50,23 @@ export function ConfirmDialog({
       describedBy={messageId}
       onClose={()=>{if(!busy)onCancel()}}
     >
-      <h2 id={titleId} className="text-xl font-extrabold tracking-tight text-ink">
+      <h2 id={titleId} className="titre text-xl leading-tight text-ink">
         {title}
       </h2>
-      <p id={messageId} className="mt-2 break-words text-base leading-relaxed text-muted">
+      <p id={messageId} className="mt-2 break-words text-base leading-normal text-ink">
         {message}
       </p>
       {children}
       {error&&<p role="alert" className="mt-3 text-danger">{error}</p>}
-      <div className="mt-6 flex flex-wrap gap-2">
-        <button autoFocus disabled={busy} onClick={onCancel} className={`${secondaryButton} flex-1`}>
-          {cancelLabel}
-        </button>
+      <div className="mt-6 flex flex-wrap gap-3">
         <button
           disabled={busy||confirmDisabled} onClick={()=>void confirm()}
-          className={`${destructive ? dangerButton : primaryButton} flex-1`}
+          className={`${destructive ? dangerButton : primaryButton}`}
         >
           {busy?'En cours…':confirmLabel}
+        </button>
+        <button autoFocus disabled={busy} onClick={onCancel} className={`${secondaryButton}`}>
+          {cancelLabel}
         </button>
       </div>
     </Sheet>

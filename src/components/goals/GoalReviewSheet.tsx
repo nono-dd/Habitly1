@@ -64,7 +64,7 @@ export function GoalReviewSheet({
 
   return (
     <Sheet labelledBy="point-titre" onClose={close}>
-      <h2 id="point-titre" className="mb-4 text-xl font-extrabold tracking-tight text-ink">
+      <h2 id="point-titre" className="mb-4 text-xl titre text-ink">
         Faire le point
       </h2>
 

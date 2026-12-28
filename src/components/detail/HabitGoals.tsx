@@ -23,7 +23,7 @@ export function HabitGoals({
 
   return (
     <section className="rounded-card bg-surface p-4">
-      <h2 className="text-lg font-extrabold tracking-tight text-ink">
+      <h2 className="text-lg titre text-ink">
         {goals.length > 1 ? 'Ses objectifs' : 'Son objectif'}
       </h2>
       {goals.map((goal, i) => {
@@ -39,14 +39,14 @@ export function HabitGoals({
           <button
             key={goal.id}
             onClick={() => onOpen(goal)}
-            className={`block w-full py-3 text-left hover:opacity-80 ${i > 0 ? 'border-t border-line' : ''}`}
+            className={`block w-full py-3 text-left hover:underline ${i > 0 ? 'border-t border-line' : ''}`}
           >
             <span className="flex items-baseline justify-between gap-3">
               <span className="min-w-0 text-base font-semibold text-ink">{goal.title}</span>
-              <span className="text-xl font-extrabold tracking-tight text-ink">{formatPct(pct)}</span>
+              <span className="text-xl titre text-ink">{formatPct(pct)}</span>
             </span>
             <span className="mt-2 block">
-              <ProgressBar pct={pct} color={habit.color} />
+              <ProgressBar pct={pct} />
             </span>
             <span className="mt-2 block text-sm text-muted">{goalFacts(goal, context)}</span>
           </button>

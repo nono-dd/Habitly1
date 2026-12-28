@@ -1,93 +1,34 @@
-.launch-content {
-  height: 100%;
-}
-
-.launch-content--entering {
-  animation: launch-content-in 400ms 1400ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.launch-intro {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  background: var(--color-brand-pink);
-  color: var(--color-brand-white);
-  animation: launch-curtain-out 400ms 1400ms cubic-bezier(0.65, 0, 0.35, 1) both;
-}
-
-.launch-intro__mark {
-  position: relative;
-  width: min(64vw, 340px);
-}
-
-.launch-intro__seed {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 14px;
-  height: 14px;
-  margin: -7px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: launch-seed 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.launch-intro__reveal {
-  animation: launch-wordmark 800ms 370ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.launch-intro__logo {
-  width: 100%;
-}
-
-.launch-intro__skip {
-  position: absolute;
-  bottom: calc(24px + env(safe-area-inset-bottom));
-  right: calc(24px + env(safe-area-inset-right));
-  min-height: 44px;
-  padding: 8px 16px;
-  border: 1px solid currentColor;
-  border-radius: var(--radius-chip);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.launch-intro__skip:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 4px;
-}
-
-@keyframes launch-seed {
-  0% { opacity: 0; transform: translateY(18px) scale(0.3); }
-  35% { opacity: 1; transform: translateY(-5px) scale(1.15); }
-  60% { opacity: 1; transform: translateY(0) scale(1); }
-  100% { opacity: 0; transform: scaleX(12) scaleY(0.2); }
-}
-
-@keyframes launch-wordmark {
-  0% { opacity: 0; clip-path: inset(0 100% 0 0); transform: translateY(10px) scale(0.96); }
-  25% { opacity: 1; }
-  75% { clip-path: inset(0); transform: translateY(-2px) scale(1.01); }
-  100% { opacity: 1; clip-path: inset(0); transform: none; }
-}
-
-@keyframes launch-curtain-out {
-  from { transform: translateY(0); }
-  to { transform: translateY(-100%); }
-}
-
-@keyframes launch-content-in {
-  from { transform: translateY(12px); }
-  to { transform: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .launch-intro { display: none; }
-  .launch-content--entering { animation: none; }
-}
+/* Ouverture : le fichier de mouvement fourni avec le design, mêmes durées et mêmes courbes.
+   Les positions, écrites là-bas pour trois largeurs, viennent ici de LaunchIntro. */
+.intro{position:fixed;inset:0;z-index:1000;overflow:hidden;cursor:pointer;font-family:Archivo,'Helvetica Neue',Arial,sans-serif;animation:intro-fondu 180ms linear 2170ms both}
+.intro .nappe{position:absolute;inset:0;background:var(--color-brand-blue)}
+.intro .mot{position:absolute;left:0;top:0;display:flex;align-items:baseline;width:3.3652em;height:1em;font-size:var(--corps);line-height:1;font-weight:800;letter-spacing:-.01em;color:var(--color-brand-white);transform-origin:0 0;transform:translate(var(--x0),var(--y0));animation:intro-mot 550ms cubic-bezier(.65,0,.15,1) 1700ms both}
+.intro .l{position:relative;flex:none;height:1em;width:var(--w);animation:intro-forme 520ms cubic-bezier(.3,0,.1,1) var(--df) both}
+.intro .l b{display:block;width:max-content;font-weight:800;font-stretch:var(--s);clip-path:inset(-.1em -.1em -.1em -.1em);animation:intro-lettre 340ms cubic-bezier(.4,0,.1,1) var(--dl) both,intro-large 520ms cubic-bezier(.3,0,.1,1) var(--df) both}
+.intro .l i{position:absolute;left:.022em;right:.032em;bottom:.166em;height:0;border-radius:.06em;background:var(--color-progress);animation:intro-marche 420ms cubic-bezier(.2,.85,.25,1) var(--dm) both,intro-plein 180ms cubic-bezier(.3,0,.2,1) var(--dp) forwards,intro-descend 340ms cubic-bezier(.4,0,.1,1) var(--dl) forwards}
+@keyframes intro-marche{from{height:0}to{height:var(--h)}}
+@keyframes intro-plein{from{height:var(--h)}to{height:.76em}}
+@keyframes intro-descend{from{height:.76em;bottom:.166em}to{height:0;bottom:var(--b)}}
+@keyframes intro-lettre{from{clip-path:inset(-.1em -.1em .926em -.1em)}to{clip-path:inset(-.1em -.1em var(--b) -.1em)}}
+@keyframes intro-forme{from{width:0.4207em}to{width:var(--w)}}
+@keyframes intro-large{from{font-stretch:62%}to{font-stretch:var(--s)}}
+@keyframes intro-mot{from{transform:translate(var(--x0),var(--y0)) scale(1)}to{transform:translate(var(--x1),var(--y1)) scale(var(--k))}}
+@keyframes intro-fondu{from{opacity:1}to{opacity:0}}
+@keyframes intro-monte{from{opacity:0;transform:translateY(28px)}1%{opacity:1}to{opacity:1;transform:none}}
+.intro .panneau{position:absolute;left:var(--gauche);right:0;top:var(--haut);bottom:0;border-radius:36px 0 0 0;background:var(--color-frame);animation:intro-panneau 550ms cubic-bezier(.65,0,.15,1) 1700ms both}
+@keyframes intro-panneau{from{transform:translateY(calc(100% + 1px))}to{transform:none}}
+@keyframes intro-nappe{from{clip-path:inset(0 0 0 0 round 0 0 0 0)}to{clip-path:inset(0 0 calc(100% - var(--haut,276px)) 0 round 0 0 32px 32px)}}
+.intro.mob .nappe{animation:intro-nappe 550ms cubic-bezier(.65,0,.15,1) 1700ms both}
+.intro-monte{animation:intro-monte 610ms cubic-bezier(.2,.7,.2,1) 1740ms backwards}
+.intro .l0{--w:0.4944em;--s:62%;--h:0.167em;--b:.166em;--dm:80ms;--dp:760ms;--dl:940ms;--df:760ms}
+.intro .l1{--w:0.4462em;--s:68%;--h:0.252em;--b:.15em;--dm:125ms;--dp:805ms;--dl:985ms;--df:805ms}
+.intro .l2{--w:0.4903em;--s:76%;--h:0.337em;--b:.15em;--dm:170ms;--dp:850ms;--dl:1030ms;--df:850ms}
+.intro .l3{--w:0.2482em;--s:85%;--h:0.421em;--b:.166em;--dm:215ms;--dp:895ms;--dl:1075ms;--df:895ms}
+.intro .l4{--w:0.2662em;--s:94%;--h:0.506em;--b:.166em;--dm:260ms;--dp:940ms;--dl:1120ms;--df:940ms}
+.intro .l5{--w:0.2832em;--s:104%;--h:0.591em;--b:.166em;--dm:305ms;--dp:985ms;--dl:1165ms;--df:985ms}
+.intro .l6{--w:0.4404em;--s:114%;--h:0.675em;--b:.166em;--dm:350ms;--dp:1030ms;--dl:1210ms;--df:1030ms}
+.intro .l7{--w:0.6963em;--s:125%;--h:0.760em;--b:-.05em;--dm:395ms;--dp:1075ms;--dl:1255ms;--df:1075ms}
+.intro.efface .mot{animation:intro-mot 550ms cubic-bezier(.65,0,.15,1) 1700ms both,intro-fondu 280ms linear 1800ms both}
+.intro-calme,.intro-calme *{animation:none !important}
+.intro.intro-calme.intro-part{opacity:0;transition:opacity .2s linear !important}
+.launch-content{height:100%}

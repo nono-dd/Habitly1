@@ -68,9 +68,9 @@ export function ChallengeSection({ challenges, habits, logsByHabit }: ChallengeS
   const sorted = useMemo(() => sortChallenges(challenges, today), [challenges, today]);
 
   return (
-    <section className="mt-6 flex flex-col gap-3 xl:mt-0">
+    <section className="flex min-w-0 flex-col gap-3">
       <div>
-        <h2 className="text-xl font-extrabold tracking-tight text-ink">Défis mensuels</h2>
+        <h2 className="text-xl titre text-ink">Défis mensuels</h2>
         {sorted.length === 0 && (
           <p className="mt-1 text-base text-muted">
             Fixe-toi un cap sur un mois, par exemple 20 jours de méditation.
@@ -97,7 +97,7 @@ export function ChallengeSection({ challenges, habits, logsByHabit }: ChallengeS
       )}
 
       <button onClick={() => setFormOpen(true)} className={`${secondaryButton} sm:self-start`}>
-        <Icon name="flame" size={18} />
+        <Icon name="plus" size={20} />
         <span>Nouveau défi</span>
       </button>
 
@@ -135,12 +135,12 @@ function ChallengeCard({
           icon="trash"
           label="Supprimer le défi"
           onClick={() => setConfirmDelete(true)}
-          className="-mr-2 -mt-1.5 text-faint hover:text-danger"
+          className="-mr-2 -mt-1.5 text-muted hover:text-danger"
         />
       </div>
 
       <div className="mt-4">
-        <ProgressBar pct={progress.pct} {...(habit ? { color: habit.color } : {})} />
+        <ProgressBar pct={progress.pct} />
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 text-sm text-muted">
@@ -233,7 +233,7 @@ function ChallengeForm({
           void form.submit(save);
         }}
       >
-        <h2 id="defi-titre" className="mb-5 text-xl font-extrabold tracking-tight text-ink">
+        <h2 id="defi-titre" className="mb-5 text-xl titre text-ink">
           Nouveau défi mensuel
         </h2>
 

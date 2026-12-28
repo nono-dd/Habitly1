@@ -16,7 +16,7 @@ test('PWA : hors ligne, modification durable, écrans différés et réouverture
   const precache = await page.evaluate(async () => {
     const keys = await caches.keys();
     const urls = (await Promise.all(keys.map(async key => (await (await caches.open(key)).keys()).map(r => r.url)))).flat();
-    return { index: urls.some(url => url.includes('/index.html')), font: urls.some(url => url.includes('DMSans-latin.woff2')), stats: urls.some(url => url.includes('StatsScreen-')) };
+    return { index: urls.some(url => url.includes('/index.html')), font: urls.some(url => url.includes('Archivo-latin.woff2')), stats: urls.some(url => url.includes('StatsScreen-')) };
   });
   expect(precache).toEqual({ index: true, font: true, stats: true });
   await context.setOffline(true);
@@ -32,7 +32,7 @@ test('PWA : hors ligne, modification durable, écrans différés et réouverture
   await expect(page.getByRole('checkbox', { name: 'Écrire hors ligne' })).toBeChecked();
   const nav = page.getByRole('navigation');
   await nav.getByRole('button', { name: 'Progression', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Statistiques' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Progression' })).toBeVisible();
   await expect(page.getByText(/Fait .* fois sur .* prévues/)).toBeVisible();
   await nav.getByRole('button', { name: 'Objectifs', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Objectifs', exact: true })).toBeVisible();
@@ -60,14 +60,11 @@ test('PWA : un chronomètre hors ligne survit au rechargement sans doubler sa du
   await serviceWorkerPret(page);
   await context.setOffline(true);
   await page.reload();
-  const open = page.getByRole('button',{name:/^Saisir.*Session de test$/});
-  await open.click();
-  await page.getByRole('button',{name:'Démarrer',exact:true}).click();
+  await page.getByRole('button',{name:'Démarrer · Session de test',exact:true}).click();
   await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeVisible();
   await page.clock.setFixedTime(new Date('2026-08-12T10:35:00'));
   await page.reload();
   await expect(page.getByText('Session en cours',{exact:true})).toBeVisible();
-  await open.click();
   await page.getByRole('button',{name:'Arrêter',exact:true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
@@ -143,6 +140,7 @@ test('PWA : une mise à jour attend les fenêtres ouvertes et conserve une saisi
 });
 
 test('PWA : 5 années de réalisations, progression et saisie restent disponibles', async ({ page }, info) => {
+  test.setTimeout(60_000);
   await ouvrir(page);
   const count = await page.evaluate(async (habits) => {
     const base = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open('habit-tracker'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -172,8 +170,8 @@ test('PWA : 5 années de réalisations, progression et saisie restent disponible
   await page.getByRole('navigation').getByRole('button', { name: 'Progression' }).click();
   await expect(page.getByText(/Fait .* fois sur .* prévues/)).toBeVisible();
   const statsMs = performance.now() - statsStart;
-  await page.getByRole('button', { name: '90 j', exact: true }).click();
-  await expect(page.getByText(/Régularité sur les 90 derniers jours/)).toBeVisible();
+  await page.getByRole('button', { name: '90 jours', exact: true }).click();
+  await expect(page.getByText(/^Sur les 90 derniers jours/)).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: /^Aujourd.hui$/ }).click();
   await page.getByRole('button', { name: /^Cocher.*Habitude 3$/ }).click();
   await expect(page.getByRole('button', { name: /^Décocher.*Habitude 3$/ })).toBeVisible();

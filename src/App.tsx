@@ -1,4 +1,6 @@
-import {Today,Panel,TaskEditor} from './components/Today.tsx';
+import { Today, type TodayView } from './components/Today.tsx';
+import { TaskEditor } from './components/today/Tasks.tsx';
+import { CreateMenu, PersonalMenu } from './components/layout/Menus.tsx';
 import {
   Activity,
   Suspense,
@@ -25,7 +27,6 @@ import {
 import { useDailySnapshot } from './hooks/useSnapshots.ts';
 import { useToday } from './hooks/useToday.ts';
 import { dayKey, nextDueDate } from './lib/frequency.ts';
-import { changeGoalStatus } from './hooks/goalStatus.ts';
 import { createGoal, updateGoal, type GoalDraft } from './hooks/useGoals.ts';
 import { BottomNav } from './components/layout/BottomNav.tsx';
 import { SideNav } from './components/layout/SideNav.tsx';
@@ -45,6 +46,7 @@ import { Icon } from './components/ui/Icon.tsx';
 import { IconButton } from './components/ui/kit.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { LeaveDialog } from './components/ui/LeaveDialog.tsx';
+import { PersonalMenuContext } from './components/ui/personalMenu.ts';
 import { NoticeBar } from './components/ui/NoticeBar.tsx';
 import { Waiting } from './components/ui/Waiting.tsx';
 
@@ -59,7 +61,7 @@ import { Waiting } from './components/ui/Waiting.tsx';
  *
  * « Au premier usage » ne veut pas dire « attendre » : une fois l'accueil affiché, ils
  * sont préparés un par un quand l'appareil ne fait rien (cf. `prepareWhenIdle`). */
-const HomeScreen = preparedScreen(() => import('./components/checkin/HomeScreen.tsx').then((m) => m.HomeScreen));
+const ManageHabits = preparedScreen(() => import('./components/checkin/ManageHabits.tsx').then((m) => m.ManageHabits));
 const HabitDetail = preparedScreen(() => import('./components/detail/HabitDetail.tsx').then((m) => m.HabitDetail));
 const BadgesScreen = preparedScreen(() => import('./components/badges/BadgesScreen.tsx').then((m) => m.BadgesScreen));
 const ActivityScreen = preparedScreen(() => import('./components/activity/ActivityScreen.tsx').then((m) => m.ActivityScreen));
@@ -70,11 +72,12 @@ const YearScreen = preparedScreen(() => import('./components/stats/YearScreen.ts
 const HabitForm = preparedScreen(() => import('./components/habits/HabitForm.tsx').then((m) => m.HabitForm));
 const GoalForm = preparedScreen(() => import('./components/goals/GoalForm.tsx').then((m) => m.GoalForm));
 const SettingsScreen = preparedScreen(() => import('./components/settings/SettingsScreen.tsx').then((m) => m.SettingsScreen));
+const ProfileScreen = preparedScreen(() => import('./components/settings/ProfileScreen.tsx').then((m) => m.ProfileScreen));
 const PrivateGate = preparedScreen(() => import('./components/private/PrivateGate.tsx').then((m) => m.PrivateGate));
 const PrivateScreen = preparedScreen(() => import('./components/private/PrivateScreen.tsx').then((m) => m.PrivateScreen));
 
 /** Du plus au moins attendu : c'est l'ordre de préparation. */
-const LATER = [HomeScreen, HabitDetail, GoalsScreen, HabitForm, BadgesScreen, ActivityScreen, GoalForm, GoalDetailScreen, StatsScreen, YearScreen, SettingsScreen, PrivateGate, PrivateScreen];
+const LATER = [ManageHabits, HabitDetail, GoalsScreen, HabitForm, BadgesScreen, ActivityScreen, GoalForm, GoalDetailScreen, StatsScreen, YearScreen, SettingsScreen, ProfileScreen, PrivateGate, PrivateScreen];
 
 /** Écrans gardés en mémoire une fois ouverts : on les retrouve comme on les a laissés. */
 type KeptScreen = 'home' | 'goals' | 'manage' | 'stats';
@@ -85,6 +88,7 @@ type Screen =
   | 'detail'
   | 'form'
   | 'settings'
+  | 'profile'
   | 'private'
   | 'year'
   | 'goalDetail'
@@ -114,7 +118,7 @@ type Screen =
  * l'en-tête va ainsi d'un bord à l'autre, le contenu s'arrête à 1600 px.
  */
 const FRAME_BASE =
-  'relative flex h-full w-full flex-col overflow-hidden bg-frame ' +
+  'relative flex h-full w-full flex-col overflow-hidden ' +
   'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]';
 
 /**
@@ -174,11 +178,12 @@ export default function App() {
      retour ramène d'où l'on vient, un seul cran : faire des allers-retours n'empile rien. */
   const [habitFromGoal, setHabitFromGoal] = useState(false);
   const [goalFromHabit, setGoalFromHabit] = useState(false);
-  const [habitOrigin, setHabitOrigin] = useState<'home' | 'manage'>('home');
+  const [habitOrigin, setHabitOrigin] = useState<'home' | 'manage' | 'stats'>('home');
   const [goalOrigin, setGoalOrigin] = useState<'home' | 'goals'>('goals');
   const [createOrigin, setCreateOrigin] = useState<KeptScreen>('home');
   const [goalCreateOrigin, setGoalCreateOrigin] = useState<KeptScreen>('goals');
   const [privateOrigin, setPrivateOrigin] = useState<'home' | 'settings'>('home');
+  const [profileOrigin, setProfileOrigin] = useState<'home' | 'settings'>('home');
   const [settingsOrigin, setSettingsOrigin] = useState<'home' | 'manage'>('home');
   const [progressOrigin, setProgressOrigin] = useState<'home' | 'stats'>('stats');
   const [yearOrigin, setYearOrigin] = useState<'manage' | 'stats'>('stats');
@@ -205,6 +210,9 @@ export default function App() {
         break;
       case 'year':
         setScreen(yearOrigin);
+        break;
+      case 'profile':
+        setScreen(profileOrigin);
         break;
       case 'private':
         setScreen(privateOrigin);
@@ -233,8 +241,8 @@ export default function App() {
 
   /** Nombre d'écrans que `goBack` remonterait avant l'accueil. */
   function depth(): number {
-    const habitDepth = habitFromGoal ? (goalOrigin === 'home' ? 2 : 3) : habitOrigin === 'manage' ? 2 : 1;
-    const goalDepth = goalFromHabit ? (habitOrigin === 'manage' ? 3 : 2) : goalOrigin === 'home' ? 1 : 2;
+    const habitDepth = habitFromGoal ? (goalOrigin === 'home' ? 2 : 3) : habitOrigin === 'home' ? 1 : 2;
+    const goalDepth = goalFromHabit ? (habitOrigin === 'home' ? 2 : 3) : goalOrigin === 'home' ? 1 : 2;
     switch (screen) {
       case 'home':
         return 0;
@@ -246,6 +254,8 @@ export default function App() {
         return editingGoal ? goalDepth + 1 : goalCreateOrigin === 'home' ? 1 : 2;
       case 'year':
         return 2;
+      case 'profile':
+        return profileOrigin === 'home' ? 1 : settingsOrigin === 'manage' ? 3 : 2;
       case 'private':
         return privateOrigin === 'home' ? 1 : settingsOrigin === 'manage' ? 3 : 2;
       case 'settings':
@@ -271,6 +281,7 @@ export default function App() {
 
   const show = (next: Screen) => go(() => {
     if (next === 'settings') setSettingsOrigin(screen === 'manage' ? 'manage' : 'home');
+    if (next === 'profile') setProfileOrigin(screen === 'settings' ? 'settings' : 'home');
     if (next === 'private') setPrivateOrigin(screen === 'settings' ? 'settings' : 'home');
     if (next === 'badges' || next === 'activity') setProgressOrigin(screen === 'stats' ? 'stats' : 'home');
     setScreen(next);
@@ -293,32 +304,49 @@ export default function App() {
   const positions = useRef<Record<KeptScreen, number>>({ home: 0, goals: 0, manage: 0, stats: 0 });
   useLayoutEffect(() => {
     const main = scroller.current;
+    if (!main) return;
+    main.scrollTop = screen === 'home' || screen === 'goals' || screen === 'manage' || screen === 'stats' ? positions.current[screen] : 0;
+  }, [screen]);
+  /* Après la peinture, donc après le menu qui a mené ici : en se fermant, il rend le
+     focus à son bouton, et l'écran était encore bloqué quand son champ l'a demandé. */
+  useEffect(() => {
+    const main = scroller.current;
     const changed = previousScreen.current !== screen;
     previousScreen.current = screen;
     if (!main) return;
-    main.scrollTop = screen === 'home' || screen === 'goals' || screen === 'manage' || screen === 'stats' ? positions.current[screen] : 0;
     // Ne pas voler le focus à un champ déjà autofocusé sur le nouvel écran.
     const active = document.activeElement;
     if (changed && !main.closest('[inert]') && (!main.contains(active) || (active instanceof HTMLElement && typeof active.checkVisibility === 'function' && !active.checkVisibility()))) {
-      main.focus({ preventScroll: true });
+      (main.querySelector<HTMLElement>('[data-premier-champ]') ?? main).focus({ preventScroll: true });
     }
   }, [screen]);
   function rememberPosition(e: React.UIEvent<HTMLElement>) {
     if (screen === 'home' || screen === 'goals' || screen === 'manage' || screen === 'stats') positions.current[screen] = e.currentTarget.scrollTop;
   }
 
+  const [homeView, setHomeView] = useState<TodayView>('today');
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [homeView]);
+  /** Un onglet mène toujours à son écran principal, même depuis « Toutes les tâches ». */
+  const showTab = (next: Screen) => {
+    setHomeView('today');
+    show(next);
+  };
+
   const [freshStart, setFreshStart] = useState(0);
-  /** Retour à l'accueil du jour, en haut et sans filtre. */
-  function goHomeAfresh() {
-    positions.current.home = 0;
+  /** Retour à une liste du jour, en haut et sans filtre : ce qu'on vient d'y ajouter se voit. */
+  function goAfresh(to: 'home' | 'manage') {
+    positions.current[to] = 0;
     setFreshStart((n) => n + 1);
-    setScreen('home');
+    setScreen(to);
   }
+  const goHomeAfresh = () => goAfresh('home');
 
   const openDetail = (habit: Habit, logs: HabitLog[]) => go(() => {
     setDetail(habit);
     setDetailLogs(logs);
-    setHabitOrigin(screen === 'manage' ? 'manage' : 'home');
+    setHabitOrigin(screen === 'manage' || screen === 'stats' ? screen : 'home');
     setHabitFromGoal(false);
     setGoalFromHabit(false);
     setScreen('detail');
@@ -376,38 +404,33 @@ export default function App() {
           (later ? ` Première fois ${format(next, differenceInCalendarDays(next, today) < 7 ? 'EEEE' : 'EEEE d MMMM', { locale: fr })}.` : ''),
         action: { label: 'Une autre', description: 'En créer une autre', run: () => openCreate() },
       });
-      if (createOrigin === 'manage') show('manage'); else go(goHomeAfresh);
+      go(() => goAfresh(createOrigin === 'manage' ? 'manage' : 'home'));
     }
   }
 
-  async function handleArchive() {
-    if (editing) {
-      const { id, name } = editing;
-      try { await archiveHabit(id); }
-      catch (error) { showNotice({ message: error instanceof Error ? error.message : 'Archivage impossible.' }); return; }
-      showNotice({
-        message: `« ${name} » est archivée. Son historique est gardé.`,
-        action: { label: 'Annuler', run: () => unarchiveHabit(id) },
-        seconds: 10,
-      });
-    }
-    go(() => {
-      setEditing(null);
-      setDetail(null);
-      setScreen(habitFromGoal ? 'goalDetail' : habitOrigin);
-      setHabitFromGoal(false);
+  /** L'habitude n'est plus là : retour à l'écran d'où l'on était venu. */
+  const leaveHabit = () => go(() => {
+    setEditing(null);
+    setDetail(null);
+    setScreen(habitFromGoal ? 'goalDetail' : habitOrigin);
+    setHabitFromGoal(false);
+  });
+
+  async function handleArchive({ id, name }: Habit) {
+    try { await archiveHabit(id); }
+    catch (error) { showNotice({ message: error instanceof Error ? error.message : 'Archivage impossible.' }); return; }
+    showNotice({
+      message: `« ${name} » est archivée. Son historique est gardé.`,
+      action: { label: 'Annuler', run: () => unarchiveHabit(id) },
+      seconds: 10,
     });
+    leaveHabit();
   }
 
   /** Suppression définitive et détachement des objectifs (P-04). */
-  async function handleDelete() {
-    if (editing) await deleteHabit(editing.id);
-    go(() => {
-      setEditing(null);
-      setDetail(null);
-      setScreen(habitFromGoal ? 'goalDetail' : habitOrigin);
-      setHabitFromGoal(false);
-    });
+  async function handleDelete({ id }: Habit) {
+    await deleteHabit(id);
+    leaveHabit();
   }
 
   function handleImported(importedProfile: Profile | null, summary: string) {
@@ -417,11 +440,6 @@ export default function App() {
       setDetail(null);
       goHomeAfresh();
     });
-    // Le profil, lui, ne se rafraîchit pas tout seul avec l'écran : `SettingsScreen`
-    // a sa PROPRE instance de `useProfile()`, sur le point d'être démontée (l'écran
-    // repasse à `home` juste au-dessus) — écrire depuis là-bas ne mettrait à jour
-    // qu'un état qui va disparaître. Seule CETTE instance-ci, dont dépendent le rail
-    // latéral (`firstName`) et la garde d'onboarding, doit être réécrite ici.
     if (importedProfile) saveProfile(importedProfile);
     // Affiché à l'arrivée : l'écran des réglages a déjà disparu.
     showNotice({ message: summary });
@@ -469,33 +487,38 @@ export default function App() {
     }
   }
 
-  async function handleAbandonGoal() {
-    if (editingGoal) await changeGoalStatus(editingGoal, 'abandoned');
-    go(() => {
-      setEditingGoal(null);
-      setGoalDetail(null);
-      setScreen('goals');
-    });
-  }
-
   const [popup,setPopup]=useState<'create'|'task'|'personal'>();
   const createHere = () => leave(() => setPopup('create'));
   const closePopup=()=>setPopup(undefined);
   const [shortcuts] = useShortcutsEnabled();
   useShortcuts(shortcuts && profile !== null, {
     onCreate: createHere,
-    onTab: (index) => leave(() => show(TABS[index]!.id)),
+    onTab: (index) => leave(() => showTab(TABS[index]!.id)),
   });
 
-  const showTabbed =
-    screen === 'home' || screen === 'stats' || screen === 'goals' || screen === 'badges' || screen === 'activity';
+  /** L'onglet dont dépend l'écran : une fiche garde le sien, le profil et les réglages n'en ont pas. */
+  const activeTab: TabbedScreen | null =
+    screen === 'goals' || screen === 'goalDetail' || screen === 'goalForm'
+      ? 'goals'
+      : screen === 'stats' || screen === 'badges' || screen === 'activity' || (screen === 'year' && yearOrigin === 'stats') || ((screen === 'detail' || (screen === 'form' && editing)) && habitOrigin === 'stats' && !habitFromGoal)
+        ? 'stats'
+        : screen === 'settings' || screen === 'profile' || screen === 'private'
+          ? null
+          : 'home';
+  /** Ni pendant une création, ni dans l'espace privé : rien n'y détourne, rien n'en sort. */
+  const showNav = screen !== 'private' && !(screen === 'form' && !editing) && !(screen === 'goalForm' && !editingGoal);
 
   if (!profile) {
     return (
       <div className="h-dvh w-full overflow-hidden">
-        <div className={FRAME_BASE}>
-          <main className="scrollarea flex-1 overflow-y-auto overflow-x-hidden">
-            <OnboardingScreen onDone={saveProfile} />
+        <div className={`${FRAME_BASE} bg-frame max-md:bg-brand-blue`}>
+          <main className="pagescroll flex-1 overflow-y-auto overflow-x-hidden bg-frame">
+            <OnboardingScreen
+              onDone={async (first, draft) => {
+                if (draft) await createHabit(draft);
+                saveProfile(first);
+              }}
+            />
           </main>
         </div>
       </div>
@@ -507,24 +530,36 @@ export default function App() {
      défile jamais. Tout le défilement a lieu dans `<main>`, une seule zone, sur
      toutes les tailles d'écran. */
   return (
+    <PersonalMenuContext value={{ initial: profile.firstName.slice(0, 1).toUpperCase(), open: () => leave(() => setPopup('personal')) }}>
     <div className="h-dvh w-full overflow-hidden">
       {/* Téléphone : une colonne, navigation en bas (zone du pouce).
           ≥ md : la navigation passe à gauche, d'où le passage en ligne. */}
-      <div className={`${FRAME_BASE} md:flex-row`}>
+      <div className={`${FRAME_BASE} bg-frame md:flex-row ${showNav ? 'max-md:bg-brand-blue' : screen === 'private' ? 'max-md:bg-brand-night' : ''}`}>
         <a href="#contenu-principal" className="skip-link" onClick={(event) => { event.preventDefault(); scroller.current?.focus({ preventScroll: true }); }}>Aller au contenu principal</a>
-        {popup==='create'&&<Panel title="Que veux-tu ajouter ?" close={closePopup}>
-          <button className="rounded-card bg-frame p-5 text-left font-bold" onClick={()=>{closePopup();openCreate()}}>Une habitude</button>
-          <button className="rounded-card bg-frame p-5 text-left font-bold" onClick={()=>{closePopup();openGoalCreate()}}>Un objectif</button>
-          <button className="rounded-card bg-frame p-5 text-left font-bold" onClick={()=>setPopup('task')}>Une tâche</button>
-        </Panel>}
-        {popup==='task'&&<TaskEditor initial={dayKey(new Date())} close={closePopup}/>}
-        {popup==='personal'&&<Panel title="Menu personnel" close={closePopup}>
-          {([['settings','Profil et réglages'],['private','Espace privé'],['badges','Réussites'],['activity','Activité']] as const).map(([id,label])=>
-            <button className="min-h-12 text-left font-bold" key={id} onClick={()=>{closePopup();show(id)}}>{label}</button>)}
-        </Panel>}
+        {popup === 'create' && (
+          <CreateMenu
+            onClose={closePopup}
+            onChoose={(what) => {
+              if (what === 'task') return setPopup('task');
+              closePopup();
+              if (what === 'habit') openCreate();
+              else openGoalCreate();
+            }}
+          />
+        )}
+        {popup === 'task' && <TaskEditor initial={dayKey(new Date())} close={closePopup} />}
+        {popup === 'personal' && (
+          <PersonalMenu
+            onClose={closePopup}
+            onChoose={(where) => {
+              closePopup();
+              show(where);
+            }}
+          />
+        )}
         <SideNav
-          current={showTabbed ? (screen as TabbedScreen) : null}
-          onNavigate={(s) => leave(() => show(s))}
+          current={activeTab}
+          onNavigate={(s) => leave(() => showTab(s))}
           onCreate={createHere}
           onOpenSettings={() => leave(() => show('settings'))}
           settingsActive={screen === 'settings'}
@@ -537,7 +572,7 @@ export default function App() {
             — sur téléphone la barre de navigation partait sous l'écran et `<main>`
             ne défilait plus du tout, faute d'être borné. `<main>` échappe à la
             règle grâce à son `overflow-y-auto`, pas cette colonne intermédiaire. */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {/* `<main>` : point de saut du lecteur d'écran, qui n'a sinon aucun moyen
               d'atteindre le contenu sans retraverser la navigation à chaque écran. */}
           <main
@@ -545,18 +580,27 @@ export default function App() {
             tabIndex={-1}
             ref={scroller}
             onScroll={rememberPosition}
-            className="pagescroll relative flex-1 overflow-y-auto overflow-x-hidden"
+            className={`pagescroll relative flex-1 bg-frame overflow-y-auto overflow-x-hidden ${showNav ? 'max-md:pb-[calc(7rem+env(safe-area-inset-bottom))]' : ''}`}
           >
             {going && <Waiting className="pointer-events-none fixed inset-x-0 top-1/2 z-40" />}
             {/* Au-dessus de tous les écrans : elle garde le précédent affiché pendant
                 que le suivant arrive, et ne sert donc qu'à un démarrage hors accueil. */}
             <Suspense fallback={<Waiting className="py-16" />}>
               <Kept screen="home" current={screen}>
-                <Today name={profile.firstName} manage={()=>show('manage')} open={openDetail} goal={openGoalDetail}
-                  goals={()=>show('goals')} personal={()=>setPopup('personal')} create={openCreate}/>
+                <Today
+                  name={profile.firstName}
+                  view={homeView}
+                  setView={setHomeView}
+                  manage={() => show('manage')}
+                  open={openDetail}
+                  goal={openGoalDetail}
+                  goals={() => show('goals')}
+                  create={() => openCreate()}
+                  createGoal={openGoalCreate}
+                />
               </Kept>
               <Kept screen="manage" current={screen}>
-                <HomeScreen
+                <ManageHabits
                   onBack={goBackSafely}
                   onOpenHabit={openDetail}
                   onOpenSettings={() => show('settings')}
@@ -569,7 +613,12 @@ export default function App() {
                 <GoalsScreen onOpenGoal={openGoalDetail} onCreate={openGoalCreate} />
               </Kept>
               <Kept screen="stats" current={screen}>
-                <StatsScreen onOpenBadges={()=>show('badges')} onOpenActivity={() => show('activity')} onOpenYear={() => openYear()} />
+                <StatsScreen
+                  onOpenBadges={() => show('badges')}
+                  onOpenActivity={() => show('activity')}
+                  onOpenYear={() => openYear()}
+                  onOpenHabit={openDetail}
+                />
               </Kept>
 
               {/* Frontière d'erreur PAR ÉCRAN, hors de la navigation : un écran qui
@@ -581,9 +630,12 @@ export default function App() {
                     key={detail.id}
                     habit={detail}
                     knownLogs={detailLogs}
-                    parent={habitFromGoal ? 'Objectif' : habitOrigin === 'manage' ? 'Gérer mes habitudes' : 'Aujourd’hui'}
+                    parent={habitFromGoal ? 'Objectif' : habitOrigin === 'manage' ? 'Mes habitudes' : habitOrigin === 'stats' ? 'Progression' : 'Aujourd’hui'}
+                    start={habitOrigin === 'stats' && !habitFromGoal ? 'calendar' : 'settings'}
                     onBack={goBack}
                     onEdit={openEdit}
+                    onArchive={handleArchive}
+                    onDelete={handleDelete}
                     onOpenGoal={openGoalOfHabit}
                   />
                 )}
@@ -591,9 +643,9 @@ export default function App() {
                 {screen === 'form' && (
                   <HabitForm
                     key={formId}
-                    parent={editing ? 'Habitude' : createOrigin === 'manage' ? 'Gérer mes habitudes' : createOrigin === 'goals' ? 'Objectifs' : createOrigin === 'stats' ? 'Progression' : 'Aujourd’hui'}
+                    parent={editing ? 'Habitude' : createOrigin === 'manage' ? 'Mes habitudes' : createOrigin === 'goals' ? 'Objectifs' : createOrigin === 'stats' ? 'Progression' : 'Aujourd’hui'}
                     {...(editing
-                      ? { habit: editing, onArchive: handleArchive, onDelete: handleDelete }
+                      ? { habit: editing }
                       : template
                         ? { template }
                         : {})}
@@ -605,7 +657,7 @@ export default function App() {
                 {screen === 'year' && (
                   <YearScreen
                     startYear={offeredYear}
-                    parent={yearOrigin === 'stats' ? 'Progression' : 'Gérer mes habitudes'}
+                    parent={yearOrigin === 'stats' ? 'Progression' : 'Mes habitudes'}
                     onBack={goBack}
                   />
                 )}
@@ -614,15 +666,27 @@ export default function App() {
 
                 {screen === 'settings' && (
                   <SettingsScreen
+                    profile={profile}
+                    parent={settingsOrigin === 'manage' ? 'Mes habitudes' : 'Aujourd’hui'}
+                    onOpenProfile={() => show('profile')}
                     onBack={goBack}
                     onImported={handleImported}
                     onOpenPrivate={() => show('private')}
                   />
                 )}
 
+                {screen === 'profile' && (
+                  <ProfileScreen
+                    profile={profile}
+                    parent={profileOrigin === 'settings' ? 'Réglages' : 'Aujourd’hui'}
+                    onSave={saveProfile}
+                    onBack={goBackSafely}
+                  />
+                )}
+
                 {screen === 'private' && (
-                  <PrivateGate onBack={goBackSafely} parent={privateOrigin === 'settings' ? 'Réglages' : 'Menu personnel'}>
-                    <PrivateScreen onBack={goBackSafely} parent={privateOrigin === 'settings' ? 'Réglages' : 'Menu personnel'} />
+                  <PrivateGate onBack={goBackSafely} parent={privateOrigin === 'settings' ? 'Réglages' : 'Aujourd’hui'}>
+                    <PrivateScreen onBack={goBack} />
                   </PrivateGate>
                 )}
 
@@ -640,8 +704,7 @@ export default function App() {
                 {screen === 'goalForm' && (
                   <GoalForm
                     key={formId}
-                    parent={editingGoal ? 'Objectif' : goalCreateOrigin === 'home' ? 'Aujourd’hui' : goalCreateOrigin === 'manage' ? 'Gérer mes habitudes' : goalCreateOrigin === 'stats' ? 'Progression' : 'Objectifs'}
-                    {...(editingGoal ? { goal: editingGoal, onAbandon: handleAbandonGoal } : {})}
+                    {...(editingGoal ? { goal: editingGoal } : {})}
                     onSubmit={handleGoalSubmit}
                     onCancel={goBackSafely}
                   />
@@ -650,29 +713,33 @@ export default function App() {
             </Suspense>
           </main>
 
+          {/* Au téléphone, messages et navigation flottent au-dessus du contenu. */}
+          <div className="pointer-events-none flex shrink-0 flex-col gap-2 max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:px-4 max-md:pb-[max(1rem,env(safe-area-inset-bottom))] [&>*]:pointer-events-auto">
           <NoticeBar />
 
           {writeErrors.message && (
             <div
               role="alert"
-              className="flex shrink-0 items-center gap-3 border-t border-line bg-surface py-1.5 pl-4 pr-1.5"
+              className="flex shrink-0 items-center gap-3 bg-surface py-1.5 pl-4 pr-1.5 max-md:rounded-card max-md:shadow-nav md:border-t md:border-line"
             >
-              <Icon name="x" size={16} stroke={1.9} className="shrink-0 text-danger" />
+              <Icon name="alert" size={20} className="shrink-0 text-danger" />
               <span className="min-w-0 flex-1 text-sm leading-snug text-ink">{writeErrors.message}</span>
               <IconButton icon="x" label="Masquer l’alerte" onClick={writeErrors.dismiss} />
             </div>
           )}
 
-          {showTabbed && (
+          {showNav && (
             <BottomNav
-              current={screen}
-              onNavigate={show}
+              current={activeTab}
+              onNavigate={(s) => leave(() => showTab(s))}
               onCreate={createHere}
             />
           )}
+          </div>
         </div>
       </div>
       <LeaveDialog />
     </div>
+    </PersonalMenuContext>
   );
 }

@@ -144,7 +144,7 @@ for (const taille of TAILLES) {
     expect(apres.navBas).toBeLessThanOrEqual(apres.hauteurEcran);
     expect(apres.resteADefiler).toBeLessThanOrEqual(1);
 
-    // Et la dernière habitude de la liste est bien lisible en fin de course.
-    await expect(page.getByText('Habitude 24')).toBeInViewport();
+    // Et ce qui ferme l'accueil est bien lisible en fin de course.
+    await expect(page.getByRole('button', { name: 'Créer un objectif' })).toBeInViewport();
   });
 }

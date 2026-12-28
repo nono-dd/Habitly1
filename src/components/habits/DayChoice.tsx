@@ -23,7 +23,7 @@ export interface DayStatus {
  * Le choix d'un jour. « Fait / pas fait » se décide ici ; les autres suivis se
  * saisissent dans la feuille, il ne leur reste qu'à pouvoir passer le jour.
  */
-export function DayChoicePicker({ habit, day }: { habit: Habit; day: DayStatus }) {
+export function DayChoicePicker({ habit, day, canSkip = true }: { habit: Habit; day: DayStatus; canSkip?: boolean }) {
   const { state, streak, onChoose } = day;
   const boolean = trackingOf(habit).type === 'BOOLEAN';
   const effect =
@@ -33,7 +33,7 @@ export function DayChoicePicker({ habit, day }: { habit: Habit; day: DayStatus }
         : 'La série repart au prochain jour fait.'
       : EFFECT[state];
   // Rien à passer un jour où rien n'est prévu, ni un jour chiffré déjà réussi.
-  if (!boolean && (state === 'done' || state === 'rest')) return null;
+  if (!boolean && (!canSkip || state === 'done' || state === 'rest')) return null;
 
   const options: [DayChoice, string, boolean][] = boolean
     ? state === 'rest'
@@ -48,6 +48,8 @@ export function DayChoicePicker({ habit, day }: { habit: Habit; day: DayStatus }
         ]
     : [[state === 'paused' ? 'open' : 'skipped', 'Passer ce jour', state === 'paused']];
 
+  const shown = canSkip ? options : options.filter(([choice]) => choice !== 'skipped');
+
   return (
     <div className="mb-5">
       <p aria-live="polite" className="text-base text-muted">
@@ -60,12 +62,13 @@ export function DayChoicePicker({ habit, day }: { habit: Habit; day: DayStatus }
         {streak > 0 && `Série : ${streak} ${streakUnit(habit, streak)}.`}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {options.map(([choice, label, selected]) => (
+        {shown.map(([choice, label, selected]) => (
           <button
             key={label}
+            type="button"
             onClick={() => void onChoose(choice)}
             aria-pressed={selected}
-            className={`${secondaryButton} flex-auto whitespace-nowrap !px-3 max-sm:!text-sm ${selected ? '!bg-ink !text-frame' : ''}`}
+            className={`${secondaryButton} flex-auto whitespace-nowrap !px-3 ${selected ? '!border-action-primary !bg-action-primary !text-on-action-primary' : ''}`}
           >
             {label}
           </button>

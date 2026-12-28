@@ -1,13 +1,10 @@
-# Design system — thème sombre « Suivi d'habitudes »
+# Design system — Hability
 
-> **Évolution Hability (26 décembre 2026) :** ce README documente le système
-> technique actuellement consommé par l'application. La nouvelle identité et les
-> règles proposées sont consolidées dans [HABILITY-Design-System.md](HABILITY-Design-System.md),
-> avec le [dossier de recherche](HABILITY-Recherche-UX.md) et les
-> [jetons candidats](hability-v0.1.tokens.css). Ces derniers ne sont pas encore
-> importés ; les règles techniques existantes restent applicables jusqu'à la migration.
-> La [spécification des composants élémentaires](HABILITY-Composants-Elementaires.md)
-> et sa [galerie interactive](hability-elements.html) constituent l'étape suivante.
+> **Depuis le 28 décembre 2026**, `tokens.css` et `base.css` portent l'identité Hability :
+> un seul thème, clair, et une seule police, Archivo, servie par l'app. Voir
+> [HABILITY-Design-System.md](HABILITY-Design-System.md). Les règles techniques ci-dessous
+> (focus, mouvement, défilement, cibles) restent valables ; ses couleurs et ses polices
+> d'exemple datent de l'ancien système.
 
 Extrait d'une application réelle. Chaque règle ci-dessous corrige un défaut qui
 avait été livré : rien n'est théorique, tout a été mesuré sur écran.

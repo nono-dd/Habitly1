@@ -25,7 +25,7 @@ export function computeAge(birthDate: string | undefined, ref: Date): number | n
   return age < 0 ? null : age;
 }
 
-/** Le prénom suffit : c'est la condition de sortie de l'onboarding. */
+/** Un profil enregistré clôt le premier lancement, même sans prénom : « Passer » est permis. */
 export function isProfileComplete(profile: Profile | null): profile is Profile {
-  return profile !== null && profile.firstName.trim() !== '';
+  return typeof profile?.firstName === 'string';
 }

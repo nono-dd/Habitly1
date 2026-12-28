@@ -86,32 +86,20 @@ describe('ConfirmDialog — clavier et focus', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('piège le Tab : depuis le dernier bouton (Supprimer), Tab revient au premier (Annuler)', async () => {
-    // jsdom ne simule pas le déplacement natif du focus par Tab — seuls les DEUX
-    // rebouclages gérés explicitement par le composant sont testables ici : ceci
-    // (dernier -> premier) et Shift+Tab (premier -> dernier, test suivant).
+  it('piège le focus : Tab après le dernier bouton revient au premier, et inversement', async () => {
+    // jsdom ne simule pas le déplacement natif du focus par Tab : seuls les deux
+    // rebouclages gérés par le composant sont testables ici.
     afficher();
-    const annuler = screen.getByText('Annuler');
-    const supprimer = screen.getByText('Supprimer');
-
-    act(() => supprimer.focus());
-    expect(document.activeElement).toBe(supprimer);
-
+    const [premier, dernier] = [screen.getByText('Supprimer'), screen.getByText('Annuler')];
+    expect(document.activeElement).toBe(dernier);
     await act(async () => {
-      supprimer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      dernier.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
-    expect(document.activeElement).toBe(annuler);
-  });
-
-  it('piège le Shift+Tab : Annuler -> Shift+Tab -> Supprimer', async () => {
-    afficher();
-    const annuler = screen.getByText('Annuler');
-    const supprimer = screen.getByText('Supprimer');
-
+    expect(document.activeElement).toBe(premier);
     await act(async () => {
-      annuler.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+      premier.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
     });
-    expect(document.activeElement).toBe(supprimer);
+    expect(document.activeElement).toBe(dernier);
   });
 
   it('rend le focus à l’élément d’origine à la fermeture', () => {

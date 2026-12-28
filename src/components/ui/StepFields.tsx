@@ -3,7 +3,7 @@ import type { ChecklistItem } from '../../db/types.ts';
 import { HABIT_NAME_MAX_LENGTH } from '../../lib/validation.ts';
 import { focusField } from './a11y.ts';
 import { Icon } from './Icon.tsx';
-import { inputClass, secondaryButton } from './kit.tsx';
+import { inputClass, linkButton } from './kit.tsx';
 
 /** Liste d'étapes à intituler, une ligne chacune (habitude ou objectif). */
 export function StepFields({
@@ -31,11 +31,11 @@ export function StepFields({
   return (
     <>
       {items.map((item, index) => (
-        <div key={item.id} className="flex items-center gap-2">
-          <label htmlFor={`${idPrefix}-${index + 1}`} className="w-5 shrink-0 text-center text-sm font-semibold text-muted">
-            <span className="sr-only">Étape </span>
-            {index + 1}
+        <div key={item.id}>
+          <label htmlFor={`${idPrefix}-${index + 1}`} className="mb-2 block text-sm font-semibold text-ink">
+            Étape {index + 1}
           </label>
+          <div className="flex items-center gap-1">
           <input
             id={`${idPrefix}-${index + 1}`}
             value={item.label}
@@ -53,14 +53,15 @@ export function StepFields({
             // n'offrirait de quoi en ressaisir une.
             disabled={items.length <= 1}
             aria-label={`Retirer l’étape ${index + 1}`}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-chip text-muted hover:text-danger disabled:opacity-30"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-chip text-muted hover:text-danger disabled:!text-line"
           >
             <Icon name="trash" size={18} />
           </button>
+          </div>
         </div>
       ))}
-      <button type="button" onClick={onAdd} className={`${secondaryButton} text-sm`}>
-        <Icon name="plus" size={15} stroke={2} />
+      <button type="button" onClick={onAdd} className={`${linkButton} self-start`}>
+        <Icon name="plus" size={20} />
         Ajouter une étape
       </button>
     </>

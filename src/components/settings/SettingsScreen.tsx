@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import {
@@ -12,46 +12,30 @@ import {
 } from '../../hooks/useBackup.ts';
 import { useSnapshots } from '../../hooks/useSnapshots.ts';
 import type { Snapshot } from '../../db/types.ts';
-import { useProfile } from '../../hooks/useProfile.ts';
-import { computeAge, type Profile } from '../../lib/profile.ts';
-import {
-  sanitizeText,
-  isValidPersonName,
-  isValidBirthDate,
-  NAME_MAX_LENGTH,
-  MIN_BIRTH_DATE,
-  MAX_AGE_YEARS,
-} from '../../lib/validation.ts';
-import { dayKey } from '../../lib/frequency.ts';
+import { useDailyReminder } from '../../hooks/useDailyReminder.ts';
+import { requestReminderPermission } from '../../hooks/useReminders.ts';
+import type { Profile } from '../../lib/profile.ts';
 import { plural } from '../../lib/tracking.ts';
 import { useDonePlace, type DonePlace } from '../../hooks/useDonePlace.ts';
-import { useMoments, useShortcutsEnabled } from '../../hooks/useStoredFlag.ts';
+import { useMoments, useShortcutsEnabled, useSounds } from '../../hooks/useStoredFlag.ts';
 import { TABS } from '../layout/tabs.ts';
-import { useTheme, type Theme } from '../../hooks/useTheme.ts';
 import { useStoragePersisted } from '../../hooks/useStorageHealth.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
-import { useToday } from '../../hooks/useToday.ts';
 import { Icon } from '../ui/Icon.tsx';
 import {
   BackHeader,
   Field,
   Segmented,
-  clickableCard,
   inputClass,
   pageWidth,
   primaryButton,
   secondaryButton,
+  Switch,
 } from '../ui/kit.tsx';
 import { Spinner } from '../ui/Spinner.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
-const titleClass = 'text-lg font-extrabold tracking-tight text-ink';
-
-const THEMES: { value: Theme; label: string }[] = [
-  { value: 'auto', label: 'Automatique' },
-  { value: 'light', label: 'Clair' },
-  { value: 'dark', label: 'Sombre' },
-];
+const titleClass = 'text-lg titre text-ink';
 
 const DONE_PLACES: { value: DonePlace; label: string }[] = [
   { value: 'inPlace', label: 'En place' },
@@ -64,19 +48,11 @@ const LIST_ORDERS = [
   { value: 'moments', label: 'Par moment' },
 ];
 
-const ON_OFF = [
-  { value: 'on', label: 'Activés' },
-  { value: 'off', label: 'Coupés' },
-];
-
 const SHORTCUTS: [keys: string, what: string][] = [
   ['N', 'Ouvrir le menu de création'],
   [`1 à ${TABS.length}`, 'Changer de vue'],
   ['Ctrl + Z', 'Annuler la dernière action'],
 ];
-
-/** Le nom est facultatif : vide est valide, le reste suit la règle des prénoms. */
-const isValidLastName = (name: string) => name.trim() === '' || isValidPersonName(name);
 
 const longDay = (iso: string) => format(new Date(iso), 'do MMMM yyyy', { locale: fr });
 
@@ -99,15 +75,17 @@ function importMessage(
 }
 
 interface SettingsScreenProps {
+  profile: Profile | null;
+  parent?: string;
   onBack: () => void;
   /** Appelé après un import réussi : les ids existants ne sont plus fiables
    *  (toutes les données ont été remplacées), à l'appelant de revenir à un état sûr.
    *  Porte aussi le profil trouvé dans le fichier (`null` si absent — sauvegarde
-   *  plus ancienne, ou profil trop malformé) : à l'appelant de le persister via
-   *  SON PROPRE `useProfile()`, cet écran étant démonté dans la foulée. Pour la même
+   *  plus ancienne, ou profil trop malformé) : à l'appelant de le persister. Pour la même
    *  raison, c'est à lui d'afficher `summary`, le résumé de ce qui a été restauré. */
   onImported: (profile: Profile | null, summary: string) => void;
   onOpenPrivate: () => void;
+  onOpenProfile: () => void;
 }
 
 type ImportState =
@@ -117,7 +95,7 @@ type ImportState =
 
 /** Ecran Réglages : export/import JSON. Pas de backend (cf. CLAUDE.md) → c'est la
  *  seule protection contre une perte de données (changement de navigateur, etc.). */
-export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsScreenProps) {
+export function SettingsScreen({ profile, parent = 'Aujourd’hui', onBack, onImported, onOpenPrivate, onOpenProfile }: SettingsScreenProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [importState, setImportState] = useState<ImportState>({ status: 'idle' });
   /** Fichier choisi et relu, en attente de confirmation (l'import écrase tout). */
@@ -125,14 +103,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
     file: File;
     preview: Awaited<ReturnType<typeof previewBackup>>;
   } | null>(null);
-  const [profile, saveProfile] = useProfile();
-  // Brouillon local : on ne persiste que des valeurs valides (prénom non
-  // vide), sinon vider le champ relancerait l'onboarding au prochain démarrage.
-  const [firstName, setFirstName] = useState(profile?.firstName ?? '');
-  const [lastName, setLastName] = useState(profile?.lastName ?? '');
-  const [birthDate, setBirthDate] = useState(profile?.birthDate ?? '');
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(getLastBackupAt);
-  const [theme, setTheme] = useTheme();
   const [donePlace, setDonePlace] = useDonePlace();
   const [moments, setMoments] = useMoments();
   const [shortcuts, setShortcuts] = useShortcutsEnabled();
@@ -141,49 +112,6 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
   const snapshots = useSnapshots();
   /** Copie choisie, en attente de confirmation. */
   const [toRestore, setToRestore] = useState<Snapshot | null>(null);
-  /** Confirmation fugace du profil. Pas de spinner ici : l'enregistrement est
-   *  synchrone (localStorage) — un indicateur d'attente serait un mensonge. */
-  const [profileSaved, setProfileSaved] = useState(false);
-  const savedTimer = useRef<number | null>(null);
-  useEffect(() => () => window.clearTimeout(savedTimer.current ?? undefined), []);
-
-  const today = useToday();
-  const age = computeAge(birthDate || undefined, today);
-  // Pas de bouton ici : chaque frappe s'enregistre, donc chaque refus se dit aussitôt.
-  const problems = {
-    first: firstName.trim() === ''
-      ? 'Écris ton prénom : sans lui, rien n’est enregistré.'
-      : isValidPersonName(firstName)
-        ? undefined
-        : 'Lettres uniquement (tirets et apostrophes acceptés).',
-    last: isValidLastName(lastName) ? undefined : 'Lettres uniquement (tirets et apostrophes acceptés).',
-    birth: isValidBirthDate(birthDate, today)
-      ? undefined
-      : `Choisis une date entre le 1er janvier 1900 et aujourd’hui (${MAX_AGE_YEARS} ans au plus).`,
-  };
-
-  /** Reflète chaque frappe dans le brouillon, ne persiste que si valide
-   *  (mêmes règles que l'onboarding — cf. lib/validation). */
-  function updateProfile(nextFirst: string, nextLast: string, nextBirth: string) {
-    setFirstName(nextFirst);
-    setLastName(nextLast);
-    setBirthDate(nextBirth);
-    if (
-      isValidPersonName(nextFirst) &&
-      isValidLastName(nextLast) &&
-      isValidBirthDate(nextBirth, new Date())
-    ) {
-      saveProfile({
-        firstName: sanitizeText(nextFirst, NAME_MAX_LENGTH),
-        lastName: sanitizeText(nextLast, NAME_MAX_LENGTH),
-        ...(nextBirth ? { birthDate: nextBirth } : {}),
-      });
-      setProfileSaved(true);
-      window.clearTimeout(savedTimer.current ?? undefined);
-      savedTimer.current = window.setTimeout(() => setProfileSaved(false), 1800);
-    }
-  }
-
   async function handleExport() {
     await exportBackup(profile);
     setLastBackupAt(getLastBackupAt());
@@ -209,11 +137,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
     setImportState({ status: 'busy' });
     try {
       const summary = await replace();
-      // Le profil importé remonte à `App` plutôt que d'être persisté ici : cet
-      // écran est démonté dans la foulée (`onImported` fait changer d'écran),
-      // donc appeler NOTRE `saveProfile` mettrait à jour un état qui disparaît
-      // aussitôt — le rail latéral et la garde d'onboarding lisent LEUR propre
-      // `useProfile()` au niveau de `App`, qu'eux seuls peuvent rafraîchir.
+      // Le profil importé remonte à `App`, qui le garde pour tous les écrans.
       onImported(
         summary.profile,
         `${done} : ${plural(summary.habits, 'habitude')}, ${plural(summary.habitLogs, 'check-in')}, ${plural(summary.earnedBadges, 'badge')}, ${plural(summary.goals, 'objectif')}${summary.tasks === undefined ? '' : ', ' + plural(summary.tasks, 'tâche')}.`,
@@ -228,75 +152,12 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
 
   return (
     <div>
-      <BackHeader title="Réglages" onBack={onBack} />
+      <BackHeader title="Réglages" parent={parent} onBack={onBack} />
 
       {/* Ordinateur : les préférences à gauche, les données à droite. */}
-      <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-2 md:gap-4 md:pt-6 xl:grid xl:grid-cols-2 xl:items-start`}>
+      <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:gap-4 md:pt-6 xl:grid xl:grid-cols-2 xl:items-start`}>
         <div className="flex flex-col gap-3 md:gap-4">
-        <section className="rounded-card bg-surface p-4 sm:p-5">
-          <div className="flex items-center justify-between">
-            <h2 className={titleClass}>Profil</h2>
-            {profileSaved && (
-              <span
-                role="status"
-                className="inline-flex items-center gap-1 text-sm font-semibold text-success"
-              >
-                <Icon name="check" size={12} stroke={2.4} />
-                Enregistré
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-sm leading-relaxed text-muted">
-            Ton prénom apparaît dans la salutation de l'accueil.
-            {age !== null && ` Tu as ${age} ans.`}
-          </p>
-          <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-4">
-            <Field label="Prénom" htmlFor="profil-prenom" error={problems.first}>
-              <input
-                id="profil-prenom"
-                value={firstName}
-                maxLength={NAME_MAX_LENGTH}
-                onChange={(e) => updateProfile(e.target.value, lastName, birthDate)}
-                autoComplete="given-name"
-                aria-invalid={problems.first !== undefined}
-                aria-describedby={problems.first && 'profil-prenom-erreur'}
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Nom" optional htmlFor="profil-nom" error={problems.last}>
-              <input
-                id="profil-nom"
-                value={lastName}
-                maxLength={NAME_MAX_LENGTH}
-                onChange={(e) => updateProfile(firstName, e.target.value, birthDate)}
-                autoComplete="family-name"
-                aria-invalid={problems.last !== undefined}
-                aria-describedby={problems.last && 'profil-nom-erreur'}
-                className={inputClass}
-              />
-            </Field>
-            <div className="col-span-2">
-              <Field label="Date de naissance" optional htmlFor="profil-naissance" error={problems.birth}>
-                <input
-                  id="profil-naissance"
-                  type="date"
-                  value={birthDate}
-                  min={MIN_BIRTH_DATE}
-                  max={dayKey(today)}
-                  onChange={(e) => updateProfile(firstName, lastName, e.target.value)}
-                  aria-invalid={problems.birth !== undefined}
-                  aria-describedby={problems.birth && 'profil-naissance-erreur'}
-                  className={inputClass}
-                />
-              </Field>
-            </div>
-          </div>
-        </section>
-
-        <section className="rounded-card bg-surface p-4 sm:p-5">
-          <h2 className={titleClass}>Apparence</h2>
-          <Segmented className="mt-3" options={THEMES} value={theme} onChange={setTheme} />
-        </section>
+        <Preferences />
 
         <section className="rounded-card bg-surface p-4 sm:p-5">
           <h2 className={titleClass}>Habitudes faites</h2>
@@ -330,22 +191,24 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
               </div>
             ))}
           </dl>
-          <Segmented
-            className="mt-4"
-            options={ON_OFF}
-            value={shortcuts ? 'on' : 'off'}
-            onChange={(v) => setShortcuts(v === 'on')}
-            label="Raccourcis clavier"
-          />
+          <div className="mt-2 border-t border-line">
+            <Switch label="Activer les raccourcis" checked={shortcuts} onChange={setShortcuts} />
+          </div>
         </section>
 
-        <button
-          onClick={onOpenPrivate}
-          className={`flex min-h-14 items-center justify-between rounded-card bg-surface px-4 text-left text-base font-bold text-ink sm:px-5 ${clickableCard}`}
-        >
-          Notes
-          <Icon name="chevronRight" size={20} stroke={2} className="text-faint" />
-        </button>
+        <div className="overflow-hidden rounded-card bg-surface">
+          {([['user', 'Mon profil', onOpenProfile], ['lock', 'Espace privé', onOpenPrivate]] as const).map(([icon, label, open], i) => (
+            <button
+              key={label}
+              onClick={open}
+              className={`flex min-h-14 w-full items-center gap-4 px-4 text-left text-base font-semibold text-ink hover:bg-hover sm:px-5 ${i ? 'border-t border-line' : ''}`}
+            >
+              <Icon name={icon} size={20} className="shrink-0 text-action-link" />
+              {label}
+              <Icon name="chevronRight" size={20} stroke={2} className="ml-auto shrink-0" />
+            </button>
+          ))}
+        </div>
 
         </div>
 
@@ -417,7 +280,7 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
           <p className="mt-1 text-sm leading-relaxed text-muted">
             Une copie par jour où tu ouvres l’app, sept au plus, et une avant chaque remplacement. Elles
             rattrapent une erreur. Si le navigateur efface tes données, elles partent aussi : exporte
-            régulièrement. « Notes » n’y est pas comprise.
+            régulièrement. L’espace privé n’y est pas compris.
           </p>
           {snapshots && snapshots.length === 0 && (
             <p className="mt-3 text-sm text-muted">La première se fera toute seule, dès ta première habitude.</p>
@@ -469,5 +332,54 @@ export function SettingsScreen({ onBack, onImported, onOpenPrivate }: SettingsSc
         </div>
       </div>
     </div>
+  );
+}
+
+/** Rappel et sons, appliqués aussitôt. */
+function Preferences() {
+  const [daily, setDaily] = useDailyReminder();
+  const [sounds, setSounds] = useSounds();
+  const [blocked, setBlocked] = useState(() => daily.on && typeof Notification !== 'undefined' && Notification.permission === 'denied');
+  const on = daily.on && !blocked;
+
+  async function toggle(next: boolean) {
+    if (!next) return setDaily({ ...daily, on: false });
+    const allowed = await requestReminderPermission();
+    setBlocked(!allowed);
+    setDaily({ ...daily, on: allowed });
+  }
+
+  return (
+    <section className="rounded-card bg-surface px-4 py-2 sm:px-5" aria-label="Rappel et sons">
+      <Switch
+        label="Rappel quotidien"
+        hint={on ? `Tous les jours à ${daily.time}` : 'Désactivé'}
+        checked={on}
+        onChange={(next) => void toggle(next)}
+      />
+      {on && (
+        <div className="pb-4 pt-1">
+          <Field label="Heure du rappel" hint="Sur 24 heures" htmlFor="rappel-heure">
+            <input
+              id="rappel-heure"
+              type="time"
+              value={daily.time}
+              onChange={(e) => e.target.value && setDaily({ ...daily, time: e.target.value })}
+              className={`${inputClass} !w-40`}
+            />
+          </Field>
+          <p className="mt-2 text-sm text-muted">Il s’affiche seulement si Hability est ouverte à cette heure-là.</p>
+        </div>
+      )}
+      {blocked && (
+        <p role="status" className="pb-4 text-base text-ink">
+          <strong className="block">Les notifications sont bloquées.</strong>
+          Autorise-les pour Hability dans les réglages du téléphone ou du navigateur, puis réactive le rappel.
+        </p>
+      )}
+      <div className="border-t border-line">
+        <Switch label="Sons de l’application" checked={sounds} onChange={setSounds} />
+      </div>
+    </section>
   );
 }

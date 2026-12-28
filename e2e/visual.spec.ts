@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ouvrir, allerA, policesPrêtes, interfaceStabilisée, remonterEnHaut } from './app.ts';
+import { ouvrir, allerA, ouvrirDerniersJours, ouvrirFiche, policesPrêtes, interfaceStabilisée, remonterEnHaut } from './app.ts';
 
 /**
  * Références visuelles — filet du chantier de consolidation du design.
@@ -52,21 +52,22 @@ for (const taille of TAILLES) {
       });
     }
 
-    test('accueil, vue détaillée', async ({ page }) => {
+    test('derniers jours', async ({ page }) => {
       await ouvrir(page);
-      await page.getByRole('button', { name: 'Vue détaillée' }).click();
+      await ouvrirDerniersJours(page);
       await policesPrêtes(page);
       await interfaceStabilisée(page);
       await remonterEnHaut(page);
-      await expect(page).toHaveScreenshot(`accueil-detaille-${taille.nom}.png`, {
+      await expect(page).toHaveScreenshot(`derniers-jours-${taille.nom}.png`, {
         maxDiffPixelRatio: 0.01,
       });
     });
 
     test('détail d’une habitude', async ({ page }) => {
       await ouvrir(page);
-      // `first` : sur ordinateur, la colonne de droite cite aussi l'habitude (défi du mois).
-      await page.getByText('Habitude 1', { exact: true }).first().click();
+      await ouvrirFiche(page, 'Habitude 1');
+      // Sur ordinateur, le calendrier est déjà à côté.
+      if (taille.width < 1280) await page.getByRole('button', { name: 'Voir le calendrier' }).click();
       await expect(page.getByText('Série actuelle')).toBeVisible();
       await policesPrêtes(page);
       await interfaceStabilisée(page);

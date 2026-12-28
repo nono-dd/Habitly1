@@ -11,6 +11,8 @@ interface SheetProps {
   /** `alertdialog` : confirmation qui interrompt. */
   role?: 'dialog' | 'alertdialog';
   onClose: () => void;
+  /** `menu` : petite liste sous l'initiale, en haut à droite. */
+  look?: 'air' | 'blanche' | 'menu';
   children: ReactNode;
 }
 
@@ -41,7 +43,7 @@ function tabbableItems(panel: HTMLElement): HTMLElement[] {
  * focus rendu à l'élément d'origine. Le focus initial va à l'élément qui l'a
  * demandé (`autoFocus`), sinon à la feuille elle-même.
  */
-export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, children }: SheetProps) {
+export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, look = 'air', children }: SheetProps) {
   const overlay = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   // Lu pendant le PREMIER rendu : `autoFocus` déplace le focus avant tout effet.
@@ -100,7 +102,7 @@ export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, child
   return createPortal(
     <div
       ref={overlay}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-8"
+      className={`fixed inset-0 z-50 flex bg-brand-night/50 ${look === 'menu' ? 'items-start justify-end px-5 pt-[calc(5.4rem+env(safe-area-inset-top))] md:pr-[4%]' : 'items-end justify-center sm:items-center sm:p-8'}`}
       onClick={onClose}
     >
       <div
@@ -112,7 +114,11 @@ export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, child
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="scrollarea max-h-[92dvh] w-full max-w-[480px] animate-sheet overflow-y-auto rounded-t-sheet bg-frame p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-lift outline-none sm:rounded-sheet"
+        className={`scrollarea overflow-y-auto shadow-lift outline-none ${
+          look === 'menu'
+            ? 'max-h-[70dvh] w-[284px] max-w-full animate-pop rounded-card bg-surface p-2'
+            : `max-h-[92dvh] w-full max-w-[480px] animate-sheet rounded-t-sheet px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6 sm:rounded-sheet ${look === 'blanche' ? 'bg-surface' : 'bg-frame'}`
+        }`}
       >
         {children}
       </div>

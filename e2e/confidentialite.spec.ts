@@ -44,5 +44,5 @@ test('la typographie tient sans réseau', async ({ page, context, baseURL }) => 
     return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family);
   });
 
-  expect(new Set(policesChargées)).toContain('DM Sans');
+  expect(new Set(policesChargées)).toContain('Archivo');
 });

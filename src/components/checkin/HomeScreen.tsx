@@ -20,7 +20,6 @@ import { fr } from 'date-fns/locale';
 import {
   useAllLogs,
   groupLogsByHabit,
-  addQuantityValue,
   setQuantityValue,
   setNote,
   toggleChecklistItem,
@@ -94,6 +93,7 @@ import {
   EmptyState,
   HabitTile,
   IconButton,
+  BackHeader,
   PageHeader,
   clickableCard,
   pageWidth,
@@ -468,17 +468,7 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
     asTable ? displayed?.flatMap((h) => meta.get(h.id)?.week.map((d) => d.state) ?? []) : [],
   );
 
-  return (
-    <div>
-      <PageHeader
-        {...(onBack ? { onBack } : {})}
-        title={
-          <>
-            Gérer mes habitudes
-          </>
-        }
-        subtitle={
-          // Au téléphone, la phrase passe sous les icônes au lieu de se couper en deux.
+  const summary = (
           <span className="block">
             <span className="inline-block first-letter:uppercase">
               {format(selected, 'EEEE d MMMM', { locale: fr })}
@@ -487,8 +477,8 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
             {!loading && total > 0 && !onlyOptional && <>. {daySummary(doneCount, total, isToday)}</>}
             {!loading && noFixedExpectations && <>. Aucune habitude obligatoire ce jour.</>}
           </span>
-        }
-      >
+  );
+  const actions = (
         <div className="flex shrink-0 self-start md:self-center">
           {hasHabits && (
             <IconButton
@@ -500,7 +490,7 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
               className={
                 variant === 'detailed'
                   ? 'bg-action-primary text-on-action-primary'
-                  : 'text-muted hover:text-ink md:bg-surface-2 md:text-ink'
+                  : 'max-md:text-inherit md:bg-surface-2 md:text-ink'
               }
             />
           )}
@@ -509,10 +499,22 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
             icon="settings"
             label="Réglages"
             onClick={onOpenSettings}
-            className="text-muted hover:text-ink md:hidden"
+            className="md:hidden"
           />
         </div>
-      </PageHeader>
+  );
+
+  return (
+    <div>
+      {wide ? (
+        <PageHeader {...(onBack ? { onBack } : {})} title="Mes habitudes" subtitle={summary}>
+          {actions}
+        </PageHeader>
+      ) : (
+        <BackHeader title="Derniers jours" parent="Mes habitudes" onBack={() => onBack?.()} subtitle={summary}>
+          {actions}
+        </BackHeader>
+      )}
 
       <div className={`${pageWidth} pb-8 xl:grid xl:items-start xl:gap-x-6 2xl:gap-x-8 ${
         hasHabits ? 'xl:grid-cols-[minmax(0,1fr)_280px] 2xl:grid-cols-[minmax(0,1fr)_320px]' : ''
@@ -520,18 +522,7 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
         <div className="@container min-w-0">
         {/* En tête, et non sous la liste : c'est la seule protection contre une perte
             de données, il faut le voir sans défiler. Il s'en va après un export. */}
-        {backupReminder && (
-          <button
-            onClick={onOpenSettings}
-            className={`mt-4 flex w-full items-center gap-3 rounded-card bg-surface px-4 py-3 text-left ${clickableCard}`}
-          >
-            <Icon name="archive" size={18} className="shrink-0 text-ink" />
-            <span className="text-sm leading-snug text-ink">
-              Tes données ne vivent que sur cet appareil : pense à exporter une sauvegarde.
-            </span>
-            <Icon name="chevronRight" size={16} stroke={2} className="ml-auto shrink-0 text-faint" />
-          </button>
-        )}
+        {backupReminder && <BackupReminder onOpen={onOpenSettings} className="mt-4" />}
 
         {hasHabits && !asTable && (
           <WeekStrip
@@ -573,7 +564,7 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
         {!isToday && (
           <button
             onClick={() => setDaysAgo(0)}
-            className="flex min-h-11 items-center gap-2 self-start rounded-chip bg-ink px-4 text-sm font-semibold text-frame transition duration-150 active:scale-[0.97]"
+            className="flex min-h-11 items-center gap-2 self-start rounded-chip bg-action-primary px-4 text-sm font-semibold text-on-action-primary transition duration-150 active:scale-[0.97]"
           >
             Revenir à aujourd’hui
             <Icon name="chevronRight" size={16} stroke={2.2} />
@@ -613,7 +604,7 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
           return (
           <section key={group.moment ?? 'all'} aria-labelledby={group.moment ? `moment-${group.moment}` : undefined}>
           {group.moment && (
-            <h2 id={`moment-${group.moment}`} className="mb-2 mt-1 text-base font-extrabold tracking-tight text-ink">
+            <h2 id={`moment-${group.moment}`} className="mb-2 mt-1 text-base titre text-ink">
               {MOMENT_LABELS[group.moment]}
             </h2>
           )}
@@ -749,18 +740,7 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
           )}
 
           {!loading && isToday && onOpenYear && offerYear !== null && yearOffer.offered && daysInYear >= YEAR_OFFER_MIN_DAYS && (
-            <Notice icon="calendar" dismissLabel="Masquer le bilan de l’année" onDismiss={yearOffer.dismiss}>
-              Ton année {offerYear} tient sur un écran.
-              <button
-                onClick={() => {
-                  yearOffer.dismiss();
-                  onOpenYear(offerYear);
-                }}
-                className="block min-h-11 font-semibold underline underline-offset-4"
-              >
-                Voir mon année
-              </button>
-            </Notice>
+            <YearNotice year={offerYear} onDismiss={yearOffer.dismiss} onOpen={onOpenYear} />
           )}
 
           {!loading && wide && (
@@ -778,8 +758,6 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
           forDate={sheet.date}
           day={sheetDay(sheet.habit, sheet.date)}
           actions={{
-            addQuantityValue: (amount, note) =>
-              addQuantityValue(sheet.habit.id, sheet.date, amount, note),
             setQuantityValue: (value, note) =>
               setQuantityValue(sheet.habit.id, sheet.date, value, note),
             setNote: (note) => setNote(sheet.habit.id, sheet.date, note),
@@ -820,8 +798,42 @@ function recapSentence({ pct, done, expected, deltaPct, bestHabit }: WeeklyRecap
 
 /* ──────────────────────────── sous-composants ──────────────────────────── */
 
+/** Autour du nouvel an, l'année écoulée. */
+export function YearNotice({ year, onDismiss, onOpen }: { year: number; onDismiss: () => void; onOpen: (year: number) => void }) {
+  return (
+    <Notice icon="calendar" dismissLabel="Masquer le bilan de l’année" onDismiss={onDismiss}>
+      Ton année {year} tient sur un écran.
+      <button
+        onClick={() => {
+          onDismiss();
+          onOpen(year);
+        }}
+        className="block min-h-11 font-semibold text-action-link underline underline-offset-4"
+      >
+        Voir mon année
+      </button>
+    </Notice>
+  );
+}
+
+/** En tête d'écran : la seule protection contre une perte de données. */
+export function BackupReminder({ onOpen, className = '' }: { onOpen: () => void; className?: string }) {
+  return (
+    <button
+      onClick={onOpen}
+      className={`flex w-full items-center gap-3 rounded-card bg-surface px-4 py-3 text-left ${clickableCard} ${className}`}
+    >
+      <Icon name="archive" size={20} className="shrink-0 text-ink" />
+      <span className="text-sm leading-snug text-ink">
+        Tes données ne vivent que sur cet appareil : pense à exporter une sauvegarde.
+      </span>
+      <Icon name="chevronRight" size={18} stroke={2} className="ml-auto shrink-0" />
+    </button>
+  );
+}
+
 /** Bandeau d'information ou d'erreur, qu'on peut masquer. */
-function Notice({
+export function Notice({
   icon,
   danger,
   children,
@@ -898,7 +910,7 @@ function WeekStrip({
                   <span
                     key={c.id}
                     className="min-h-0 flex-1 transition-colors duration-300"
-                    style={{ background: c.done ? c.color : 'var(--color-surface-2)' }}
+                    style={{ background: c.done ? 'var(--color-progress)' : 'var(--color-surface-2)' }}
                   />
                 ))
               )}
@@ -967,7 +979,7 @@ function DetailedCard({
       <div className="mt-auto flex items-baseline gap-2 text-sm text-muted">
         {meta.streak > 0 ? (
           <>
-            <span className="text-4xl font-extrabold leading-none tracking-tighter text-ink">
+            <span className="text-4xl titre leading-none text-ink">
               {meta.streak}
             </span>
             <span>{streakUnit(habit, meta.streak)} d’affilée</span>
@@ -1050,7 +1062,7 @@ function MiniHeatGrid({ habit, heatmap }: { habit: Habit; heatmap: Heatmap }) {
 }
 
 /** Même gabarit que `PaintedRow` (72 px) : l'arrivée des données ne déplace rien. */
-function HabitListSkeleton() {
+export function HabitListSkeleton() {
   return (
     <div role="status" aria-label="Chargement des habitudes" className="grid gap-2">
       {[0, 1, 2, 3].map((i) => (
@@ -1073,10 +1085,10 @@ const SUGGESTIONS = ['eau', 'meditation', 'routine-matin', 'coucher-tot'].flatMa
 );
 
 /** Tout premier écran : une action évidente, et de quoi commencer sans réfléchir. */
-function FirstHabit({ onCreate }: { onCreate: (template?: HabitTemplate) => void }) {
+export function FirstHabit({ onCreate }: { onCreate: (template?: HabitTemplate) => void }) {
   return (
     <section className="max-w-[1080px] md:pt-4">
-      <h2 className="text-xl font-extrabold tracking-tight text-ink">Choisis ta première habitude</h2>
+      <h2 className="text-xl titre text-ink">Choisis ta première habitude</h2>
       <p className="mt-1 text-base text-muted">
         Une seule suffit pour commencer. Tu pourras tout ajuster ensuite.
       </p>
@@ -1152,7 +1164,7 @@ function NotTodaySection({
 }
 
 
-function ArchivedSection() {
+export function ArchivedSection() {
   const archived = useArchivedHabits();
   const [open, setOpen] = useState(false);
   /** Habitude visée par la suppression définitive, en attente de confirmation. */
@@ -1181,7 +1193,7 @@ function ArchivedSection() {
             </div>
             <button
               onClick={() => void unarchiveHabit(habit.id)}
-              className="min-h-10 rounded-chip bg-surface-2 px-3.5 text-sm font-semibold text-ink"
+              className={`${secondaryButton} !px-3.5`}
             >
               Restaurer
             </button>

@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { createStore } from '../lib/store.ts';
 
-/** Où vont les habitudes faites, sur l'accueil. */
+/** Où vont les habitudes faites, sur l'accueil. Sans choix : sous les autres, en petit. */
 export type DonePlace = 'inPlace' | 'bottom' | 'hidden';
 
 const KEY = 'habit-tracker:donePlace';
 const read = (): DonePlace => {
   const saved = localStorage.getItem(KEY);
-  return saved === 'bottom' || saved === 'hidden' ? saved : 'inPlace';
+  return saved === 'inPlace' || saved === 'hidden' ? saved : 'bottom';
 };
 
 // Partagé : l'accueil reste ouvert derrière les réglages, il doit suivre aussitôt.

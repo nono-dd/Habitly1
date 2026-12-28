@@ -4,7 +4,7 @@ import type { Goal, GoalPriority, GoalTracking, Milestone, Measurement, Habit, H
 import { regularity } from './regularity.ts';
 import { countsTimes } from './streaks.ts';
 import { unitFactor } from '../constants/measures.ts';
-import { formatNumber, logsByDate, plural, trackingOf, unitFor } from './tracking.ts';
+import { formatNumber, formatPct, logsByDate, plural, trackingOf, unitFor } from './tracking.ts';
 import { dayKey } from './frequency.ts';
 
 /**
@@ -227,6 +227,67 @@ export function goalFacts(goal: Goal, ctx: GoalProgressContext): string | null {
       return countsTimes(ctx.habit)
         ? `${done} fois sur ${expected} prévues`
         : `${plural(done, 'jour')} sur ${expected} prévus`;
+    }
+  }
+}
+
+export interface GoalSummary {
+  /** La vraie valeur, en grand : « 375 », « 81 % ». */
+  value: string;
+  /** Ce qu'elle mesure et la cible : « sur 1 000 pages ». */
+  caption: string;
+  /** Avancement exact de 0 à 1, jamais arrondi : 99,6 % n'est pas une cible atteinte. */
+  ratio: number;
+  /** Une marche par étape, dix au plus ; 0 quand il n'y a rien à mesurer. */
+  steps: number;
+  reached: boolean;
+  /** Ce qui reste : « Encore 625 pages ». */
+  left?: string;
+}
+
+/** Ce que montre la carte d'un objectif (cf. GoalCard). */
+export function goalSummary(goal: Goal, ctx: GoalProgressContext): GoalSummary {
+  const { tracking } = goal;
+  switch (tracking.type) {
+    case 'MILESTONES': {
+      const total = ctx.milestones.length;
+      const done = ctx.milestones.filter((m) => m.done).length;
+      if (total === 0) return { value: '0', caption: 'étape pour l’instant', ratio: 0, steps: 0, reached: false };
+      return {
+        value: formatNumber(done),
+        caption: `${done >= 2 ? 'étapes' : 'étape'} sur ${formatNumber(total)}`,
+        ratio: done / total,
+        steps: Math.min(10, total),
+        reached: done === total,
+        ...(done < total ? { left: `Encore ${plural(total - done, 'étape')}` } : {}),
+      };
+    }
+    case 'QUANTITATIVE': {
+      const { startValue, targetValue, unit } = tracking;
+      const latest = sortMeasurements(goalReadings(goal, ctx)).at(-1)?.value;
+      const now = latest ?? startValue;
+      const target = `${formatNumber(targetValue)} ${unitFor(targetValue, unit)}`;
+      const reached = latest !== undefined && (targetValue >= startValue ? latest >= targetValue : latest <= targetValue);
+      return {
+        value: formatNumber(now),
+        caption: startValue === 0 && targetValue > 0 ? `sur ${target}` : `${unitFor(now, unit)}, cible : ${formatNumber(targetValue)}`,
+        ratio: reached ? 1 : targetValue === startValue ? 0 : Math.min(1, Math.max(0, (now - startValue) / (targetValue - startValue))),
+        steps: 10,
+        reached,
+        ...(reached ? {} : { left: `Encore ${formatNumber(Number(Math.abs(targetValue - now).toFixed(2)))} ${unitFor(Math.abs(targetValue - now), unit)}` }),
+      };
+    }
+    case 'QUALITATIVE': {
+      const { done, expected } = qualitativeCount(goal, ctx.habit, ctx.habitLogs, ctx.today);
+      if (!ctx.habit || expected === 0) return { value: '—', caption: 'Rien à compter pour l’instant', ratio: 0, steps: 0, reached: false };
+      return {
+        value: formatPct(Math.round((done / expected) * 100)),
+        caption: `${formatNumber(done)}/${formatNumber(expected)} ${countsTimes(ctx.habit) ? 'fois prévues' : expected >= 2 ? 'jours prévus' : 'jour prévu'}`,
+        ratio: done / expected,
+        steps: 10,
+        // Un taux sans cible déclarée peut encore bouger : il n'est jamais « atteint ».
+        reached: false,
+      };
     }
   }
 }

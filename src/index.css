@@ -9,6 +9,7 @@
    là-bas, pas ici. */
 @import "../design-system/tokens.css";
 @import "../design-system/base.css";
+@import "./components/ui/cartes.css";
 
 html,
 body,

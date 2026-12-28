@@ -15,6 +15,6 @@ export function todayHabitGroups<T extends Row>(rows: readonly T[], place: DoneP
   const groups: Group<T>[] = moments
     ? (Object.keys(MOMENT_LABELS) as Moment[]).map(moment => ({ key: moment, label: MOMENT_LABELS[moment], rows: available.filter(r => momentOf(r.h) === moment) })).filter(g => g.rows.length)
     : [{ key: 'all', rows: available }];
-  if (done.length && (place === 'bottom' || (place === 'hidden' && reveal))) groups.push({ key: 'done', label: 'Réalisées', rows: done });
+  if (done.length && (place === 'bottom' || (place === 'hidden' && reveal))) groups.push({ key: 'done', label: 'Réalisées aujourd’hui', rows: done });
   return { groups, hiddenCount: place === 'hidden' ? done.length : 0 };
 }

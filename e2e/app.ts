@@ -108,6 +108,54 @@ export async function ouvrir(page: Page) {
   await expect(page.getByText('Habitude 24')).toBeVisible();
 
   await expect(page.getByRole('heading',{name:'Mes tâches'})).toBeVisible();
+  await passerOuverture(page);
+}
+
+/** L'ouverture couvre l'écran deux secondes à chaque démarrage : une touche la passe. */
+export async function passerOuverture(page: Page) {
+  await page.keyboard.press('Shift');
+  await expect(page.locator('.intro')).toHaveCount(0);
+}
+
+/** Premier bouton visible portant ce nom. */
+export const cliquer = (page: Page, nom: string | RegExp) =>
+  page.getByRole('button', { name: nom }).locator('visible=true').first().click();
+
+/** Gérer ouvre le tableau sur grand écran ; sur téléphone, il est un pas plus loin. */
+export async function ouvrirDerniersJours(page: Page) {
+  await page.getByRole('button', { name: 'Gérer', exact: true }).click();
+  if (page.viewportSize()!.width < 768) await cliquer(page, 'Voir et cocher les derniers jours');
+  await expect(page.getByRole('button', { name: /^Voir le mercredi 12 août/ })).toBeVisible();
+}
+
+/** De l'accueil à la fiche : la feuille du jour, puis son lien vers la fiche. */
+export async function ouvrirFiche(page: Page, nom: string) {
+  await page.getByRole('button', { name: new RegExp(`^${nom}( À faire)?$`) }).first().click();
+  await cliquer(page, 'Fiche et paramètres de l’habitude');
+  await expect(page.getByRole('main').getByRole('heading', { name: nom, exact: true })).toBeVisible();
+}
+
+export async function ouvrirCreation(page: Page, quoi: 'Une habitude' | 'Un objectif' | 'Une tâche') {
+  await page.getByRole('navigation').getByRole('button', { name: 'Créer', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: quoi, exact: true }).click();
+}
+
+/** Les réglages passent par le menu personnel, présent sur l'accueil à toute taille. */
+export async function ouvrirReglages(page: Page) {
+  await allerA(page, 'Aujourd’hui');
+  await cliquer(page, 'Menu personnel');
+  await page.getByRole('dialog').getByRole('button', { name: 'Réglages', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Réglages', level: 1 })).toBeVisible();
+}
+
+/** Crée l'espace privé depuis l'accueil. Secret de test, propre à ce navigateur isolé. */
+export async function creerEspacePrive(page: Page) {
+  await cliquer(page, 'Menu personnel');
+  await page.getByRole('dialog').getByRole('button', { name: 'Espace privé', exact: true }).click();
+  await page.getByRole('textbox', { name: /^Nouveau secret/ }).fill('essai-local-assez-long');
+  await page.getByRole('textbox', { name: 'Le même secret, encore une fois' }).fill('essai-local-assez-long');
+  await cliquer(page, 'Créer mon espace');
+  await expect(page.getByRole('heading', { name: 'Ton espace est prêt' })).toBeVisible();
 }
 
 /**
@@ -184,7 +232,7 @@ export async function interfaceStabilisée(page: Page, calmeMs = 250, plafondMs 
 /** Titre affiché par chaque destination — sert d'ancre d'attente. */
 const TITRES: Record<string, string> = {
   'Aujourd’hui': 'Bonjour',
-  Stats: 'Statistiques',
+  Stats: 'Progression',
   Objectifs: 'Objectifs',
   Réussites: 'Réussites',
   Activité: 'Activité',

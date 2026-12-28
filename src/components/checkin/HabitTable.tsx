@@ -117,7 +117,7 @@ export function HabitTableRow({
           <DayCell habit={habit} day={day} />
         </button>
       ))}
-      <span className="flex items-center justify-end text-base font-extrabold tracking-tight text-ink">
+      <span className="flex items-center justify-end text-base titre text-ink">
         {/* Pas de « 0 » : les cases d'à côté montrent déjà ce qui a été tenu. */}
         {meta.streak > 0 ? (
           meta.streak
@@ -145,7 +145,7 @@ function DayCell({ habit, day }: { habit: Habit; day: HabitMeta['week'][number] 
           className="absolute inset-x-0 bottom-0 transition-[height] duration-300"
           style={{
             height: `${day.pct}%`,
-            background: `color-mix(in srgb, ${habit.color} 45%, var(--color-surface-2))`,
+            background: 'var(--color-progress)',
           }}
         />
       )}

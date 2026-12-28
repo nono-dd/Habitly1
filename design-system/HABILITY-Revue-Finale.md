@@ -13,7 +13,7 @@ Méthode : lecture du texte extrait des 58 pages, revue des planches déjà tran
 
 ## 2. Direction retenue pour l'intégration (recommandation)
 
-Ne pas rouvrir les choix graphiques déjà approuvés : logo fourni, Archivo, palette d'origine, création globale en jaune (COL09, 28 décembre 2026), validation/navigation bleu élan, vert pour les réalisations effectivement enregistrées, rose réservé à la marque et rouge fonctionnel aux erreurs/destructions. Conserver les trois destinations principales, les cartes d'habitudes à remplissage, la liste légère de tâches, les cartes objectives à valeurs réelles et marches, les formulaires progressifs et le menu personnel. Les thèmes sont des déclinaisons du même système, pas deux interfaces différentes.
+Ne pas rouvrir les choix graphiques déjà approuvés : logo fourni, Archivo, palette d'origine, création globale en bleu nuit (COL10, 28 décembre 2026), validation/navigation bleu élan, vert pour les réalisations effectivement enregistrées, rose réservé à la marque et rouge fonctionnel aux erreurs/destructions. Conserver les trois destinations principales, les cartes d'habitudes à remplissage, la liste légère de tâches, les cartes objectives à valeurs réelles et marches, les formulaires progressifs et le menu personnel. Les thèmes sont des déclinaisons du même système, pas deux interfaces différentes.
 
 Les pages 56–58 sont des annexes de recherche non retenues : ne pas les utiliser comme référence de production. Les décisions métier priment sur les exemples graphiques. Il n'est pas nécessaire de redessiner systématiquement les planches pour les écarts ci-dessous.
 

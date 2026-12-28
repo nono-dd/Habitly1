@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { ouvrir, allerA, AUJOURD_HUI } from './app.ts';
+import { ouvrir, allerA, ouvrirDerniersJours, AUJOURD_HUI } from './app.ts';
 
 /**
  * Ce qui fait de l'app une page WEB, et non l'écran de téléphone centré dans une
@@ -23,6 +23,7 @@ for (const { width, height, jours, navigation } of [
     await ouvrir(page);
 
     expect(Math.round((await barre(page).boundingBox())!.width)).toBe(navigation);
+    await ouvrirDerniersJours(page);
     await expect(cases(page, 'Habitude 1')).toHaveCount(jours);
 
     for (const onglet of ['Aujourd’hui', 'Stats', 'Réussites', 'Activité']) {
@@ -43,25 +44,28 @@ for (const { width, height, jours, navigation } of [
 test('une case du tableau corrige ce jour-là, sans toucher à aujourd’hui', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await ouvrir(page);
+  await ouvrirDerniersJours(page);
 
   // Habitude 3 : faite tous les jours depuis onze jours, sauf aujourd'hui.
-  const hier = page.getByRole('button', { name: 'Modifier Habitude 3, mardi 11 août' });
+  const hier = page.getByRole('button', { name: 'Modifier Habitude 3, mardi 11 août : Fait' });
   await hier.click();
   await page.getByRole('dialog').getByRole('button', { name: 'Pas fait' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).click();
-  await expect(page.getByRole('button', { name: 'Compléter Habitude 3, mardi 11 août' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Compléter Habitude 3, mercredi 12 août' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Modifier Habitude 3, lundi 10 août' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Compléter Habitude 3, mardi 11 août/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Compléter Habitude 3, mercredi 12 août : À faire' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Modifier Habitude 3, lundi 10 août : Fait' })).toBeVisible();
 });
 
 test('un jour choisi dans le tableau reste affiché quand la fenêtre rétrécit', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await ouvrir(page);
+  await ouvrirDerniersJours(page);
   await page.getByRole('button', { name: /^Voir le samedi 1 août/ }).click();
   await expect(page.getByText('Revenir à aujourd’hui')).toBeVisible();
 
-  await page.setViewportSize({ width: 375, height: 812 });
-  await expect(page.getByText('Habitude 24')).toBeAttached();
+  // Sept jours seulement tiennent ici : le 1er août n'y est plus, le retour si.
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(page.getByText('Habitude 24').first()).toBeAttached();
   await page.getByText('Revenir à aujourd’hui').click();
   await expect(page.getByRole('button', { name: /^Voir le mercredi 12 août/ })).toHaveAttribute(
     'aria-pressed',
@@ -72,9 +76,11 @@ test('un jour choisi dans le tableau reste affiché quand la fenêtre rétrécit
 test('une ligne du tableau se déplace à la souris', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await ouvrir(page);
-  const ligne = (nom: string) => page.getByRole('button', { name: `${nom} Tous les jours` });
-  const depart = (await ligne('Habitude 1').boundingBox())!;
-  const cible = (await ligne('Habitude 3').boundingBox())!;
+  await ouvrirDerniersJours(page);
+  const ligne = (nom: string) => page.getByRole('button', { name: new RegExp(`^${nom} Tous les jours`) });
+  // Les deux premières, déjà faites, sont rangées en bas : on déplace parmi les autres.
+  const depart = (await ligne('Habitude 3').boundingBox())!;
+  const cible = (await ligne('Habitude 5').boundingBox())!;
 
   await page.mouse.move(depart.x + 10, depart.y + 8);
   await page.mouse.down();
@@ -82,13 +88,14 @@ test('une ligne du tableau se déplace à la souris', async ({ page }) => {
   await page.mouse.up();
 
   await expect
-    .poll(async () => (await ligne('Habitude 1').boundingBox())!.y)
-    .toBeGreaterThan((await ligne('Habitude 2').boundingBox())!.y);
+    .poll(async () => (await ligne('Habitude 3').boundingBox())!.y)
+    .toBeGreaterThan((await ligne('Habitude 4').boundingBox())!.y);
 });
 
 test('l’en-tête et les jours restent visibles pendant le défilement', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await ouvrir(page);
+  await ouvrirDerniersJours(page);
   await page.evaluate(() => {
     const main = document.querySelector('main')!;
     main.scrollTop = main.scrollHeight;

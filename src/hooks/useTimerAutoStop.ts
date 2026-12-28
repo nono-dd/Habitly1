@@ -5,6 +5,7 @@ import type { Habit } from '../db/types.ts';
 import { stopTimer } from './useHabits.ts';
 import { confirmSaved, dismissNotice, showNotice, type Notice } from './useNotice.ts';
 import { trackingOf, timerTargetMs, timerElapsedMs } from '../lib/tracking.ts';
+import { soundsOn } from './useStoredFlag.ts';
 import { playTimerDone } from '../lib/sound.ts';
 
 /**
@@ -24,7 +25,7 @@ export function finishTimer(id: string, stop: () => Promise<void>): Promise<void
   const current = stopping.get(id);
   if (current) return current;
   const attempt = stop()
-    .then(playTimerDone)
+    .then(() => { if (soundsOn()) playTimerDone(); })
     .finally(() => stopping.delete(id));
   stopping.set(id, attempt);
   return attempt;

@@ -37,8 +37,8 @@ export default defineConfig(({ mode }) => ({
         short_name: 'Hability',
         description: 'Développe tes habitudes et avance vers tes objectifs personnels.',
         lang: 'fr',
-        theme_color: '#EBEFFF',
-        background_color: '#EBEFFF',
+        theme_color: '#1B3DF2',
+        background_color: '#1B3DF2',
         display: 'standalone',
         start_url: '/',
         icons: [

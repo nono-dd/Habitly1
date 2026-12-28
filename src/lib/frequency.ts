@@ -130,3 +130,9 @@ export function greeting(date: Date): string {
   if (h < 18) return 'Bonjour';
   return 'Bonsoir';
 }
+
+/** « lundi 28 décembre », avec l'année seulement si ce n'est pas la nôtre. */
+export function longDay(day: string, today: Date): string {
+  const date = parseISO(day);
+  return format(date, date.getFullYear() === today.getFullYear() ? 'EEEE d MMMM' : 'EEEE d MMMM yyyy', { locale: fr });
+}

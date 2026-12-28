@@ -4,7 +4,6 @@ import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import {
   formatNumber,
-  progressPct,
   quickAmounts,
   targetOf,
   timerTargetMs,
@@ -27,10 +26,12 @@ import { NumberInput } from '../ui/NumberInput.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import {
   Field,
-  HabitTile,
+  FieldError,
   IconButton,
   ProgressBar,
-
+  SheetActions,
+  dangerButton,
+  linkButton,
   inputClass,
   primaryButton,
   secondaryButton,
@@ -43,8 +44,7 @@ import {
  * quel pour les habitudes privées (chiffrées) comme pour les publiques.
  */
 export interface QuickEntrySheetActions {
-  addQuantityValue: (amount: number, note?: string) => Promise<void>;
-  /** Remplace le total du jour (0 = rien fait), au lieu de s'y ajouter. */
+  /** Remplace le total du jour (0 = rien fait). */
   setQuantityValue: (value: number, note?: string) => Promise<void>;
   setNote: (note: string) => Promise<void>;
   startTimer: () => Promise<void>;
@@ -71,10 +71,12 @@ interface QuickEntrySheetProps {
   day?: DayStatus | undefined;
   actions: QuickEntrySheetActions;
   onClose: () => void;
+  /** Mène à la fiche de l'habitude : historique, réglages. */
+  onOpenHabit?: (() => void) | undefined;
 }
 
-/** Saisie d'un jour : quantité (ajout ou correction), chronomètre, étapes, note. */
-export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClose }: QuickEntrySheetProps) {
+/** Saisie d'un jour : total, chronomètre, étapes, note. */
+export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClose, onOpenHabit }: QuickEntrySheetProps) {
   const tracking = trackingOf(habit);
   // Comparé au jour de `useToday`, jamais à l'horloge système directement (cf.
   // `useToday`) : sinon l'app ouverte à cheval sur minuit peut désaccorder ce
@@ -82,10 +84,13 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   // l'a ouvert avec la même `forDate`.
   const today = useToday();
   const isToday = forDate === undefined || dayKey(forDate) === dayKey(today);
-  const dayLabel = isToday ? 'aujourd’hui' : format(forDate!, 'EEEE d MMMM', { locale: fr });
-  const [amount, setAmount] = useState('');
-  /** Le champ REMPLACE le total du jour au lieu de s'y ajouter. */
-  const [correcting, setCorrecting] = useState(false);
+  const dayLabel = `${isToday ? 'aujourd’hui, ' : ''}${format(forDate ?? today, 'EEEE d MMMM', { locale: fr })}`;
+  const currentValue = todayLog?.value ?? 0;
+  /** Ce que le champ contient à l'ouverture : le total déjà noté. */
+  const totalText = currentValue > 0 ? String(currentValue).replace('.', ',') : '';
+  const [amount, setAmount] = useState(totalText);
+  const [noteOpen, setNoteOpen] = useState(tracking.type === 'BOOLEAN' || !!todayLog?.note);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [note, setNoteText] = useState(todayLog?.note ?? '');
   const [now, setNow] = useState(() => Date.now());
   // `habit` est un instantané passé en prop (pas une souscription live) : après un
@@ -138,20 +143,24 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- déclenché une seule fois, à l'atteinte
   }, [reached]);
-  // Bornée par lib/validation. Corriger accepte 0 : « finalement, rien fait ».
-  const amountNum = parseQuantity(amount, { allowZero: correcting });
+  const isTimer = tracking.type === 'QUANTITY' && tracking.inputMode === 'timer';
+  /* Le chrono ne vaut que pour aujourd'hui : un jour passé se saisit en minutes. */
+  const showTimer = isTimer && isToday;
+  const session = running || paused || finished;
+  /** Pendant une session, le total ne se corrige pas : l'arrêt va s'y ajouter. */
+  const showTotal = tracking.type === 'QUANTITY' && !(showTimer && session);
+  const amountChanged = showTotal && amount.trim() !== totalText;
+  // Bornée par lib/validation. 0 est permis : « finalement, rien fait ».
+  const amountNum = parseQuantity(amount, { allowZero: true });
   const form = useFormCheck({
     'saisie-quantite':
-      amount.trim() === ''
+      amountChanged &&
+      (amount.trim() === ''
         ? 'Écris un nombre.'
-        : amountNum === null &&
-          `Indique un nombre ${correcting ? 'entre 0 et' : 'plus grand que 0, jusqu’à'} ${formatNumber(MAX_QUANTITY_VALUE)}.`,
+        : amountNum === null && `Indique un nombre entre 0 et ${formatNumber(MAX_QUANTITY_VALUE)}.`),
   });
-  const currentValue = todayLog?.value ?? 0;
-  /** Ce que le champ contient à l'ouverture de la correction. */
-  const totalText = currentValue > 0 ? String(currentValue).replace('.', ',') : '';
-  // Un nombre tapé mais pas ajouté ne compte pas : le dire avant de le perdre.
-  useUnsavedGuard(amount.trim() !== (correcting ? totalText : ''));
+  // Un nombre tapé mais pas enregistré ne compte pas : le dire avant de le perdre.
+  useUnsavedGuard(amountChanged);
   /* `todayLog` est recalculé à chaque rendu depuis la requête live des logs
      (contrairement à `habit`, instantané figé — cf. plus haut) : cocher une
      étape se reflète donc ici sans état local optimiste. */
@@ -176,36 +185,29 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
     onClose();
   }
   const closeSafely = () => leave(close);
+  /** « Annuler » : rien de ce qui a été tapé n'est gardé. */
+  function discard() {
+    closed.current = true;
+    onClose();
+  }
   const closeRef = useRef(close);
   closeRef.current = close;
 
-  async function handleAddManual() {
-    await actions.addQuantityValue(amountNum!, noteToSave);
+  /** Enregistre d'un coup le total et la note. */
+  async function save() {
+    if (amountChanged) await actions.setQuantityValue(amountNum!, noteToSave);
+    else if (noteToSave !== undefined) {
+      await actions.setNote(noteToSave);
+      confirmSaved(noteToSave ? 'Note enregistrée.' : 'Note effacée.');
+    }
+    closed.current = true;
     onClose();
   }
 
-  /** Ajout rapide : la feuille reste ouverte, on voit le total monter — et on
-   *  peut taper deux fois. */
-  async function handleQuickAdd(value: number) {
-    await actions.addQuantityValue(value, noteToSave);
-  }
-
-  function startCorrection() {
-    setAmount(totalText);
-    setCorrecting(true);
-    form.forget();
-  }
-
-  function cancelCorrection() {
-    setAmount('');
-    setCorrecting(false);
-    form.forget();
-  }
-
-  /** La feuille reste ouverte : le nouveau total confirme la correction. */
-  async function handleCorrect() {
-    await actions.setQuantityValue(amountNum!, noteToSave);
-    cancelCorrection();
+  /** Ajout rapide : le nombre change sous les yeux, « Enregistrer » le garde. */
+  function quickAdd(n: number) {
+    const total = Number(((parseQuantity(amount, { allowZero: true }) ?? 0) + n).toFixed(6));
+    setAmount(String(total).replace('.', ','));
   }
 
   /** Démarrer (à zéro) ou reprendre après une pause — la banque n'est vidée que
@@ -249,35 +251,31 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   }
 
   async function handleCancelTimer() {
-    if (!window.confirm('Annuler la session et perdre le temps mesuré ?')) return;
     try {
       await actions.cancelTimer();
       onClose();
     } catch { setTimerError('Session non annulée. Réessaie.'); }
   }
 
-  const isTimer = tracking.type === 'QUANTITY' && tracking.inputMode === 'timer';
-  /* Le chrono ne vaut que pour aujourd'hui : un jour passé se saisit en minutes. */
-  const showTimer = isTimer && isToday;
   const target = targetOf(tracking, todayLog);
+  const unit = tracking.type === 'QUANTITY' ? tracking.unit : '';
 
   return (
     <Sheet labelledBy="saisie-titre" onClose={closeSafely}>
-      {timerError&&<p role="alert" className="text-danger">{timerError}</p>}
-      <div className="mb-5 flex items-center gap-3">
-        <HabitTile habit={habit} />
+      <div className="mb-6 flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 id="saisie-titre" className="text-lg font-extrabold leading-tight tracking-tight text-ink">
+          <h2 id="saisie-titre" className="titre break-words text-[22px] leading-tight text-ink">
             {habit.name}
           </h2>
-          <div className="mt-0.5 text-sm text-muted first-letter:uppercase">{dayLabel}</div>
+          <div className="mt-1 text-sm text-muted first-letter:uppercase">{dayLabel}</div>
         </div>
-        <IconButton icon="x" label="Fermer" onClick={closeSafely} />
+        <IconButton icon="x" label="Fermer" onClick={closeSafely} className="-mr-2.5 -mt-2.5 text-ink hover:bg-pressed" />
       </div>
+      {timerError && <div className="mb-4"><FieldError>{timerError}</FieldError></div>}
 
       {tracking.type === 'CHECKLIST' && (
         /* Chaque étape s'écrit au tap ; le jour se valide quand la dernière tombe. */
-        <ul className="mb-5 flex flex-col gap-2">
+        <ul className="ts mb-6">
           {tracking.items.map((item) => {
             const checked = checkedItems.includes(item.id);
             return (
@@ -285,21 +283,17 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
                 <button
                   onClick={() => void actions.toggleChecklistItem(item.id)}
                   aria-pressed={checked}
-                  className={`flex min-h-14 w-full items-center gap-3 rounded-card px-4 py-3 text-left text-base font-medium transition-colors ${
-                    checked ? 'text-on-color' : 'bg-surface text-ink'
-                  }`}
-                  style={checked ? { background: habit.color } : undefined}
+                  className="tp !text-ink"
                 >
                   <span
                     aria-hidden="true"
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-inner border-2 ${
-                      checked ? 'border-on-color bg-on-color' : 'border-control'
+                    className={`flex size-6 shrink-0 items-center justify-center rounded-[6px] border-2 ${
+                      checked ? 'border-progress bg-progress' : 'border-control bg-surface'
                     }`}
-                    style={checked ? { color: habit.color } : undefined}
                   >
-                    {checked && <Icon name="check" size={14} stroke={3.2} />}
+                    {checked && <Icon name="check" size={18} stroke={3} />}
                   </span>
-                  <span className="min-w-0 flex-1">{item.label}</span>
+                  <span className="min-w-0 flex-1 break-words font-medium">{item.label}</span>
                 </button>
               </li>
             );
@@ -307,48 +301,29 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
         </ul>
       )}
 
-      {tracking.type === 'QUANTITY' && (
-        <div className="mb-5 rounded-card bg-surface p-4">
-          {showTimer && (running || paused || finished) ? (
-            <div className="text-center">
+      {tracking.type === 'QUANTITY' && showTimer && (
+        <div className="mb-6 rounded-[20px] bg-surface p-4">
+          {session && (
+            <>
               <Digits ms={finished ? targetMs : elapsedMs} />
-              <div className="mt-1 text-sm text-muted">
+              <div className="mt-1 text-center text-sm text-muted">
                 {finished ? 'Objectif atteint 🎉' : `sur ${formatElapsed(targetMs)}`}
               </div>
-              {paused && <div className="mt-1 text-sm font-semibold text-ink">En pause</div>}
-            </div>
-          ) : (
-            <p aria-live="polite" className="flex items-baseline gap-2">
-              <span className="text-5xl font-extrabold leading-none tracking-tighter text-ink">
-                {formatNumber(currentValue)}
-              </span>
-              <span className="text-lg text-muted">
-                sur {formatNumber(target)} {unitFor(target, tracking.unit)}
-              </span>
-            </p>
+              {paused && <div className="mt-1 text-center text-sm font-semibold text-ink">En pause</div>}
+              <div className="my-4">
+                <ProgressBar pct={finished ? 100 : Math.min(100, (elapsedMs / targetMs) * 100)} />
+              </div>
+            </>
           )}
-          <div className="mt-4">
-            <ProgressBar
-              color={habit.color}
-              pct={
-                running || paused
-                  ? Math.min(100, (elapsedMs / targetMs) * 100)
-                  : finished
-                    ? 100
-                    : progressPct(tracking, currentValue)
-              }
-            />
-          </div>
-
-          {showTimer && !finished && !correcting && (
-            <div className="mt-4 flex gap-2">
+          {!finished && !confirmingCancel && (
+            <div className="flex gap-3">
               {running ? (
                 <button onClick={() => void handlePause()} className={`${secondaryButton} flex-1`}>
                   Pause
                 </button>
               ) : (
-                <button onClick={() => void handleStartOrResume()} className={`${primaryButton} flex-1`}>
-                  <Icon name="play" size={18} />
+                <button onClick={() => void handleStartOrResume()} className={`${paused ? secondaryButton : primaryButton} flex-1`}>
+                  {!paused && <Icon name="play" size={20} />}
                   {paused ? 'Reprendre' : 'Démarrer'}
                 </button>
               )}
@@ -361,109 +336,131 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
               )}
             </div>
           )}
-          {(running || paused) && (
-            <button
-              onClick={() => void handleCancelTimer()}
-              className="mx-auto mt-2 block min-h-10 px-3 text-sm font-medium text-muted hover:text-ink"
-            >
-              Annuler sans enregistrer
-            </button>
-          )}
-
-          {!showTimer && !correcting && (
-            <div className="mt-4 flex gap-2">
-              {quickAmounts(target, tracking.unit).map((n) => (
-                <button
-                  key={n}
-                  onClick={() => void handleQuickAdd(n)}
-                  aria-label={`Ajouter ${formatNumber(n)} ${unitFor(n, tracking.unit)}`}
-                  className={`${secondaryButton} min-w-0 flex-1 px-2`}
-                >
-                  +{formatNumber(n)}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {(!showTimer || correcting) && (
-            <form
-              noValidate
-              className="mt-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void form.submit(correcting ? handleCorrect : handleAddManual);
-              }}
-            >
-              <Field
-                label={correcting ? 'Nouveau total' : 'Autre quantité'}
-                htmlFor="saisie-quantite"
-                error={form.error('saisie-quantite')}
-              >
-                <div className="flex gap-2">
-                  <NumberInput
-                    {...form.field('saisie-quantite')}
-                    key={correcting ? 'corriger' : 'ajouter'}
-                    autoFocus={correcting}
-                    onFocus={(e) => e.currentTarget.select()}
-                    value={amount}
-                    onChange={setAmount}
-                    unit={unitName(tracking.unit)}
-                    className="flex-1"
-                  />
-                  <button type="submit" className={primaryButton}>
-                    {correcting ? 'Corriger' : 'Ajouter'}
-                  </button>
-                </div>
-              </Field>
-            </form>
-          )}
-
-          {!running && !paused && !finished && (correcting || currentValue > 0 || showTimer) && (
-            <button
-              onClick={correcting ? cancelCorrection : startCorrection}
-              className="mt-2 min-h-10 text-sm font-semibold text-muted underline decoration-control underline-offset-4 hover:text-ink"
-            >
-              {correcting
-                ? 'Annuler la correction'
-                : currentValue > 0
-                  ? 'Corriger le total'
-                  : 'Saisir le temps à la main'}
-            </button>
-          )}
+          {(running || paused) &&
+            (confirmingCancel ? (
+              <CancelSession onConfirm={() => void handleCancelTimer()} onKeep={() => setConfirmingCancel(false)} />
+            ) : (
+              <button onClick={() => setConfirmingCancel(true)} className={`${linkButton} mt-1`}>
+                Annuler la session
+              </button>
+            ))}
         </div>
       )}
 
-      {day && <DayChoicePicker habit={habit} day={day} />}
+      {/* « Fait / pas fait » se décide là ; ailleurs, le choix du jour vient après la saisie. */}
+      {day && tracking.type === 'BOOLEAN' && <DayChoicePicker habit={habit} day={day} />}
 
-      <Field label="Note du jour" optional htmlFor="saisie-note">
-        <textarea
-          id="saisie-note"
-          aria-describedby="saisie-note-aide"
-          value={note}
-          onChange={(e) => setNoteText(e.target.value)}
-          rows={2}
-          className={`${inputClass} resize-none`}
-        />
-        <p id="saisie-note-aide" className="mt-1 text-sm text-muted">
-          Elle s’enregistre quand tu fermes.
-        </p>
-      </Field>
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.submit(save);
+        }}
+      >
+        {showTotal && (
+          <div className="mb-5">
+            <Field
+              label="Total du jour"
+              hint={`Cible : ${formatNumber(target)} ${unitFor(target, unit)}`}
+              htmlFor="saisie-quantite"
+              error={form.error('saisie-quantite')}
+            >
+              <NumberInput
+                {...form.field('saisie-quantite')}
+                onFocus={(e) => e.currentTarget.select()}
+                value={amount}
+                onChange={setAmount}
+                unit={unitName(unit)}
+                className="max-w-[220px]"
+              />
+            </Field>
+            {!showTimer && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {quickAmounts(target, unit).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => quickAdd(n)}
+                    aria-label={`Ajouter ${formatNumber(n)} ${unitFor(n, unit)}`}
+                    className={`${secondaryButton} !min-h-11 !px-4`}
+                  >
+                    +{formatNumber(n)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {noteOpen ? (
+          <Field label="Note du jour" optional htmlFor="saisie-note">
+            <textarea
+              id="saisie-note"
+              value={note}
+              onChange={(e) => setNoteText(e.target.value)}
+              rows={3}
+              className={`${inputClass} resize-none`}
+            />
+          </Field>
+        ) : (
+          <button type="button" className={linkButton} onClick={() => setNoteOpen(true)}>
+            <Icon name="plus" size={20} />
+            Ajouter une note
+          </button>
+        )}
+
+        <SheetActions label="Enregistrer" onCancel={discard} />
+      </form>
+
+      {day && tracking.type !== 'BOOLEAN' && (
+        <div className="mt-6 border-t border-control pt-4 [&>div]:mb-0">
+          <DayChoicePicker habit={habit} day={day} />
+        </div>
+      )}
+
+      {onOpenHabit && (
+        <div className="mt-6 border-t border-control pt-3">
+          <button type="button" className={linkButton} onClick={() => leave(onOpenHabit)}>
+            <Icon name="dots" size={20} stroke={2.4} />
+            Fiche et paramètres de l’habitude
+          </button>
+        </div>
+      )}
     </Sheet>
   );
 }
 
-/** Temps affiché chiffre par chiffre, dans des cases de même largeur : DM Sans
- *  n'a pas de chiffres tabulaires, le compteur tremblerait à chaque seconde. */
+/** Le temps mesuré sera perdu : on le demande sur place. */
+export function CancelSession({ onConfirm, onKeep }: { onConfirm: () => void; onKeep: () => void }) {
+  return (
+    <div role="group" aria-label="Annuler cette session ?" className="mt-4">
+      <p className="text-base leading-normal text-ink">
+        Annuler cette session ? Son temps ne sera pas enregistré. Ton total ne change pas.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={dangerButton} onClick={onConfirm}>
+          Annuler la session
+        </button>
+        <button type="button" autoFocus className={secondaryButton} onClick={onKeep}>
+          Continuer
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Temps affiché chiffre par chiffre, dans des cases de même largeur : le compteur ne
+ *  tremble pas à chaque seconde. */
 function Digits({ ms }: { ms: number }) {
   const text = formatElapsed(ms);
   return (
     <div
       role="timer"
       aria-label={text}
-      className="flex justify-center text-6xl font-extrabold leading-none tracking-tighter text-ink"
+      className="flex justify-center text-5xl titre leading-none text-ink"
     >
       {[...text].map((c, i) => (
-        <span key={i} aria-hidden="true" className={`text-center ${c === ':' ? 'w-[0.3em]' : 'w-[0.62em]'}`}>
+        <span key={i} aria-hidden="true" className={`text-center ${c === ':' ? 'w-[0.35em]' : 'w-[0.78em]'}`}>
           {c}
         </span>
       ))}
@@ -471,7 +468,7 @@ function Digits({ ms }: { ms: number }) {
   );
 }
 
-function formatElapsed(ms: number): string {
+export function formatElapsed(ms: number): string {
   const totalSeconds = Math.floor(ms / 1000);
   const m = Math.floor(totalSeconds / 60);
   const s = totalSeconds % 60;

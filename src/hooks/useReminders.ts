@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
+import { format } from 'date-fns';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dueReminders, duePrivateReminders, reminderKey, reminderWindowStart } from '../lib/reminders.ts';
 import { createReminderDelivery } from '../lib/reminderDelivery.ts';
 import { useLogsSince } from './useHabitLogs.ts';
+import { useDailyReminder } from './useDailyReminder.ts';
 import { useToday } from './useToday.ts';
 
 /**
@@ -57,6 +59,21 @@ export function useReminders(): void {
     () => db.privateHabitLogs.where('date').aboveOrEqual(since).toArray(),
     [since],
   );
+
+  const [daily] = useDailyReminder();
+  useEffect(() => {
+    if (!daily.on) return;
+    function check() {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      const now = new Date();
+      if (format(now, 'HH:mm') < daily.time) return;
+      const key = reminderKey('quotidien', now);
+      void delivery.deliver([key], now, () => showReminderNotification('Hability', { body: 'Un moment pour noter ta journée ?', tag: key }));
+    }
+    check();
+    const id = setInterval(check, 30_000);
+    return () => clearInterval(id);
+  }, [daily]);
 
   useEffect(() => {
     if (!habits || !logs || !privateHabits || !privateLogs) return;

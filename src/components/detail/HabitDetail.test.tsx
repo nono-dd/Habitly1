@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 
 /**
@@ -22,6 +22,7 @@ const ecrire = vi.hoisted(() => ({
   toggleCheckin: vi.fn(async (_habitId: string, _date: Date) => {}),
   pauseHabit: vi.fn(async (_id: string, _days: number | null) => {}),
   resumeHabit: vi.fn(async (_id: string) => {}),
+  setQuantityValue: vi.fn(async (_id: string, _date: Date, _value: number) => {}),
   setDay: vi.fn(async (_id: string, _date: Date, _choice: string) => {}),
 }));
 
@@ -29,6 +30,7 @@ vi.mock('../../hooks/useHabitLogs.ts', () => ({
   useLogsOfHabit: () => etat.logs,
   toggleCheckin: ecrire.toggleCheckin,
   addQuantityValue: vi.fn(),
+  setQuantityValue: ecrire.setQuantityValue,
   setNote: vi.fn(),
   toggleChecklistItem: vi.fn(),
 }));
@@ -67,10 +69,13 @@ const log = (date: string): HabitLog => ({
   createdAt: `${date}T08:00:00.000Z`,
 });
 
-function afficher(logs: HabitLog[], h: Habit = habit()) {
+function afficher(logs: HabitLog[], h: Habit = habit(), vue: 'calendar' | 'settings' = 'calendar') {
   etat.logs = logs;
-  return render(<HabitDetail habit={h} onBack={vi.fn()} onEdit={vi.fn()} />);
+  return render(<HabitDetail habit={h} start={vue} onBack={vi.fn()} onEdit={vi.fn()} />);
 }
+
+/** Un jour du mois affiché. */
+const jourDuMois = (nom: RegExp) => screen.getByRole('button', { name: nom });
 
 /** Valeur d'un compteur, lue via son libellé (les trois se ressemblent). */
 function compteur(label: string): string {
@@ -128,28 +133,27 @@ describe('HabitDetail — accès à la saisie du jour', () => {
     },
   });
 
-  it('une habitude à ÉTAPES propose la carte « Aujourd’hui »', () => {
-    // Sans elle, cocher ses étapes depuis cette fiche imposait un détour par un
-    // tap sur la heatmap — la carte n'existait que pour les habitudes chiffrées.
+  it('une habitude à ÉTAPES se corrige dans sa feuille', () => {
     afficher([], checklist);
-
-    expect(screen.getByRole('button', { name: /^Aujourd’hui/ })).toBeTruthy();
-    expect(screen.getByText('0 / 2 étapes')).toBeTruthy();
+    fireEvent.click(jourDuMois(/^mercredi 12 août 2026/));
+    expect(screen.getByText('0/2 étapes · À faire')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Corriger Aujourd’hui' }));
+    expect(within(screen.getByRole('dialog')).getByText('Échauffement')).toBeTruthy();
   });
 
-  it('une habitude BOOLEAN se coche d’ici, sans attendre la base', () => {
-    ecrire.toggleCheckin.mockClear();
-    afficher([]);
-    const carte = screen.getByRole('button', { name: /^Aujourd’hui/ });
-    expect(carte.textContent).toBe('Aujourd’huiPas encore faitCocher');
-    fireEvent.click(carte);
-    expect(ecrire.toggleCheckin).toHaveBeenCalledWith('h1', AUJOURD_HUI);
-    expect(carte.textContent).toBe('Aujourd’huiFaitDécocher');
+  it('une quantité se remplace sur place', async () => {
+    afficher([{ ...log('2026-08-11'), value: 12 }], habit({ tracking: { type: 'QUANTITY', unit: 'pages', target: 20, inputMode: 'manual' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Corriger Hier' }));
+    const champ = screen.getByLabelText('Total du jour');
+    expect(champ).toHaveProperty('value', '12');
+    fireEvent.change(champ, { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(ecrire.setQuantityValue).toHaveBeenCalledWith('h1', new Date(2026, 7, 11), 20));
   });
 
   it('un jour qui ne porte qu’une note n’est pas fait', () => {
     afficher([{ ...log('2026-08-12'), value: 0, target: 1, note: 'Malade' }]);
-    expect(screen.getByRole('button', { name: /^Aujourd’hui.*Cocher$/ })).toBeTruthy();
+    expect(jourDuMois(/^mercredi 12 août 2026 : À faire$/)).toBeTruthy();
     expect(screen.getByText('Malade')).toBeTruthy();
   });
 });
@@ -172,27 +176,27 @@ describe('HabitDetail — jours passés et pause', () => {
     jour(/^mardi 11 août 2026 : Rien de prévu$/);
   });
 
-  it('un jour d’avant demande lequel il était, sans rien écrire avant le choix', () => {
-    afficher([log('2026-08-12')]);
-    fireEvent.click(jour(/^mardi 11 août 2026/));
-    expect(ecrire.toggleCheckin).not.toHaveBeenCalled();
-
-    const feuille = within(screen.getByRole('dialog'));
-    expect(feuille.getByText(/La série a repris depuis/)).toBeTruthy();
-    expect(feuille.getByRole('button', { name: 'Pas fait' })).toHaveProperty('ariaPressed', 'true');
-    fireEvent.click(feuille.getByRole('button', { name: 'Passer ce jour' }));
-    expect(ecrire.setDay).toHaveBeenCalledWith('h1', new Date(2026, 7, 11), 'skipped');
+  it('le même jour se lit aussi dans le mois', () => {
+    afficher([log('2026-08-10')], habit({ pauses: [{ from: '2026-08-11', until: '2026-08-12' }] }));
+    jourDuMois(/^dimanche 9 août 2026 : Non réalisée$/);
+    jourDuMois(/^lundi 10 août 2026 : Réalisée$/);
+    jourDuMois(/^mardi 11 août 2026 : Ignorée$/);
+    jourDuMois(/^mercredi 12 août 2026 : À faire$/);
   });
 
-  it('aujourd’hui se coche toujours d’un seul geste', () => {
-    afficher([]);
-    fireEvent.click(jour(/^mercredi 12 août 2026/));
-    expect(ecrire.toggleCheckin).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('dialog')).toBeNull();
+  it('un jour d’avant demande lequel il était, sans rien écrire avant le choix', async () => {
+    afficher([log('2026-08-12')]);
+    fireEvent.click(jourDuMois(/^mardi 11 août 2026/));
+    fireEvent.click(screen.getByRole('button', { name: 'Corriger Hier' }));
+    expect(ecrire.toggleCheckin).not.toHaveBeenCalled();
+    expect(ecrire.setDay).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Ignor|Passer/ }));
+    await waitFor(() => expect(ecrire.setDay).toHaveBeenCalledWith('h1', new Date(2026, 7, 11), 'skipped'));
   });
 
   it('met en pause pour la durée choisie', () => {
-    afficher([]);
+    afficher([], habit(), 'settings');
+    fireEvent.click(bouton(/^Options de l’habitude$/));
     fireEvent.click(bouton(/^Mettre en pause$/));
     fireEvent.click(bouton(/^Une semaine/));
     expect(ecrire.pauseHabit).toHaveBeenCalledWith('h1', 7);
@@ -200,8 +204,8 @@ describe('HabitDetail — jours passés et pause', () => {
   });
 
   it('en pause, annonce la reprise et permet de l’avancer', () => {
-    afficher([], habit({ pauses: [{ from: '2026-08-10', until: '2026-08-21' }] }));
-    expect(screen.getByText(/Reprise le vendredi 21 août/)).toBeTruthy();
+    afficher([], habit({ pauses: [{ from: '2026-08-10', until: '2026-08-21' }] }), 'settings');
+    expect(screen.getByText(/En pause jusqu’au vendredi 21 août/)).toBeTruthy();
     fireEvent.click(bouton(/^Reprendre$/));
     expect(ecrire.resumeHabit).toHaveBeenCalledWith('h1');
   });
@@ -234,8 +238,8 @@ describe('HabitDetail — grille des jours', () => {
 
   it('tant que l’historique n’est pas lu, ne montre pas une série à zéro', () => {
     etat.logs = undefined as unknown as unknown[];
-    render(<HabitDetail habit={habit()} onBack={vi.fn()} onEdit={vi.fn()} />);
+    render(<HabitDetail habit={habit()} start="calendar" onBack={vi.fn()} onEdit={vi.fn()} />);
     expect(screen.queryByRole('grid')).toBeNull();
-    expect(screen.getByText('Série actuelle').closest('.invisible')).toBeTruthy();
+    expect(screen.queryByText('Série actuelle')).toBeNull();
   });
 });

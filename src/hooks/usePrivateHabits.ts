@@ -3,11 +3,12 @@ import { sessionDays, SessionDatesUnavailable, validSessionBank } from '../lib/s
 import { knownTracking, reviseTracking } from '../lib/versions.ts';
 import { dayKey } from '../lib/frequency.ts';
 import { useEffect, useState } from 'react';
+import { addDays } from 'date-fns';
 import Dexie from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import { currentTarget, timerElapsedMs, timerState, trackingOf } from '../lib/tracking.ts';
-import { addPause } from '../lib/pauses.ts';
+import { addPause, pauseOn, removePause } from '../lib/pauses.ts';
 import {
   nextFrequencyHistory,
   pausesAfterResuming,
@@ -17,6 +18,7 @@ import {
 import { isOver } from '../lib/streaks.ts';
 import type {
   Habit,
+  Pause,
   StoredPrivateHabit,
   PrivateHabitPayload,
   PrivateHabitLogPayload,
@@ -35,12 +37,12 @@ import { useVault } from './useVault.tsx';
  */
 
 /** Ce qu'un rappel laisse en clair, et rien de plus ; `undefined` sans rappel. La date
- *  de fin n'en fait pas partie : une fois passée, c'est la prochaine ouverture de la
+ *  de fin et la pause n'en font pas partie : une fois passée, c'est la prochaine ouverture de la
  *  section qui retire le rappel (cf. `syncClearReminders`). */
 function clearReminder(
-  payload: Pick<PrivateHabitPayload, 'reminderTime' | 'frequency' | 'endDate'>,
+  payload: Pick<PrivateHabitPayload, 'reminderTime' | 'frequency' | 'endDate' | 'pauses'>,
 ): StoredPrivateHabit['reminder'] {
-  return payload.reminderTime && !isOver(new Date(), payload)
+  return payload.reminderTime && !isOver(new Date(), payload) && !pauseOn(payload, dayKey(new Date()))
     ? { time: payload.reminderTime, frequency: payload.frequency }
     : undefined;
 }
@@ -237,6 +239,29 @@ export async function unarchivePrivateHabit(key: CryptoKey, id: string): Promise
     delete payload.archivedFrom;
     await db.privateHabits.update(id, { archived: false, ...await Dexie.waitFor(encryptJson(key, payload)) });
   });
+}
+
+/** Pause d'une habitude privée ; mêmes règles que `pauseHabit` et `resumeHabit`. Le rappel
+ *  en clair se tait pendant ce temps, et revient à la prochaine ouverture de la section. */
+async function changePrivatePauses(key: CryptoKey, id: string, change: (pauses: Pause[] | undefined) => Pause[]): Promise<void> {
+  await db.transaction('rw', db.privateHabits, async () => {
+    const row = await db.privateHabits.get(id);
+    if (!row) return;
+    const payload = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, row));
+    payload.pauses = change(payload.pauses);
+    await db.privateHabits.update(id, { ...await Dexie.waitFor(encryptJson(key, payload)), reminder: clearReminder(payload) });
+  });
+}
+
+export async function pausePrivateHabit(key: CryptoKey, id: string, days: number | null): Promise<void> {
+  const today = new Date();
+  const from = dayKey(today);
+  const until = days === null ? undefined : dayKey(addDays(today, days));
+  await changePrivatePauses(key, id, (p) => addPause(removePause(p, from), from, until));
+}
+
+export async function resumePrivateHabit(key: CryptoKey, id: string): Promise<void> {
+  await changePrivatePauses(key, id, (p) => removePause(p, dayKey(new Date())));
 }
 
 /** L'état du chronomètre est en clair (cf. types.ts) : pas besoin de la clé pour

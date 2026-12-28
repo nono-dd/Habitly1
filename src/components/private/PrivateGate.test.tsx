@@ -72,7 +72,7 @@ describe('PrivateGate — chargement et déverrouillé', () => {
     etat.unlocked = true;
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
     expect(screen.getByText('Contenu privé')).toBeTruthy();
-    expect(screen.queryByText('Mot de passe')).toBeNull();
+    expect(screen.queryByText('Ton secret')).toBeNull();
   });
 });
 
@@ -81,37 +81,38 @@ describe('PrivateGate — création du coffre (aucun coffre existant)', () => {
     etat.hasVault = false;
   });
 
-  it('refuse moins de 4 caractères ; la règle est écrite avant qu’on se trompe', async () => {
+  it('refuse moins de 15 caractères ; la règle est écrite avant qu’on se trompe', async () => {
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
-    setInput(screen.getByLabelText('Mot de passe (4 caractères au moins)'), 'abc');
-    setInput(screen.getByLabelText('Confirmer le mot de passe'), 'abc');
-    await act(async () => screen.getByText('Créer').click());
+    setInput(screen.getByLabelText(/^Nouveau secret/, { selector: 'input' }), 'quatorze-signe');
+    expect(screen.getByText('15 caractères minimum')).toBeTruthy();
+    setInput(screen.getByLabelText('Le même secret, encore une fois'), 'quatorze-signe');
+    await act(async () => screen.getByText('Créer mon espace').click());
     expect(screen.getByRole('alert').id).toBe('coffre-mdp-erreur');
     expect(ecrire.setup).not.toHaveBeenCalled();
   });
 
   it('signale une confirmation qui ne correspond pas, sans appeler setup', async () => {
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
-    setInput(screen.getByLabelText(/^Mot de passe/), 'abcd1234');
-    setInput(screen.getByLabelText('Confirmer le mot de passe'), 'autrechose');
+    setInput(screen.getByLabelText(/^Nouveau secret/, { selector: 'input' }), 'abcd 1234 efgh 5678');
+    setInput(screen.getByLabelText('Le même secret, encore une fois'), 'autrechose');
 
     await act(async () => {
-      screen.getByText('Créer').click();
+      screen.getByText('Créer mon espace').click();
     });
-    expect(screen.getByRole('alert').textContent).toBe('Les mots de passe ne correspondent pas.');
-    expect(document.activeElement).toBe(screen.getByLabelText('Confirmer le mot de passe'));
+    expect(screen.getByRole('alert').textContent).toBe('Les deux secrets sont différents.');
+    expect(document.activeElement).toBe(screen.getByLabelText('Le même secret, encore une fois'));
     expect(ecrire.setup).not.toHaveBeenCalled();
   });
 
-  it('crée le coffre une fois les deux mots de passe alignés', async () => {
+  it('crée le coffre une fois les deux secrets identiques', async () => {
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
-    setInput(screen.getByLabelText(/^Mot de passe/), 'abcd1234');
-    setInput(screen.getByLabelText('Confirmer le mot de passe'), 'abcd1234');
+    setInput(screen.getByLabelText(/^Nouveau secret/, { selector: 'input' }), 'abcd 1234 efgh 5678');
+    setInput(screen.getByLabelText('Le même secret, encore une fois'), 'abcd 1234 efgh 5678');
 
     await act(async () => {
-      screen.getByText('Créer').click();
+      screen.getByText('Créer mon espace').click();
     });
-    expect(ecrire.setup).toHaveBeenCalledWith('abcd1234');
+    expect(ecrire.setup).toHaveBeenCalledWith('abcd 1234 efgh 5678');
   });
 });
 
@@ -120,25 +121,40 @@ describe('PrivateGate — déverrouillage (coffre existant)', () => {
     etat.hasVault = true;
   });
 
+  it('un ancien secret, plus court, ouvre toujours son espace', async () => {
+    render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
+    setInput(screen.getByLabelText('Ton secret'), 'abcd');
+    await act(async () => screen.getByText('Ouvrir').click());
+    expect(ecrire.unlock).toHaveBeenCalledWith('abcd');
+  });
+
+  it('le secret se relit sur demande', () => {
+    render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
+    const input = screen.getByLabelText('Ton secret') as HTMLInputElement;
+    expect(input.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: 'Afficher : Ton secret' }));
+    expect(input.type).toBe('text');
+  });
+
   it('sans saisie, dit quoi écrire et n’essaie rien', async () => {
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
-    await act(async () => screen.getByText('Déverrouiller').click());
-    expect(screen.getByRole('alert').textContent).toBe('Écris ton mot de passe.');
+    await act(async () => screen.getByText('Ouvrir').click());
+    expect(screen.getByRole('alert').textContent).toBe('Écris ton secret.');
     expect(ecrire.unlock).not.toHaveBeenCalled();
   });
 
   it('affiche une erreur sur mot de passe incorrect, sans vider le champ', async () => {
     ecrire.unlock.mockResolvedValue(false);
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
-    const input = screen.getByLabelText('Mot de passe') as HTMLInputElement;
+    const input = screen.getByLabelText('Ton secret') as HTMLInputElement;
     setInput(input, 'faux-mdp');
 
     await act(async () => {
-      screen.getByText('Déverrouiller').click();
+      screen.getByText('Ouvrir').click();
     });
 
     expect(ecrire.unlock).toHaveBeenCalledWith('faux-mdp');
-    expect(screen.getByText('Mot de passe incorrect.')).toBeTruthy();
+    expect(screen.getByText('Ce secret n’est pas le bon. Vérifie-le, puis réessaie.')).toBeTruthy();
     expect(input.value).toBe('faux-mdp'); // la saisie n'est pas perdue après un échec
     setInput(input, 'faux-mdpp');
     expect(screen.queryByRole('alert')).toBeNull(); // on corrige : le reproche s'en va
@@ -146,7 +162,7 @@ describe('PrivateGate — déverrouillage (coffre existant)', () => {
 
   it('Entrée dans le champ déclenche la même validation que le bouton', async () => {
     render(<PrivateGate onBack={vi.fn()}>Contenu privé</PrivateGate>);
-    const input = screen.getByLabelText('Mot de passe') as HTMLInputElement;
+    const input = screen.getByLabelText('Ton secret') as HTMLInputElement;
     setInput(input, 'bon-mdp');
 
     await act(async () => {
@@ -188,7 +204,7 @@ describe('PrivateGate — import de sauvegarde', () => {
     });
 
     await act(async () => {
-      setInput(screen.getByLabelText('Mot de passe de la sauvegarde') as HTMLInputElement, 'mot-de-passe');
+      setInput(screen.getByLabelText('Secret de la sauvegarde') as HTMLInputElement, 'mot-de-passe');
     });
     await act(async () => {
       screen.getByText('Remplacer').click();

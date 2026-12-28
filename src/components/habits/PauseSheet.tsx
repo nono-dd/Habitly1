@@ -30,7 +30,7 @@ export function PauseSheet({
     <Sheet labelledBy="pause-titre" describedBy="pause-effet" onClose={onClose}>
       <div className="mb-4 flex items-center gap-3">
         <HabitTile habit={habit} />
-        <h2 id="pause-titre" className="min-w-0 flex-1 text-lg font-extrabold leading-tight tracking-tight text-ink">
+        <h2 id="pause-titre" className="min-w-0 flex-1 text-lg titre leading-tight text-ink">
           Mettre « {habit.name} » en pause
         </h2>
         <IconButton icon="x" label="Fermer" onClick={onClose} />

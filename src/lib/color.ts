@@ -5,15 +5,12 @@ import { trackingOf } from './tracking.ts';
 
 /** Utilitaires couleur purs. */
 
-/** Convertit un hex (#rrggbb) en rgba avec l'alpha donné. Sert aux fonds teintés
- *  des pastilles d'icône (cf. `hexTint` du design, alpha .14 par défaut). */
-export function tint(hex: string, alpha = 0.14): string {
-  const h = hex.replace('#', '');
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
+/** Le vert de ce qui est fait, le même pour toutes les habitudes. */
+export const DONE = 'var(--color-progress)';
+
+/** Ce vert, plus ou moins franc. */
+export const tint = (alpha: number): string =>
+  alpha >= 1 ? DONE : `color-mix(in srgb, ${DONE} ${Math.round(alpha * 100)}%, var(--color-surface))`;
 
 /** Opacité par niveau d'intensité de cellule (cf. `cellIntensity`). Le niveau 1
  *  est déjà un jour RÉUSSI : il doit se voir comme tel sur fond clair, d'où un
@@ -28,7 +25,7 @@ export const INTENSITY_ALPHA: Record<0 | 1 | 2 | 3 | 4, number> = {
 
 /**
  * Apparence d'un jour, partagée par toutes les vues (cf. lib/dayState). Une règle :
- * l'aplat de couleur veut dire « fait », et lui seul. Les autres états se
+ * l'aplat de vert veut dire « fait », et lui seul. Les autres états se
  * distinguent par leur FORME, pas par une autre couleur : case vide (manqué), case
  * cerclée (gelé), trait (en pause), point (rien de prévu), contour (à faire).
  *
@@ -46,19 +43,19 @@ export function cellStyle(
       return {
         background:
           trackingOf(habit).type === 'BOOLEAN'
-            ? habit.color
-            : tint(habit.color, INTENSITY_ALPHA[cell.level]),
+            ? DONE
+            : tint(INTENSITY_ALPHA[cell.level]),
       };
     case 'unknown':
       return { background: 'repeating-linear-gradient(135deg, transparent 0 3px, var(--color-control) 3px 4px)' };
     case 'partial':
-      return { background: `linear-gradient(to top, ${habit.color} 50%, var(--color-surface-2) 50%)` };
+      return { background: `linear-gradient(to top, ${DONE} 50%, var(--color-surface-2) 50%)` };
     case 'missed':
       return { background: 'var(--color-surface-2)' };
     case 'frozen':
       return {
         background: 'var(--color-surface-2)',
-        boxShadow: `inset 0 0 0 ${big ? 2 : 1.5}px ${habit.color}`,
+        boxShadow: `inset 0 0 0 ${big ? 2 : 1.5}px ${mark}`,
       };
     case 'todo':
       return { background: 'transparent', boxShadow: `inset 0 0 0 ${big ? 2 : 1.5}px ${mark}` };

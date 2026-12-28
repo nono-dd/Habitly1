@@ -28,3 +28,7 @@ export const useMoments = storedFlag('habit-tracker:moments', false);
 
 /** Raccourcis clavier. */
 export const useShortcutsEnabled = storedFlag('habit-tracker:shortcuts', true);
+
+/** Sons de l'application (fin de chronomètre). */
+export const useSounds = storedFlag('habit-tracker:sounds', true);
+export const soundsOn = () => localStorage.getItem('habit-tracker:sounds') !== '0';

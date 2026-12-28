@@ -18,6 +18,8 @@ Date : 28 décembre 2026.
 
 ## Derniers résultats et travaux ouverts
 
-Voir `HABILITY-Stabilisation-06-Recette.md` : 121 tests ciblés distincts et 23 parcours Chromium réussis (dont un scénario volumineux relancé). Build, typecheck et lint ciblé réussis. La suite générale reste à exécuter et 19 anciens parcours restent à qualifier ; vérifier aussi l'arrêt automatique des chronomètres en cas d'erreur, le focus, et la recette physique.
+Nouveau design mobile appliqué le 28 décembre 2026 (voir la note en tête de `design-system/HABILITY-Design-System.md`). 1 049 tests unitaires et 98 parcours Chromium réussis, dont les 19 anciens parcours restés à qualifier. Restent : essai sur un vrai téléphone, Safari et Firefox, lecteur d'écran.
+
+Prévu par les maquettes, pas encore possible sans nouvelles données : méthode « Confirmer un résultat », seuil de régularité en %, objectif sans échéance, raccourci d'ajout choisi par habitude. Le rappel quotidien ne sonne que si l'app est ouverte.
 
 Ce point de reprise n'est pas une certification de publication. Les données utilisateur résident dans le navigateur : exporter séparément les sauvegardes publique et privée depuis Hability si l'on souhaite conserver aussi ces données. L'archive du projet ne les contient pas.

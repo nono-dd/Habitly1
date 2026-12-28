@@ -29,6 +29,7 @@ export function NumberInput({ value, onChange, unit, steps, className = '', ...i
           onClick={() => steps.lower !== null && onChange(typed(steps.lower))}
         />
       )}
+      <span className={`relative flex min-w-0 ${steps ? '' : 'flex-1'}`}>
       <input
         inputMode="decimal"
         autoComplete="off"
@@ -36,8 +37,14 @@ export function NumberInput({ value, onChange, unit, steps, className = '', ...i
         aria-describedby={describedBy || undefined}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={`${inputClass} ${steps ? '!w-24 text-center text-lg font-bold' : 'flex-1'}`}
+        className={`${inputClass} ${steps ? '!w-24 text-center !text-lg font-bold' : 'flex-1'} ${unit && !steps ? 'pr-[45%]' : ''}`}
       />
+      {unit && !steps && (
+        <span id={unitId} className="pointer-events-none absolute inset-y-0 right-4 flex max-w-[42%] items-center text-base text-muted">
+          <span className="truncate">{unit}</span>
+        </span>
+      )}
+      </span>
       {steps && (
         <StepButton
           icon="plus"
@@ -46,7 +53,7 @@ export function NumberInput({ value, onChange, unit, steps, className = '', ...i
           onClick={() => steps.higher !== null && onChange(typed(steps.higher))}
         />
       )}
-      {unit && (
+      {unit && steps && (
         <span id={unitId} className="min-w-0 max-w-[40%] break-words text-sm text-muted">
           {unit}
         </span>
@@ -72,7 +79,7 @@ function StepButton({
       onClick={onClick}
       aria-label={label}
       disabled={disabled}
-      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-chip bg-surface-2 text-ink ${press} disabled:opacity-40`}
+      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-chip border border-control bg-surface text-ink ${press} hover:bg-hover disabled:border-line disabled:text-muted`}
     >
       <Icon name={icon} size={20} stroke={2.2} />
     </button>

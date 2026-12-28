@@ -17,7 +17,7 @@ export function DayCard({
   return (
     <section className="hidden rounded-card bg-surface p-5 xl:block">
       <h2 className="text-sm font-semibold text-muted">{title}</h2>
-      <p className="mt-2 text-6xl font-extrabold leading-none tracking-tighter text-ink">
+      <p className="mt-2 text-5xl titre leading-none text-ink">
         {day.cells.length === 0 ? (
           'Libre'
         ) : (
@@ -32,7 +32,7 @@ export function DayCard({
           <span
             key={c.id}
             className="min-w-0 flex-1 transition-colors duration-300"
-            style={{ background: c.done ? c.color : 'var(--color-surface-2)' }}
+            style={{ background: c.done ? 'var(--color-progress)' : 'var(--color-surface-2)' }}
           />
         ))}
       </div>
@@ -74,7 +74,7 @@ export function OngoingChallenges({
                 {progress.done} / {progress.target} jours
               </span>
             </div>
-            <ProgressBar pct={progress.pct} color={habit.color} />
+            <ProgressBar pct={progress.pct} />
           </li>
         ))}
       </ul>

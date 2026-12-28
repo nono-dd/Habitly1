@@ -1,75 +1,69 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   JETONS — Hability
+   JETONS — Hability (maquettes mobiles validées le 28 décembre 2026)
    ═══════════════════════════════════════════════════════════════════════════
 
-   Première migration : les utilitaires historiques restent disponibles et les
-   nouvelles actions utilisent des rôles explicites. Les couleurs des habitudes
-   enregistrées restent inchangées jusqu'à la migration des cartes de suivi.
+   Un seul thème, clair, quel que soit le réglage de l'appareil.
 
-   ── Deux thèmes ──
-   `light-dark()` porte les deux valeurs de chaque jeton au même endroit ; c'est
-   `color-scheme` (cf. base.css) qui choisit, selon le système ou le réglage.
-
-   ── Ce qui n'est PAS ici ──
-   Les couleurs d'habitude (cf. constants/habitOptions) : ce sont des données
-   choisies par l'utilisateur, pas des jetons.
+     bleu élan   navigation, validation, choix
+     vert acquis ce qui est fait ET enregistré, rien d'autre
+     bleu nuit   créer, texte, cartes d'objectifs, espace privé
+     rouge       erreurs et suppression définitive
+     rose déclic voix de la marque, jamais un bouton
    ═══════════════════════════════════════════════════════════════════════════ */
 
 @theme {
-  /* ── Surfaces ──
-       frame     le fond de l'app
-       surface   les lignes et cartes posées dessus
-       surface-2 ce qui est creusé dans une carte (rails de progression, cases
-                 vides, contrôles segmentés) */
   --color-brand-blue: #1b3df2;
   --color-brand-night: #0a1240;
   --color-brand-green: #2fe38c;
   --color-brand-pink: #db0f5c;
   --color-brand-air: #ebefff;
   --color-brand-white: #ffffff;
-  --color-frame: light-dark(#ebefff, #0a1240);
-  --color-surface: light-dark(#ffffff, #0d1a60);
-  --color-surface-2: light-dark(#d2dafd, #2e3a7d);
 
-  /* `line` sépare, `control` délimite un champ ou une case à cocher : lui doit
-     tenir 3:1 sur `surface` (WCAG 1.4.11), pas `line`. */
-  --color-line: light-dark(#d2dafd, #2e3a7d);
-  --color-control: light-dark(#6571a5, #8e9bd1);
+  /* ── Surfaces ── le fond, les cartes, ce qui est creusé (marche vide, jour non réalisé). */
+  --color-frame: #ebefff;
+  --color-surface: #ffffff;
+  --color-surface-2: #d2dafd;
 
-  /* ── Encre ── trois niveaux, tous ≥ 4,5:1 sur `frame` ET `surface`. */
-  --color-ink: light-dark(#0a1240, #ffffff);
-  --color-muted: light-dark(#4a5280, #bac5ff);
-  --color-faint: light-dark(#4a5280, #bac5ff);
+  /* `line` sépare, `control` délimite un champ : lui tient 3:1 (WCAG 1.4.11). */
+  --color-line: #d2dafd;
+  --color-control: #6571a5;
 
-  /* Texte posé sur un aplat de couleur d'habitude. Le même dans les deux
-     thèmes : l'aplat, lui, ne change pas. */
-  --color-on-color: #17191f;
+  /* ── Encre ── */
+  --color-ink: #0a1240;
+  --color-muted: #4a5280;
+  --color-faint: #4a5280;
+  --color-on-blue: #d5dcff;
+  --color-on-night: #bac5ff;
+  --color-on-color: #0a1240;
 
-  /* Erreur et action destructive ; objectif tenu. Rien d'autre. */
-  --color-danger: light-dark(#b3263e, #f2b8c2);
-  --color-success: light-dark(#17724a, #6fd6a0);
+  --color-danger: #b3263e;
+  --color-danger-hover: #95223e;
+  --color-danger-pressed: #761f3f;
+  --color-success: #0a1240;
 
-  /* Créer n'est pas enregistrer. Les couleurs restent stables entre thèmes. */
+  /* ── Actions ── survol, puis appui. */
   --color-action-primary: #1b3df2;
+  --color-action-primary-hover: #1835d2;
+  --color-action-primary-pressed: #152eb2;
   --color-on-action-primary: #ffffff;
-  --color-action-primary-border: light-dark(#1b3df2, #bac5ff);
-  --color-action-create: #ffe033;
-  --color-on-action-create: #0a1240;
-  --color-action-create-border: light-dark(#0a1240, #ffe033);
-  --color-action-create-hover: #ffd500;
-  --color-action-create-pressed: #f2c200;
-  --color-action-link: light-dark(#1b3df2, #d2dafd);
+  --color-action-create: #0a1240;
+  --color-action-create-hover: #0d1a60;
+  --color-action-create-pressed: #102180;
+  --color-on-action-create: #ffffff;
+  --color-action-link: #1b3df2;
+  --color-hover: #ebefff;
+  --color-pressed: #d2dafd;
+
   --color-progress: #2fe38c;
   --color-on-progress: #0a1240;
-  --color-focus-ring: light-dark(#1b3df2, #ffffff);
+  --color-focus-ring: #1b3df2;
   --color-nav: #1b3df2;
   --color-on-nav: #ffffff;
-  --color-nav-create-border: #ffe033;
+  --color-step-on-blue: #4a66ff;
+  --color-step-on-night: #2e3a7d;
 
-  /* ── Typographie ──
-     Une seule famille, DM Sans variable : la hiérarchie se fait à la graisse
-     (400 texte, 600 libellés, 800 titres et chiffres). */
-  --font-sans: "DM Sans", system-ui, sans-serif;
+  /* ── Typographie ── une famille, Archivo ; les titres prennent l'utilitaire `titre`. */
+  --font-sans: Archivo, "Helvetica Neue", Arial, sans-serif;
 
   /* 11 px : le plancher, réservé aux axes et aux étiquettes de grille. */
   --text-2xs: 0.6875rem;
@@ -81,9 +75,10 @@
   --radius-inner: 8px; /* posé dans un chip à 4 px du bord : 12 − 4, les arcs restent parallèles */
   --radius-chip: 12px; /* tuiles d'icône, champs, boutons */
   --radius-card: 20px; /* lignes d'habitude, encarts */
-  --radius-sheet: 24px; /* feuilles, dialogues */
+  --radius-sheet: 32px; /* feuilles, dialogues */
 
-  --shadow-lift: 0 18px 50px rgb(0 0 0 / 0.28);
+  --shadow-lift: 0 18px 50px rgb(10 18 64 / 0.28);
+  --shadow-nav: 0 6px 20px rgb(10 18 64 / 0.12);
 
   /* ── Mouvement ──
      Une seule courbe : elle part tout de suite et freine à l'arrivée. Une chose

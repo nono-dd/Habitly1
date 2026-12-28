@@ -6,14 +6,13 @@ import type { Profile } from '../../lib/profile.ts';
 
 /**
  * Écran Réglages — seule protection contre une perte de données (pas de
- * backend, cf. CLAUDE.md) : export/import et validation du profil doivent
+ * backend, cf. CLAUDE.md) : export/import doivent
  * rester fiables. Les hooks de persistance sont remplacés (chacun a ses
  * propres tests), la logique de validation (`lib/validation`) est réelle.
  */
 const AUJOURD_HUI = new Date(2026, 7, 12); // mercredi 12 août 2026
 
 const ecrire = vi.hoisted(() => ({
-  saveProfile: vi.fn(),
   exportBackup: vi.fn(async () => {}),
   previewBackup: vi.fn(async () => ({
     exportedAt: '2026-08-03T09:00:00.000Z',
@@ -37,9 +36,8 @@ const ecrire = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock('../../hooks/useProfile.ts', () => ({
-  useProfile: () => [null, ecrire.saveProfile],
-}));
+const demander = vi.hoisted(() => vi.fn(async () => false));
+vi.mock('../../hooks/useReminders.ts', () => ({ requestReminderPermission: demander }));
 vi.mock('../../hooks/useBackup.ts', () => ({
   exportBackup: ecrire.exportBackup,
   importBackup: ecrire.importBackup,
@@ -52,10 +50,11 @@ vi.mock('../../hooks/useSnapshots.ts', () => ({ useSnapshots: () => copies.liste
 vi.mock('../../hooks/useStorageHealth.ts', () => ({ useStoragePersisted: () => true }));
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 
+import { soundsOn } from '../../hooks/useStoredFlag.ts';
 import { SettingsScreen } from './SettingsScreen.tsx';
 
 function afficher() {
-  return render(<SettingsScreen onBack={vi.fn()} onImported={vi.fn()} onOpenPrivate={vi.fn()} />);
+  return render(<SettingsScreen profile={null} onOpenProfile={vi.fn()} onBack={vi.fn()} onImported={vi.fn()} onOpenPrivate={vi.fn()} />);
 }
 
 function setInput(el: HTMLElement, value: string) {
@@ -68,43 +67,36 @@ function setInput(el: HTMLElement, value: string) {
 }
 
 beforeEach(() => {
-  ecrire.saveProfile.mockClear();
   ecrire.exportBackup.mockClear();
   ecrire.importBackup.mockClear();
 });
 afterEach(cleanup);
 
-describe('SettingsScreen — profil', () => {
-  it('un prénom avec des chiffres n’est pas enregistré, l’erreur s’affiche', async () => {
+describe('SettingsScreen — rappel et sons', () => {
+  it('notifications refusées : le rappel reste coupé et dit pourquoi', async () => {
     afficher();
-    setInput(screen.getByLabelText('Prénom'), 'Al3x');
-
-    expect(ecrire.saveProfile).not.toHaveBeenCalled();
-    // Sous SON champ, et relié à lui.
-    expect(screen.getByRole('alert').id).toBe('profil-prenom-erreur');
-    expect(screen.getByLabelText('Prénom').getAttribute('aria-describedby')).toBe('profil-prenom-erreur');
+    await act(async () => screen.getByRole('switch', { name: /Rappel quotidien/ }).click());
+    expect(screen.getByRole('switch', { name: /Rappel quotidien/ })).toHaveProperty('checked', false);
+    expect(screen.getByText('Les notifications sont bloquées.')).toBeTruthy();
   });
 
-  it.each([
-    ['dans le futur', '2099-01-01'],
-    ['qui donnerait plus de 120 ans', '1901-01-01'],
-  ])('une date de naissance %s n’est pas enregistrée', (_, date) => {
+  it('acceptées : il s’active à 21:30, et l’heure se change', async () => {
+    demander.mockResolvedValueOnce(true);
     afficher();
-    setInput(screen.getByLabelText('Prénom'), 'Alex');
-    ecrire.saveProfile.mockClear();
-    setInput(screen.getByLabelText('Date de naissance (facultatif)'), date);
-
-    expect(ecrire.saveProfile).not.toHaveBeenCalled();
-    expect(screen.getByText(/120 ans au plus/)).toBeTruthy();
+    await act(async () => screen.getByRole('switch', { name: /Rappel quotidien/ }).click());
+    expect(screen.getByText('Tous les jours à 21:30')).toBeTruthy();
+    setInput(screen.getByLabelText(/^Heure du rappel/), '08:15');
+    expect(JSON.parse(localStorage.getItem('habit-tracker:dailyReminder')!)).toEqual({ on: true, time: '08:15' });
+    await act(async () => screen.getByRole('switch', { name: /Rappel quotidien/ }).click());
+    localStorage.removeItem('habit-tracker:dailyReminder');
   });
 
-  it('enregistre le profil nettoyé ; le nom est facultatif', async () => {
+  it('coupe les sons', () => {
     afficher();
-    setInput(screen.getByLabelText('Prénom'), '  Alex  ');
-    expect(ecrire.saveProfile).toHaveBeenLastCalledWith({ firstName: 'Alex', lastName: '' });
-
-    setInput(screen.getByLabelText('Nom (facultatif)'), 'Durand');
-    expect(ecrire.saveProfile).toHaveBeenLastCalledWith({ firstName: 'Alex', lastName: 'Durand' });
+    act(() => screen.getByRole('switch', { name: 'Sons de l’application' }).click());
+    expect(soundsOn()).toBe(false);
+    act(() => screen.getByRole('switch', { name: 'Sons de l’application' }).click());
+    expect(soundsOn()).toBe(true);
   });
 });
 
@@ -115,9 +107,6 @@ describe('SettingsScreen — export', () => {
       screen.getByText('Exporter').click();
     });
     expect(ecrire.exportBackup).toHaveBeenCalledTimes(1);
-    // `useProfile` est mocké à `[null, ...]` dans ce fichier (cf. tête de
-    // fichier) : c'est bien cette valeur, et non un profil implicite, qui doit
-    // être transmise à `exportBackup`.
     expect(ecrire.exportBackup).toHaveBeenCalledWith(null);
   });
 });
@@ -126,7 +115,7 @@ describe('SettingsScreen — copies et accueil', () => {
   it('revient à une copie, après confirmation', async () => {
     copies.liste = [{ id: '2026-08-11', kind: 'daily', createdAt: '2026-08-11T08:00:00', habits: 1, habitLogs: 2, goals: 0 }];
     const onImported = vi.fn();
-    render(<SettingsScreen onBack={vi.fn()} onImported={onImported} onOpenPrivate={vi.fn()} />);
+    render(<SettingsScreen profile={null} onOpenProfile={vi.fn()} onBack={vi.fn()} onImported={onImported} onOpenPrivate={vi.fn()} />);
     act(() => screen.getByRole('button', { name: 'Revenir à la copie de mardi 11 août à 08:00' }).click());
     expect(screen.getByRole('alertdialog').textContent).toContain('1 habitude, 2 check-ins');
     expect(ecrire.restoreSnapshot).not.toHaveBeenCalled();
@@ -138,17 +127,17 @@ describe('SettingsScreen — copies et accueil', () => {
 
   it('retient la place des habitudes faites', () => {
     afficher();
-    expect(screen.getByRole('button', { name: 'En place' })).toHaveProperty('ariaPressed', 'true');
-    act(() => screen.getByRole('button', { name: 'En bas' }).click());
-    expect(localStorage.getItem('habit-tracker:donePlace')).toBe('bottom');
+    expect(screen.getByRole('button', { name: 'En bas' })).toHaveProperty('ariaPressed', 'true');
     act(() => screen.getByRole('button', { name: 'En place' }).click());
+    expect(localStorage.getItem('habit-tracker:donePlace')).toBe('inPlace');
+    act(() => screen.getByRole('button', { name: 'En bas' }).click());
   });
 });
 
 describe('SettingsScreen — import', () => {
   it('demande confirmation puis restaure via importBackup', async () => {
     const onImported = vi.fn();
-    render(<SettingsScreen onBack={vi.fn()} onImported={onImported} onOpenPrivate={vi.fn()} />);
+    render(<SettingsScreen profile={null} onOpenProfile={vi.fn()} onBack={vi.fn()} onImported={onImported} onOpenPrivate={vi.fn()} />);
 
     const file = new File(['{}'], 'sauvegarde.json', { type: 'application/json' });
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -190,11 +179,9 @@ describe('SettingsScreen — import', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('un profil présent dans le fichier importé remonte à onImported, pas à saveProfile', async () => {
+  it('un profil présent dans le fichier importé remonte à onImported', async () => {
     // Cet écran est démonté juste après un import réussi (l'appelant change
-    // d'écran) : persister le profil ICI mettrait à jour un état sur le point
-    // de disparaître. C'est à `onImported` de le porter jusqu'à l'appelant,
-    // qui a sa propre instance de `useProfile()` (cf. App.tsx).
+    // d'écran) : c'est à `onImported` de porter le profil jusqu'à lui (cf. App.tsx).
     const profil = { firstName: 'Alex', lastName: 'Durand' };
     ecrire.importBackup.mockResolvedValueOnce({
       habits: 0, habitLogs: 0, earnedBadges: 0, goals: 0,
@@ -202,7 +189,7 @@ describe('SettingsScreen — import', () => {
       profile: profil,
     });
     const onImported = vi.fn();
-    render(<SettingsScreen onBack={vi.fn()} onImported={onImported} onOpenPrivate={vi.fn()} />);
+    render(<SettingsScreen profile={null} onOpenProfile={vi.fn()} onBack={vi.fn()} onImported={onImported} onOpenPrivate={vi.fn()} />);
 
     const file = new File(['{}'], 'sauvegarde.json', { type: 'application/json' });
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -215,6 +202,5 @@ describe('SettingsScreen — import', () => {
     });
 
     expect(onImported).toHaveBeenCalledWith(profil, expect.any(String));
-    expect(ecrire.saveProfile).not.toHaveBeenCalled();
   });
 });

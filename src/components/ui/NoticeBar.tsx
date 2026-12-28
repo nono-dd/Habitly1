@@ -18,10 +18,10 @@ export function NoticeBar() {
   return (
     <div
       role={error ? 'alert' : 'status'}
-      className="flex shrink-0 items-center gap-3 border-t border-line bg-surface py-1.5 pl-4 pr-1.5"
+      className="flex shrink-0 items-center gap-3 bg-surface py-1.5 pl-4 pr-1.5 max-md:rounded-card max-md:shadow-nav md:border-t md:border-line"
     >
       {error ? (
-        <Icon name="x" size={16} stroke={1.9} className="shrink-0 text-danger" />
+        <Icon name="alert" size={20} className="shrink-0 text-danger" />
       ) : (
         <Icon name="check" size={16} stroke={2.4} className="shrink-0 text-ink" />
       )}
@@ -34,7 +34,7 @@ export function NoticeBar() {
             void action.run();
           }}
           aria-label={action.description}
-          className="min-h-11 shrink-0 px-2 text-sm font-semibold text-ink underline underline-offset-4"
+          className="min-h-11 shrink-0 px-2 text-sm font-semibold text-action-link"
         >
           {action.label}
         </button>

@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import type { Habit } from '../../db/types.ts';
 import { HabitTile } from './kit.tsx';
 
-const row = 'flex min-h-14 w-full items-center gap-3 rounded-chip px-3 py-2 text-left transition-colors';
+const row = 'flex min-h-14 w-full items-center gap-3 rounded-chip border px-3 py-2 text-left text-ink transition-colors';
 
 /**
  * Choisir une habitude, partout dans la même liste illustrée. Le choix fait, elle se
@@ -46,11 +46,11 @@ export function HabitPicker({
         type="button"
         onClick={() => setOpen(true)}
         aria-expanded={false}
-        className={`${row} bg-surface-2 text-ink`}
+        className={`${row} border-control bg-surface hover:border-ink`}
       >
         {chosen && <HabitTile habit={chosen} size={36} />}
         <span className="min-w-0 flex-1 text-base font-semibold">{chosen?.name ?? none}</span>
-        <span className="text-sm font-semibold text-muted underline underline-offset-4">
+        <span className="text-base font-semibold text-action-link">
           {chosen ? 'Changer' : 'Choisir'}
         </span>
       </button>
@@ -66,7 +66,7 @@ export function HabitPicker({
           type="button"
           onClick={() => pick('')}
           aria-pressed={value === ''}
-          className={`${row} shrink-0 ${value === '' ? 'bg-ink text-frame' : 'bg-surface-2 text-ink'}`}
+          className={`${row} shrink-0 ${value === '' ? 'border-action-primary bg-surface-2' : 'border-control bg-surface hover:border-ink'}`}
         >
           <span className="text-base font-semibold">{none}</span>
         </button>
@@ -80,8 +80,7 @@ export function HabitPicker({
             type="button"
             onClick={() => pick(h.id)}
             aria-pressed={selected}
-            className={`${row} shrink-0 ${selected ? 'text-on-color' : 'bg-surface-2 text-ink'}`}
-            style={selected ? { background: h.color } : undefined}
+            className={`${row} shrink-0 ${selected ? 'border-action-primary bg-surface-2' : 'border-control bg-surface hover:border-ink'}`}
           >
             <HabitTile habit={h} size={36} />
             <span className="min-w-0 text-base font-semibold">{h.name}</span>

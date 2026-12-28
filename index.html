@@ -7,16 +7,8 @@
          interactive-widget=resizes-content : sur Android, le clavier rétrécit la page
          au lieu de la recouvrir, et « Enregistrer » reste au-dessus de lui. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#EBEFFF" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0A1240" media="(prefers-color-scheme: dark)" />
-    <!-- Thème forcé dans les réglages : posé avant le premier rendu, sinon l'app
-         clignote dans l'autre thème à chaque ouverture (cf. hooks/useTheme.ts). -->
-    <script>
-      try {
-        const theme = localStorage.getItem('habit-tracker:theme');
-        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
-      } catch {}
-    </script>
+    <!-- Un seul thème, clair (cf. design-system/base.css) : la barre du système prolonge l’en-tête bleu. -->
+    <meta name="theme-color" content="#1B3DF2" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Hability</title>
     <!-- Les polices sont auto-hébergées (cf. src/fonts.css) : aucune requête ne
@@ -25,7 +17,7 @@
          avoir analysé la feuille de styles — un aller-retour de retard sur du
          texte visible immédiatement. Seules les plages `latin`, celles dont on
          est sûr qu'elles serviront. -->
-    <link rel="preload" href="/fonts/DMSans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/Archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
     <div id="root"></div>

@@ -1,309 +1,496 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../../db/types.ts';
+import { groupLogDates } from '../../hooks/useHabitLogs.ts';
 import type { HabitDraft } from '../../hooks/useHabits.ts';
-import {
-  usePrivateHabits,
-  usePrivateArchivedHabits,
-  createPrivateHabit,
-  updatePrivateHabit,
-  archivePrivateHabit,
-  deletePrivateHabit,
-  unarchivePrivateHabit,
-  startPrivateTimer,
-  pausePrivateTimer,
-  resumePrivateTimer,
-  cancelPrivateTimer,
-} from '../../hooks/usePrivateHabits.ts';
-import {
-  usePrivateLogs,
-  togglePrivateCheckin,
-  addPrivateQuantityValue,
-  setPrivateNote,
-  setPrivateQuantityValue,
-  stopPrivateTimer,
-  togglePrivateChecklistItem,
-} from '../../hooks/usePrivateHabitLogs.ts';
+import * as store from '../../hooks/usePrivateHabits.ts';
+import * as journal from '../../hooks/usePrivateHabitLogs.ts';
+import { exportPrivateBackup, getLastPrivateBackupAt } from '../../hooks/usePrivateBackup.ts';
 import { useVault } from '../../hooks/useVault.tsx';
+import { SessionConflict } from '../../hooks/timerLock.ts';
 import { confirmSaved, showNotice } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
+import { useTopOnChange } from '../../hooks/useTopOnChange.ts';
 import { useBackLayer } from '../../hooks/useBackButton.ts';
 import { leave } from '../../hooks/useUnsavedGuard.ts';
 import { useAsyncAction } from '../../hooks/useAsyncAction.ts';
-import { exportPrivateBackup, getLastPrivateBackupAt } from '../../hooks/usePrivateBackup.ts';
-import { describePeriod, getCurrentStreak, isOver } from '../../lib/streaks.ts';
-import { isDayComplete, trackingOf, logsByDate } from '../../lib/tracking.ts';
-import { dayKey, describeEnd } from '../../lib/frequency.ts';
-import { capitalize } from '../../lib/habitPhrase.ts';
+import { dayStates } from '../../lib/dayState.ts';
+import { dayKey, describeFrequency, formatDayHeader, quotaOf } from '../../lib/frequency.ts';
+import { describePause, pauseOn } from '../../lib/pauses.ts';
+import { quotaFor } from '../../lib/regularity.ts';
+import { SessionDatesUnavailable } from '../../lib/session.ts';
+import { armTimerSound } from '../../lib/sound.ts';
+import { frequencyOn, isOpenDay, scanStreaks } from '../../lib/streaks.ts';
+import { isDayComplete } from '../../lib/tracking.ts';
+import { trackingOn } from '../../lib/versions.ts';
+import { HabitCalendar } from '../calendar/HabitCalendar.tsx';
+import { StreakCard } from '../detail/StreakCard.tsx';
+import { habitFacts } from '../detail/habitFacts.ts';
+import { DeleteHabitDialog } from '../habits/DeleteHabitDialog.tsx';
+import { HabitForm } from '../habits/HabitForm.tsx';
+import { AsideLine, HabitLine } from '../habits/HabitLine.tsx';
+import { PauseSheet } from '../habits/PauseSheet.tsx';
+import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
+import { HabitCard, quickStep, type HabitFailure, type HabitRow } from '../today/HabitCard.tsx';
 import { Icon } from '../ui/Icon.tsx';
+import { MenuItem } from '../ui/MenuItem.tsx';
+import { Sheet } from '../ui/Sheet.tsx';
 import {
   BackHeader,
   EmptyState,
-  HabitTile,
-  IconButton,
-  Segmented,
+  Facts,
+  createButton,
+  linkButton,
   pageWidth,
+  press,
   primaryButton,
   secondaryButton,
 } from '../ui/kit.tsx';
 import { Spinner } from '../ui/Spinner.tsx';
 import { Waiting } from '../ui/Waiting.tsx';
-import { HabitForm } from '../habits/HabitForm.tsx';
-import { PaintedRow } from '../habits/HabitRow.tsx';
-import { QuickEntrySheet } from '../habits/QuickEntrySheet.tsx';
 import { PrivateJournalView } from './PrivateJournalView.tsx';
 
-interface PrivateScreenProps {
-  parent?: string;
-  onBack: () => void;
-}
+type View =
+  | { at: 'home' | 'manage' | 'journal' }
+  | { at: 'detail' | 'calendar'; id: string }
+  | { at: 'form'; id?: string };
 
-type View = 'habits' | 'journal';
-const VIEWS: { value: View; label: string }[] = [
-  { value: 'habits', label: 'Habitudes' },
-  { value: 'journal', label: 'Journal' },
-];
+const HOME: View = { at: 'home' };
+const NO_LOGS: ReadonlyMap<string, HabitLog> = new Map();
+
+const roundButton = `flex size-12 shrink-0 items-center justify-center rounded-full ${press}`;
 
 /**
- * Écran principal de la section privée : liste des habitudes (check-in en un
- * tap), création/édition via `HabitForm` réutilisé tel quel. Volontairement plus
- * simple que `HomeScreen` (pas de mini-grille, pas de mode Compact/Détaillé) —
- * la section privée n'a pas vocation à rivaliser visuellement, juste à exister
- * discrètement.
+ * L'espace privé ouvert : les habitudes du jour, leur gestion, leur calendrier et le
+ * journal. Tout se passe ici, sous des en-têtes nuit ; rien n'en sort.
  */
-export function PrivateScreen({ onBack, parent = 'Menu personnel' }: PrivateScreenProps) {
+export function PrivateScreen({ onBack }: { onBack: () => void }) {
   const { lock, key } = useVault();
-  const [view, setView] = useState<View>('habits');
-  const [editing, setEditing] = useState<Habit | null>(null);
-  const [showForm, setShowForm] = useState(false);
-  const [sheetHabit, setSheetHabit] = useState<Habit | null>(null);
+  /** Vues ouvertes l'une depuis l'autre ; le retour en ferme une. */
+  const [path, setPath] = useState<View[]>([HOME]);
+  const view = path.at(-1)!;
+  const open = (next: View) => leave(() => setPath((p) => [...p, next]));
+  const close = () => setPath((p) => (p.length > 1 ? p.slice(0, -1) : p));
+  const closeSafely = () => leave(close);
+  useBackLayer(closeSafely, path.length > 1);
+  useBackLayer(closeSafely, path.length > 2);
+  useBackLayer(closeSafely, path.length > 3);
+  useBackLayer(closeSafely, path.length > 4);
+  useTopOnChange(view);
 
-  const habits = usePrivateHabits();
-  const archived = usePrivateArchivedHabits();
-  const logs = usePrivateLogs();
+  const habits = store.usePrivateHabits();
+  const archived = store.usePrivateArchivedHabits();
+  const logs = journal.usePrivateLogs();
   const today = useToday();
   const todayKey = dayKey(today);
-  const exportAction = useAsyncAction();
-  // Relue à chaque rendu, donc aussi quand l'export se termine.
-  const lastExport = getLastPrivateBackupAt();
+  const byDate = useMemo(() => groupLogDates(logs ?? []), [logs]);
+  const entriesOf = (id: string) => byDate.get(id) ?? NO_LOGS;
 
-  const logsByHabit = useMemo(() => {
-    const m = new Map<string, HabitLog[]>();
-    for (const l of logs ?? []) {
-      const arr = m.get(l.habitId);
-      if (arr) arr.push(l);
-      else m.set(l.habitId, [l]);
-    }
-    return m;
-  }, [logs]);
+  /** Saisie ouverte : une habitude, un jour. */
+  const [sheet, setSheet] = useState<{ id: string; date: Date }>();
+  const [menu, setMenu] = useState(false);
+  const [asking, setAsking] = useState<'pause' | 'delete'>();
+  const [busy, setBusy] = useState<string>();
+  const [failure, setFailure] = useState<{ id: string } & HabitFailure>();
+
+  const parentOf = (): string => {
+    const before = path.at(-2);
+    if (!before || before.at === 'home') return 'Espace privé';
+    if (before.at === 'manage') return 'Habitudes privées';
+    return 'id' in before ? (habits?.find((h) => h.id === before.id)?.name ?? 'Retour') : 'Retour';
+  };
+  const lockButton = (
+    <button type="button" aria-label="Verrouiller" onClick={() => leave(lock)} className={`${roundButton} border border-current`}>
+      <Icon name="lock" size={22} />
+    </button>
+  );
+  const page = (title: string, children: ReactNode, options?: ReactNode) => (
+    <div>
+      <BackHeader title={title} parent={parentOf()} onBack={closeSafely} look="nuit">
+        {lockButton}
+        {options}
+      </BackHeader>
+      {children}
+    </div>
+  );
+
+  const current = 'id' in view && view.id ? (habits?.find((h) => h.id === view.id) ?? archived?.find((h) => h.id === view.id)) : undefined;
 
   async function handleSubmit(draft: HabitDraft) {
     if (!key) return;
-    if (editing) await updatePrivateHabit(key, editing.id, draft);
-    else await createPrivateHabit(key, draft);
+    if (current) await store.updatePrivateHabit(key, current.id, draft);
+    else await store.createPrivateHabit(key, draft);
     // Sans le nom : ce message peut rester affiché une fois sorti d'ici.
-    confirmSaved(editing ? 'Modifications enregistrées.' : 'Habitude ajoutée.');
-    setShowForm(false);
-    setEditing(null);
+    confirmSaved(current ? 'Modifications enregistrées.' : 'Habitude ajoutée.');
+    close();
   }
 
-  async function handleArchive() {
-    if (!editing || !key) return;
-    const { id } = editing;
-    try { await archivePrivateHabit(key, id); }
-    catch (error) { showNotice({ message: error instanceof Error ? error.message : 'Archivage impossible.' }); return; }
-    showNotice({
-      message: 'Habitude archivée. Son historique est gardé.',
-      seconds: 10,
-    });
-    setShowForm(false);
-    setEditing(null);
+  async function handleArchive(habit: Habit) {
+    if (!key) return;
+    try {
+      await store.archivePrivateHabit(key, habit.id);
+    } catch (error) {
+      showNotice({ message: error instanceof Error ? error.message : 'Archivage impossible.' });
+      return;
+    }
+    showNotice({ message: 'Habitude archivée. Son historique est gardé.', seconds: 10 });
+    close();
   }
 
-  function closeForm() {
-    setShowForm(false);
-    setEditing(null);
+  /** Un geste à la fois ; un refus se dit sur la carte. */
+  async function run(id: string, action: () => Promise<unknown>, refused: string) {
+    if (busy) return;
+    setBusy(id);
+    setFailure(undefined);
+    try {
+      await action();
+    } catch (error) {
+      setFailure({
+        id,
+        text: error instanceof SessionDatesUnavailable || error instanceof SessionConflict ? error.message : refused,
+        onClose: () => setFailure(undefined),
+      });
+    } finally {
+      setBusy(undefined);
+    }
   }
-  const closeFormSafely = () => leave(closeForm);
-  // Le formulaire occupe l'écran sans en être un pour `App` : sans ce niveau, le retour
-  // du téléphone quitterait l'espace privé.
-  useBackLayer(closeFormSafely, showForm);
+  const NOT_SAVED = 'L’appareil n’a pas pu enregistrer ce changement. Rien n’a changé.';
 
-  if (showForm) {
+  function act({ h }: HabitRow) {
+    if (!key) return;
+    const plus = quickStep(h);
+    if (h.tracking.type === 'BOOLEAN') void run(h.id, () => journal.togglePrivateCheckin(key, h.id, today), NOT_SAVED);
+    else if (plus) void run(h.id, () => journal.addPrivateQuantityValue(key, h.id, today, plus), NOT_SAVED);
+    else if (h.tracking.type === 'QUANTITY') {
+      armTimerSound();
+      void run(h.id, () => store.startPrivateTimer(h.id), 'L’appareil n’a pas pu démarrer la session.');
+    } else setSheet({ id: h.id, date: today });
+  }
+
+  const stateFor = (habit: Habit) => {
+    const entries = entriesOf(habit.id);
+    const scan = scanStreaks(habit, [...entries.values()], today);
+    return { entries, streak: scan.current, stateOf: dayStates(habit, entries, today, scan.frozenDays) };
+  };
+
+  function daySheet() {
+    const raw = sheet && habits?.find((h) => h.id === sheet.id);
+    if (!sheet || !raw || !key) return null;
+    const { id, date } = sheet;
+    const habit = { ...raw, tracking: trackingOn(raw, dayKey(date)) };
     return (
-      <HabitForm
-        privateSpace
-        {...(editing ? { habit: editing, onArchive: handleArchive, onDelete: async () => { if (key) {await deletePrivateHabit(key,editing.id);closeForm();} } } : {})}
-        reminderNotice="Il dira seulement « Rappel », sans le nom. Son heure et son rythme ne sont pas chiffrés."
-        endNotice="Après ce jour, le rappel s’arrête quand tu rouvres cette section."
-        onSubmit={handleSubmit}
-        onCancel={closeFormSafely}
+      <QuickEntrySheet
+        habit={habit}
+        todayLog={entriesOf(id).get(dayKey(date))}
+        forDate={date}
+        actions={{
+          setQuantityValue: (value, note) => journal.setPrivateQuantityValue(key, id, date, value, note),
+          setNote: (note) => journal.setPrivateNote(key, id, date, note),
+          startTimer: () => store.startPrivateTimer(id),
+          pauseTimer: () => store.pausePrivateTimer(key, id),
+          resumeTimer: () => store.resumePrivateTimer(id),
+          stopTimer: (note) => journal.stopPrivateTimer(key, id, note),
+          cancelTimer: () => store.cancelPrivateTimer(key, id),
+          // L'habitude est DÉCHIFFRÉE ici, pas dans le hook : ici seulement on sait
+          // combien d'étapes compte la liste.
+          toggleChecklistItem: (itemId) =>
+            journal.togglePrivateChecklistItem(key, id, date, itemId, habit.tracking.type === 'CHECKLIST' ? habit.tracking.items.length : 0),
+        }}
+        onClose={() => setSheet(undefined)}
+        onOpenHabit={
+          view.at === 'home'
+            ? () => {
+                setSheet(undefined);
+                open({ at: 'detail', id });
+              }
+            : undefined
+        }
       />
     );
   }
 
+  if (view.at === 'form') {
+    if (view.id && !current) return <Waiting className="py-16" />;
+    return (
+      <HabitForm
+        key={view.id ?? 'nouvelle'}
+        privateSpace
+        parent={parentOf()}
+        {...(current ? { habit: current } : {})}
+        reminderNotice="Il dira seulement « Rappel », sans le nom. Son heure et son rythme ne sont pas chiffrés."
+        endNotice="Après ce jour, le rappel s’arrête quand tu rouvres cette section."
+        onSubmit={handleSubmit}
+        onCancel={closeSafely}
+      />
+    );
+  }
+
+  if (view.at === 'journal') return page('Journal', <PrivateJournalView habits={habits ?? []} />);
+
+  if (view.at === 'manage') {
+    const active = (habits ?? []).filter((h) => !pauseOn(h, todayKey));
+    const paused = (habits ?? []).filter((h) => pauseOn(h, todayKey));
+    return page(
+      'Habitudes privées',
+      <div className={`${pageWidth} flex max-w-[720px] flex-col gap-6 pb-8 pt-5 md:pt-6`}>
+        {!habits && <Waiting />}
+        {active.length > 0 && (
+          <Group title="Actives">
+            {active.map((h) => <HabitLine key={h.id} habit={h} onOpen={() => open({ at: 'detail', id: h.id })} />)}
+          </Group>
+        )}
+        {paused.length > 0 && (
+          <Group title="En pause">
+            {paused.map((h) => (
+              <AsideLine
+                key={h.id}
+                habit={h}
+                note={describePause(pauseOn(h, todayKey)!, todayKey, todayKey)}
+                action="Reprendre"
+                onAction={() => { if (key) void store.resumePrivateHabit(key, h.id); }}
+                onOpen={() => open({ at: 'detail', id: h.id })}
+              />
+            ))}
+          </Group>
+        )}
+        {!!archived?.length && (
+          <Group title="Archivées">
+            {archived.map((h) => (
+              <AsideLine
+                key={h.id}
+                habit={h}
+                note={describeFrequency(h.frequency)}
+                action="Restaurer"
+                onAction={() => { if (key) void store.unarchivePrivateHabit(key, h.id); }}
+              />
+            ))}
+          </Group>
+        )}
+        <button type="button" onClick={() => open({ at: 'form' })} className={`${createButton} self-start`}>
+          <Icon name="plus" size={20} stroke={2.4} />
+          Créer une habitude privée
+        </button>
+      </div>,
+    );
+  }
+
+  if (view.at === 'detail' || view.at === 'calendar') {
+    if (!current) return page('', <Waiting className="py-16" />);
+    if (view.at === 'calendar') {
+      const { entries, streak, stateOf } = stateFor(current);
+      return (
+        <>
+          {page(
+            current.name,
+            <div className={`${pageWidth} flex max-w-[720px] flex-col gap-6 pb-8 pt-5 md:pt-6`}>
+              <HabitCalendar
+                habit={current}
+                byDate={entries}
+                today={today}
+                stateOf={stateOf}
+                streak={streak}
+                canSkip={false}
+                actionsOn={(date, state) => ({
+                  setValue: (value) => (key ? journal.setPrivateQuantityValue(key, current.id, date, value) : Promise.resolve()),
+                  choose: async (choice) => {
+                    if (key && (choice === 'done') !== (state === 'done')) await journal.togglePrivateCheckin(key, current.id, date);
+                  },
+                  openSheet: () => setSheet({ id: current.id, date }),
+                })}
+              />
+              <StreakCard habit={current} logs={[...entries.values()]} today={today} />
+            </div>,
+          )}
+          {daySheet()}
+        </>
+      );
+    }
+    const pause = pauseOn(current, todayKey);
+    const resume = () => { if (key) void store.resumePrivateHabit(key, current.id); };
+    return (
+      <>
+        {page(
+          '',
+          <div className={`${pageWidth} flex max-w-[720px] flex-col gap-6 pb-8 pt-5 md:pt-6`}>
+            <h1 className="titre break-words text-[26px] leading-tight text-ink max-[359px]:text-[23px]">{current.name}</h1>
+            <Facts items={habitFacts(current, entriesOf(current.id), today)} />
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={() => open({ at: 'form', id: current.id })} className={primaryButton}>
+                <Icon name="pen" size={20} />
+                Modifier
+              </button>
+              <button type="button" onClick={() => open({ at: 'calendar', id: current.id })} className={secondaryButton}>
+                <Icon name="calendar" size={20} />
+                Voir le calendrier
+              </button>
+              {pause && <button type="button" onClick={resume} className={secondaryButton}>Reprendre</button>}
+            </div>
+          </div>,
+          <button type="button" aria-label="Options de l’habitude" onClick={() => setMenu(true)} className={`${roundButton} bg-white text-brand-blue`}>
+            <Icon name="dots" size={22} stroke={2.6} />
+          </button>,
+        )}
+        {menu && (
+          <Sheet labelledBy="privee-options" onClose={() => setMenu(false)} look="menu">
+            <h2 id="privee-options" className="sr-only">Options de l’habitude</h2>
+            <MenuItem
+              icon={pause ? 'play' : 'pause'}
+              label={pause ? 'Reprendre' : 'Mettre en pause'}
+              onClick={() => {
+                setMenu(false);
+                if (pause) resume();
+                else setAsking('pause');
+              }}
+            />
+            <MenuItem icon="archive" label="Archiver" onClick={() => { setMenu(false); void handleArchive(current); }} />
+            <div aria-hidden="true" className="mx-3 my-1 border-t border-line" />
+            <MenuItem icon="trash" label="Supprimer" danger onClick={() => { setMenu(false); setAsking('delete'); }} />
+          </Sheet>
+        )}
+        {asking === 'pause' && (
+          <PauseSheet
+            habit={current}
+            today={today}
+            onPick={(days) => {
+              setAsking(undefined);
+              if (key) void store.pausePrivateHabit(key, current.id, days);
+            }}
+            onClose={() => setAsking(undefined)}
+          />
+        )}
+        {asking === 'delete' && (
+          <DeleteHabitDialog
+            habit={current}
+            privateSpace
+            onConfirm={async () => {
+              if (key) await store.deletePrivateHabit(key, current.id);
+              setAsking(undefined);
+              close();
+            }}
+            onCancel={() => setAsking(undefined)}
+          />
+        )}
+      </>
+    );
+  }
+
+  const rows = (habits ?? [])
+    .filter((h) => isOpenDay(today, h))
+    .map<HabitRow>((raw) => {
+      const h = { ...raw, tracking: trackingOn(raw, todayKey) };
+      const entries = entriesOf(h.id);
+      const log = entries.get(todayKey);
+      return { h, log, done: isDayComplete(h, log), q: quotaOf(frequencyOn(today, h)) ? quotaFor(h, entries, today, today) : null };
+    });
+  const none = habits?.length === 0;
+
   return (
     <div>
-      <BackHeader title="Espace privé" parent={parent} onBack={onBack}>
-        <IconButton icon="lock" label="Verrouiller" labelled className="text-muted hover:text-ink md:bg-surface-2 md:text-ink" onClick={() => leave(lock)} />
-      </BackHeader>
+      <BackHeader
+        title="Espace privé"
+        subtitle={<span className="inline-block first-letter:uppercase">{formatDayHeader(today)}</span>}
+        parent="Verrouiller et quitter"
+        backIcon="lock"
+        onBack={() => leave(() => { lock(); onBack(); })}
+        look="nuit"
+      />
+      <div className={`${pageWidth} flex max-w-[720px] flex-col gap-6 pb-8 pt-6`}>
+        {!habits || !logs ? (
+          <Waiting />
+        ) : (
+          <section>
+            {none ? (
+              <>
+                <h2 className="titre text-xl text-ink">Ton espace est prêt</h2>
+                <p className="mt-2 text-base text-ink">Tes habitudes privées seront ici, et seulement ici.</p>
+              </>
+            ) : (
+              <>
+                <div className="mb-2 flex items-center justify-between gap-4">
+                  <h2 className="titre text-xl text-ink">Mes habitudes</h2>
+                  <button type="button" className={linkButton} onClick={() => open({ at: 'manage' })}>Gérer</button>
+                </div>
+                {rows.length === 0 ? (
+                  <EmptyState>Aucune habitude prévue aujourd’hui</EmptyState>
+                ) : (
+                  <ul className="lh">
+                    {rows.map((row) => {
+                      const { id } = row.h;
+                      return (
+                        <HabitCard
+                          key={id}
+                          row={row}
+                          busy={busy === id}
+                          fresh={false}
+                          failure={failure?.id === id ? failure : undefined}
+                          onOpen={() => setSheet({ id, date: today })}
+                          onAct={() => act(row)}
+                          session={{
+                            pause: () => { if (key) void run(id, () => store.pausePrivateTimer(key, id), 'L’appareil n’a pas pu mettre la session en pause.'); },
+                            resume: () => void run(id, () => store.resumePrivateTimer(id), 'L’appareil n’a pas pu reprendre la session.'),
+                            stop: () => { if (key) void run(id, () => journal.stopPrivateTimer(key, id), 'L’appareil n’a pas pu enregistrer la session. Elle reste ouverte.'); },
+                            cancel: () => { if (key) void run(id, () => store.cancelPrivateTimer(key, id), 'L’appareil n’a pas pu annuler la session. Elle reste ouverte.'); },
+                          }}
+                        />
+                      );
+                    })}
+                  </ul>
+                )}
+              </>
+            )}
+            <button type="button" onClick={() => open({ at: 'form' })} className={`${createButton} mt-5`}>
+              <Icon name="plus" size={20} stroke={2.4} />
+              Créer une habitude privée
+            </button>
+          </section>
+        )}
 
-      <div className={`${pageWidth} pt-2 md:pt-6`}>
-        <Segmented className="max-w-[420px]" options={VIEWS} value={view} onChange={(v) => leave(() => setView(v))} />
-      </div>
-
-      {view === 'habits' ? (
-        <div className={`${pageWidth} flex flex-col gap-2 pb-8 pt-4`}>
-          {habits === undefined ? (
-            <Waiting />
-          ) : habits.length === 0 ? (
-            <EmptyState>Aucune habitude ici pour l'instant.</EmptyState>
-          ) : (
-            <div className="grid auto-rows-fr gap-2 lg:grid-cols-2 2xl:grid-cols-3">
-            {habits.map((habit) => {
-              const hl = logsByHabit.get(habit.id) ?? [];
-              const byDate = logsByDate(hl);
-              const todayLog = byDate.get(todayKey);
-              // CHECKLIST comme QUANTITY : le tap ouvre la saisie. Sans ce cas,
-              // une habitude à étapes serait basculée comme un booléen — jour
-              // validé d'un coup, étapes jamais cochées.
-              const opensSheet = trackingOf(habit).type !== 'BOOLEAN';
-              return (
-                <PaintedRow
-                  key={habit.id}
-                  habit={habit}
-                  done={isDayComplete(habit, todayLog)}
-                  streak={getCurrentStreak(habit, hl, today)}
-                  weekLabel={
-                    isOver(today, habit)
-                      ? capitalize(describeEnd(habit.endDate!, todayKey))
-                      : describePeriod(habit, byDate, today, today)
-                  }
-                  log={todayLog}
-                  onToggle={() => {
-                    if (!key) return;
-                    if (opensSheet) setSheetHabit(habit);
-                    else void togglePrivateCheckin(key, habit.id, today);
-                  }}
-                  keepNote
-                  onOpenNote={() => setSheetHabit(habit)}
-                  onOpen={() => {
-                    setEditing(habit);
-                    setShowForm(true);
-                  }}
-                />
-              );
-            })}
-            </div>
-          )}
-
-          <button
-            onClick={() => {
-              setEditing(null);
-              setShowForm(true);
-            }}
-            className={`${primaryButton} mt-2 md:self-start`}
-          >
-            <Icon name="plus" size={20} stroke={2.4} />
-            Nouvelle habitude
-          </button>
-
-          {archived && archived.length > 0 && <ArchivedList habits={archived} />}
+        <div className="overflow-hidden rounded-card bg-surface">
+          {([
+            ['pen', 'Journal', () => open({ at: 'journal' })] as const,
+            ...(none && archived?.length ? [['archive', 'Habitudes archivées', () => open({ at: 'manage' })] as const] : []),
+          ]).map(([icon, label, go]) => (
+            <button key={label} type="button" onClick={go} className="flex min-h-14 w-full items-center gap-4 border-line px-4 text-left text-base font-semibold text-ink hover:bg-hover [&+&]:border-t">
+              <Icon name={icon} size={20} className="shrink-0 text-action-link" />
+              {label}
+              <Icon name="chevronRight" size={20} stroke={2} className="ml-auto shrink-0" />
+            </button>
+          ))}
         </div>
-      ) : (
-        <PrivateJournalView habits={habits ?? []} />
-      )}
-
-      <div className={`${pageWidth} pb-8`}>
-        <div className="rounded-card bg-surface p-4">
-          <h2 className="text-lg font-extrabold tracking-tight text-ink">Exporter cette section</h2>
-          <p className="mt-1 text-sm leading-relaxed text-muted">
-            Fichier séparé de tes exports habituels, toujours chiffré avec ce mot
-            de passe.
-          </p>
-          <button
-            onClick={() => exportAction.run(exportPrivateBackup)}
-            disabled={exportAction.busy}
-            aria-busy={exportAction.busy}
-            className={`${secondaryButton} mt-4`}
-          >
-            {exportAction.busy && <Spinner size={14} />}
-            {exportAction.busy ? 'Export en cours…' : 'Exporter'}
-          </button>
-          {exportAction.error && (
-            <p className="mt-3 text-sm text-danger">{exportAction.error}</p>
-          )}
-          <p className="mt-3 text-sm text-muted">
-            {lastExport
-              ? `Dernier export : ${format(parseISO(lastExport), 'do MMMM yyyy', { locale: fr })}`
-              : 'Aucun export pour l’instant. C’est la seule copie possible de cette section.'}
-          </p>
-        </div>
+        <ExportCard />
       </div>
-
-      {sheetHabit && key && (
-        <QuickEntrySheet
-          habit={sheetHabit}
-          todayLog={logsByHabit.get(sheetHabit.id)?.find((l) => l.date === todayKey)}
-          actions={{
-            addQuantityValue: (amount, note) => addPrivateQuantityValue(key, sheetHabit.id, today, amount, note),
-            setQuantityValue: (value, note) =>
-              setPrivateQuantityValue(key, sheetHabit.id, today, value, note),
-            setNote: (note) => setPrivateNote(key, sheetHabit.id, today, note),
-            startTimer: () => startPrivateTimer(sheetHabit.id),
-            pauseTimer: () => pausePrivateTimer(key, sheetHabit.id),
-            resumeTimer: () => resumePrivateTimer(sheetHabit.id),
-            stopTimer: (note) => stopPrivateTimer(key, sheetHabit.id, note),
-            cancelTimer: () => cancelPrivateTimer(key, sheetHabit.id),
-            // `sheetHabit` est l'habitude DÉCHIFFRÉE : c'est donc ici, et pas
-            // dans le hook, qu'on sait combien d'étapes compte la checklist.
-            toggleChecklistItem: (itemId) =>
-              togglePrivateChecklistItem(
-                key,
-                sheetHabit.id,
-                today,
-                itemId,
-                sheetHabit.tracking?.type === 'CHECKLIST' ? sheetHabit.tracking.items.length : 0,
-              ),
-          }}
-          onClose={() => setSheetHabit(null)}
-        />
-      )}
+      {daySheet()}
     </div>
   );
 }
 
-function ArchivedList({ habits }: { habits: Habit[] }) {
-  const { key } = useVault();
-  const [open, setOpen] = useState(false);
+function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="mt-2 flex flex-col gap-2">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex min-h-11 items-center gap-2 self-start text-sm font-semibold text-muted hover:text-ink"
-      >
-        <Icon name="archive" size={16} />
-        Archivées ({habits.length})
-        <Icon name={open ? 'chevronUp' : 'chevronDown'} size={16} stroke={2} />
+    <section>
+      <h2 className="titre mb-3 text-xl text-ink">{title}</h2>
+      <div className="flex flex-col gap-2">{children}</div>
+    </section>
+  );
+}
+
+function ExportCard() {
+  const action = useAsyncAction();
+  // Relue à chaque rendu, donc aussi quand l'export se termine.
+  const last = getLastPrivateBackupAt();
+  return (
+    <section className="rounded-card bg-surface p-4">
+      <h2 className="text-base font-bold text-ink">Garder une copie</h2>
+      <p className="mt-1 text-sm text-muted">
+        Un fichier séparé de tes exports habituels, chiffré avec ton secret. {last
+          ? `Dernière copie : ${format(parseISO(last), 'do MMMM yyyy', { locale: fr })}.`
+          : 'C’est la seule copie possible de cet espace.'}
+      </p>
+      <button type="button" onClick={() => action.run(exportPrivateBackup)} disabled={action.busy} aria-busy={action.busy} className={`${secondaryButton} mt-3`}>
+        {action.busy && <Spinner size={14} />}
+        {action.busy ? 'Export en cours…' : 'Exporter'}
       </button>
-      {open &&
-        habits.map((habit) => (
-          <div
-            key={habit.id}
-            className="flex items-center gap-3 rounded-card bg-surface px-3.5 py-2.5"
-          >
-            <HabitTile habit={habit} size={36} />
-            <div className="min-w-0 flex-1 text-base font-semibold text-ink">{habit.name}</div>
-            <button
-              onClick={() => { if (key) void unarchivePrivateHabit(key, habit.id); }}
-              className="min-h-10 rounded-chip bg-surface-2 px-3.5 text-sm font-semibold text-ink"
-            >
-              Restaurer
-            </button>
-          </div>
-        ))}
-    </div>
+      {action.error && <p className="mt-3 text-sm text-danger">{action.error}</p>}
+    </section>
   );
 }

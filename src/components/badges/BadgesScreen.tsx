@@ -34,25 +34,20 @@ export function BadgesScreen({ onBack }: { onBack?: () => void }) {
   const today = useToday();
   const [filter, setFilter] = useState<Filter>('all');
 
-  const { recentTypes, earnedAtByType, colorByType } = useMemo(() => {
+  const { recentTypes, earnedAtByType } = useMemo(() => {
     const recent = new Set<string>();
     const earnedAt = new Map<string, string>();
-    const colors = new Map<string, string>();
-    const habitColor = new Map((habits ?? []).map((h) => [h.id, h.color]));
     const now = Date.now();
     for (const b of earned ?? []) {
       if (now - new Date(b.earnedAt).getTime() <= NEW_WINDOW_MS) recent.add(b.badgeType);
       // Première obtention (un badge par-habitude peut être gagné plusieurs
-      // fois) : c'est elle qui donne sa date et sa couleur au badge.
+      // fois) : c'est elle qui donne sa date au badge.
       const prev = earnedAt.get(b.badgeType);
       if (prev && b.earnedAt >= prev) continue;
       earnedAt.set(b.badgeType, b.earnedAt);
-      const color = b.habitId && habitColor.get(b.habitId);
-      if (color) colors.set(b.badgeType, color);
-      else colors.delete(b.badgeType);
     }
-    return { recentTypes: recent, earnedAtByType: earnedAt, colorByType: colors };
-  }, [earned, habits]);
+    return { recentTypes: recent, earnedAtByType: earnedAt };
+  }, [earned]);
 
   /** Meilleurs compteurs actuels, pour la progression des badges verrouillés :
    *  la MEILLEURE série en cours et le MEILLEUR cumul parmi les habitudes. */
@@ -112,13 +107,12 @@ export function BadgesScreen({ onBack }: { onBack?: () => void }) {
         if (items.length === 0) return null;
         return (
           <section key={group} className="mt-7">
-            <h2 className="mb-3 text-lg font-extrabold tracking-tight text-ink">{group}</h2>
+            <h2 className="mb-3 text-lg titre text-ink">{group}</h2>
             <div className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-3 md:grid-cols-[repeat(auto-fill,minmax(148px,1fr))] md:gap-3 2xl:grid-cols-[repeat(auto-fill,minmax(176px,1fr))]">
               {items.map((badge) => (
                 <BadgeCard
                   key={badge.id}
                   badge={badge}
-                  color={colorByType.get(badge.id) ?? null}
                   isNew={recentTypes.has(badge.id)}
                   earnedAt={earnedAtByType.get(badge.id)}
                   progress={progressFor(badge)}
@@ -135,14 +129,11 @@ export function BadgesScreen({ onBack }: { onBack?: () => void }) {
 
 function BadgeCard({
   badge,
-  color,
   isNew,
   earnedAt,
   progress,
 }: {
   badge: BadgeDef;
-  /** Couleur de l'habitude qui l'a gagné ; `null` pour un badge global. */
-  color: string | null;
   isNew: boolean;
   /** ISO de la première obtention ; absent = pas encore débloqué. */
   earnedAt: string | undefined;
@@ -158,12 +149,9 @@ function BadgeCard({
       <span
         className={`flex h-16 w-16 items-center justify-center rounded-card ${
           !unlocked
-            ? 'border-2 border-dashed border-control text-faint'
-            : color
-              ? 'text-on-color'
-              : 'bg-ink text-frame'
+            ? 'bg-surface-2 text-muted'
+            : 'bg-brand-night text-progress'
         }`}
-        style={unlocked && color ? { background: color } : undefined}
       >
         <Icon name={badge.icon} size={30} stroke={1.8} />
       </span>

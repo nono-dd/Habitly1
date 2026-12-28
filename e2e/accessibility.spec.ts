@@ -48,70 +48,64 @@ test('Au clavier : lien de saut, retour de focus et confirmation superposée', a
   await expect(page.getByRole('navigation')).toBeVisible();
 });
 
-for (const theme of ['light', 'dark'] as const) {
-  test(`Contrastes des jetons et reflow à 320 px – ${theme}`, async ({ page }, info) => {
-    await page.setViewportSize({ width: 320, height: 568 });
-    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-    await ouvrir(page);
-    // Lit les jetons présents dans le build et choisit leur branche light-dark.
-    // Le fond et l'encre calculés par le navigateur sont vérifiés séparément.
-    const contrasts = await page.evaluate(() => {
-      const probe = document.createElement('span');
-      document.body.append(probe);
-      const scheme = document.documentElement.dataset.theme;
-      const dark = scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-      const luminance = (token: string) => {
-        const value = getComputedStyle(probe).getPropertyValue(`--color-${token}`).trim();
-        if (!value) throw new Error(`Jeton absent : ${token}`);
-        const colors = value.match(/#[\da-f]{3,6}\b/gi);
-        const color = colors?.[value.startsWith('light-dark(') && dark ? 1 : 0];
-        if (!color) throw new Error(`Jeton non reconnu : ${token} = ${value}`);
-        const hex = color.length === 4 ? [...color.slice(1)].map(c => c + c).join('') : color.slice(1);
-        const values = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
-        const [r, g, b] = values.map(v => { const x = v / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
-        return .2126 * r! + .7152 * g! + .0722 * b!;
-      };
-      const pairs: [string, string, number][] = [
-        ['ink', 'frame', 4.5], ['ink', 'surface', 4.5], ['muted', 'frame', 4.5], ['muted', 'surface', 4.5],
-        ['action-link', 'frame', 4.5], ['danger', 'frame', 4.5], ['danger', 'surface', 4.5],
-        ['on-action-primary', 'action-primary', 4.5], ['on-action-create', 'action-create', 4.5],
-        // Seuls les jetons livrés par le build sont mesurés : Tailwind écarte
-        // les jetons non utilisés (notamment brand-pink et on-progress).
-        ['brand-night', 'progress', 4.5],
-        ['control', 'surface', 3], ['control', 'frame', 3], ['focus-ring', 'frame', 3],
-        ['focus-ring', 'surface', 3], ['on-nav', 'nav', 4.5], ['nav-create-border', 'nav', 3],
-      ];
-      const result = pairs.map(([a, b, min]) => {
-        const x = luminance(a), y = luminance(b);
-        return { a, b, min, ratio: (Math.max(x, y) + .05) / (Math.min(x, y) + .05) };
-      });
-      probe.remove();
-      return result;
+// Un seul thème, clair : un appareil réglé en sombre doit donner la même chose.
+test('Contrastes des jetons et reflow à 320 px', async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await ouvrir(page);
+  // Lit les jetons présents dans le build. Le fond et l'encre calculés par le
+  // navigateur sont vérifiés séparément.
+  const contrasts = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    document.body.append(probe);
+    const luminance = (token: string) => {
+      const value = getComputedStyle(probe).getPropertyValue(`--color-${token}`).trim();
+      if (!value) throw new Error(`Jeton absent : ${token}`);
+      const color = value.match(/#[\da-f]{3,6}\b/i)?.[0];
+      if (!color) throw new Error(`Jeton non reconnu : ${token} = ${value}`);
+      const hex = color.length === 4 ? [...color.slice(1)].map(c => c + c).join('') : color.slice(1);
+      const values = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+      const [r, g, b] = values.map(v => { const x = v / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
+      return .2126 * r! + .7152 * g! + .0722 * b!;
+    };
+    const pairs: [string, string, number][] = [
+      ['ink', 'frame', 4.5], ['ink', 'surface', 4.5], ['muted', 'frame', 4.5], ['muted', 'surface', 4.5],
+      ['action-link', 'frame', 4.5], ['danger', 'frame', 4.5], ['danger', 'surface', 4.5],
+      ['on-action-primary', 'action-primary', 4.5], ['on-action-create', 'action-create', 4.5],
+      ['ink', 'progress', 4.5], ['on-night', 'ink', 4.5], ['on-blue', 'nav', 4.5],
+      ['control', 'surface', 3], ['control', 'frame', 3], ['focus-ring', 'frame', 3],
+      ['focus-ring', 'surface', 3], ['on-nav', 'nav', 4.5],
+    ];
+    const result = pairs.map(([a, b, min]) => {
+      const x = luminance(a), y = luminance(b);
+      return { a, b, min, ratio: (Math.max(x, y) + .05) / (Math.min(x, y) + .05) };
     });
-    await expect(page.locator('body')).toHaveCSS('background-color', theme === 'light' ? 'rgb(235, 239, 255)' : 'rgb(10, 18, 64)');
-    await expect(page.locator('body')).toHaveCSS('color', theme === 'light' ? 'rgb(10, 18, 64)' : 'rgb(255, 255, 255)');
-    for (const pair of contrasts) expect(pair.ratio, `${pair.a}/${pair.b}`).toBeGreaterThanOrEqual(pair.min);
-    const main = page.locator('main');
-    const reflow = async () => expect(await main.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    await reflow();
-    await page.getByRole('button', { name: 'Gérer', exact: true }).click();
-    await expect(main.getByRole('heading', { name: 'Gérer mes habitudes' })).toBeVisible();
-    await reflow();
-    await page.getByRole('button', { name: 'Retour', exact: true }).click();
-    await page.getByRole('navigation').getByRole('button', { name: 'Progression', exact: true }).click();
-    await expect(main.getByRole('heading', { name: 'Statistiques' })).toBeVisible();
-    await reflow();
-    await page.screenshot({ path: info.outputPath('progression.png') });
-    await page.getByRole('navigation').getByRole('button', { name: /^Aujourd.hui$/ }).click();
-    await page.getByRole('button', { name: 'Menu personnel' }).click();
-    await page.getByRole('button', { name: 'Profil et réglages' }).click();
-    await expect(main.getByRole('heading', { name: 'Raccourcis clavier' })).toBeVisible();
-    const off = main.getByRole('group', { name: 'Raccourcis clavier' }).getByRole('button', { name: 'Coupés' });
-    await off.click();
-    await expect(off).toHaveAttribute('aria-pressed', 'true');
-    await main.focus();
-    await page.keyboard.press('n');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await reflow();
+    probe.remove();
+    return result;
   });
-}
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(235, 239, 255)');
+  await expect(page.locator('body')).toHaveCSS('color', 'rgb(10, 18, 64)');
+  for (const pair of contrasts) expect(pair.ratio, `${pair.a}/${pair.b}`).toBeGreaterThanOrEqual(pair.min);
+  const main = page.locator('main');
+  const reflow = async () => expect(await main.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await reflow();
+  await page.getByRole('button', { name: 'Gérer', exact: true }).click();
+  await expect(main.getByRole('heading', { name: 'Mes habitudes' })).toBeVisible();
+  await reflow();
+  await page.getByRole('button', { name: 'Retour' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Progression', exact: true }).click();
+  await expect(main.getByRole('heading', { name: 'Progression' })).toBeVisible();
+  await reflow();
+  await page.screenshot({ path: info.outputPath('progression.png') });
+  await page.getByRole('navigation').getByRole('button', { name: /^Aujourd.hui$/ }).click();
+  await page.getByRole('button', { name: 'Menu personnel' }).click();
+  await page.getByRole('button', { name: 'Réglages' }).click();
+  await expect(main.getByRole('heading', { name: 'Raccourcis clavier' })).toBeVisible();
+  const raccourcis = main.getByRole('switch', { name: 'Activer les raccourcis' });
+  await raccourcis.click();
+  await expect(raccourcis).not.toBeChecked();
+  await main.focus();
+  await page.keyboard.press('n');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await reflow();
+});

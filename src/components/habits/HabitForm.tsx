@@ -9,7 +9,7 @@ import type {
 import { useAllHabits, type HabitDraft } from '../../hooks/useHabits.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { useFormCheck, type Problems } from '../../hooks/useFormCheck.ts';
-import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import {
   sanitizeText,
   parseQuantity,
@@ -19,29 +19,23 @@ import {
 } from '../../lib/validation.ts';
 import {
   WEEKDAYS_ORDERED,
-  WEEKDAY_INITIALS,
   dayKey,
   describeEnd,
-  describeFrequency,
   nextDueDate,
   quotaOf,
 } from '../../lib/frequency.ts';
 import { parseHabitPhrase, type FoundKind, type HabitPhrase } from '../../lib/habitPhrase.ts';
-import { formatNumber, unitFor } from '../../lib/tracking.ts';
+import { formatNumber } from '../../lib/tracking.ts';
 import { guessLook } from '../../constants/habitLooks.ts';
 import {
   HABIT_ICONS,
   ICON_NAMES,
-  HABIT_COLORS,
-  HABIT_PALETTE,
   CATEGORY_SUGGESTIONS,
 } from '../../constants/habitOptions.ts';
 import {
   OTHER_HABIT_MEASURES,
   habitMeasures,
-  measureLabel,
   obviousMeasure,
-  stepTarget,
   unitName,
   withMeasures,
   type Measure,
@@ -57,15 +51,16 @@ import {
   Field,
   FieldError,
   FormActions,
+  Segmented,
   inputClass,
+  linkButton,
   pageWidth,
-  secondaryButton,
+  primaryButton,
 } from '../ui/kit.tsx';
-import { DeleteHabitDialog } from './DeleteHabitDialog.tsx';
 import { NumberInput } from '../ui/NumberInput.tsx';
 import { Setting } from '../ui/Setting.tsx';
 import { StepFields } from '../ui/StepFields.tsx';
-import { TemplateSuggestions } from './TemplateSuggestions.tsx';
+import { FirstExamples, TemplateSuggestions } from './TemplateSuggestions.tsx';
 
 /** Une phrase est plus longue que le nom qu'on en tire. */
 const PHRASE_MAX_LENGTH = 140;
@@ -158,9 +153,7 @@ function rhythmFromPhrase({ days, times, monthly, every }: HabitPhrase, today: D
   return days && { kind: 'days', days };
 }
 
-/** Sept fois par semaine, c'est « chaque jour ». */
-const TIMES_CHOICES = [1, 2, 3, 4, 5, 6];
-const RHYTHM_FIELDS = ['habit-jour-1', 'habit-intervalle', 'habit-prochaine', 'habit-fin'];
+const MAX_TIMES = { week: 7, month: 31 } as const;
 const MIN_INTERVAL = 2;
 const MAX_INTERVAL = 90;
 
@@ -180,7 +173,7 @@ interface Manual {
 }
 
 /** Les lignes de réglage ; une seule s'ouvre à la fois. */
-type Section = FoundKind | 'look' | 'moment';
+type Section = 'reminder' | 'look' | 'moment' | 'end';
 
 interface HabitFormProps {
   parent?: string;
@@ -193,11 +186,10 @@ interface HabitFormProps {
   /** Ce qu'une date de fin implique ici pour le rappel. */
   endNotice?: string;
   onSubmit: (draft: HabitDraft) => void | Promise<void>;
-  onArchive?: () => void | Promise<void>;
-  /** Suppression définitive (édition uniquement, cf. `deleteHabit`). */
   privateSpace?: boolean;
-  onDelete?: () => void | Promise<void>;
   onCancel: () => void;
+  /** Premier lancement : l'étape 2 sur 2, qu'on peut passer. */
+  first?: { onBack: () => void };
 }
 
 /**
@@ -214,7 +206,7 @@ interface HabitFormProps {
  * En édition, ce champ redevient un simple nom : renommer « Lire 20 pages » ne
  * doit pas changer l'objectif sans prévenir.
  */
-export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit, onArchive, onDelete, onCancel, privateSpace, parent }: HabitFormProps) {
+export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit, onCancel, privateSpace, parent, first }: HabitFormProps) {
   const [model, setModel] = useState(habit ? undefined : template);
   const base = habit ?? model;
 
@@ -224,7 +216,7 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
   const [manual, setManual] = useState<Manual>({});
   const [items, setItems] = useState(() => stepsFromTracking(base?.tracking));
   const [open, setOpen] = useState<Section | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [otherRhythms, setOtherRhythms] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const allHabits = useAllHabits();
@@ -278,14 +270,6 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
         ),
   );
 
-  /** Une habitude créée avec une ancienne palette garde sa teinte, proposée en
-   *  tête : ouvrir ce formulaire ne doit pas la faire disparaître. */
-  const original = habit?.color;
-  const swatches: readonly { hex: string; name: string }[] =
-    original && !HABIT_COLORS.includes(original)
-      ? [{ hex: original, name: 'actuelle' }, ...HABIT_PALETTE]
-      : HABIT_PALETTE;
-
   // Catégories proposées : la liste prédéfinie, complétée par celles déjà
   // utilisées sur d'autres habitudes (les personnalisées restent à un tap).
   const categoryChips = useMemo(() => {
@@ -311,8 +295,12 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
   const every = rhythm.kind === 'every' ? parseQuantity(rhythm.every) : null;
   const intervalOk = every !== null && Number.isInteger(every) && every >= MIN_INTERVAL && every <= MAX_INTERVAL;
   const problems: Problems = {
-    'habit-nom': name.length === 0 && 'Donne un nom à ton habitude.',
+    'habit-nom': name.length === 0 && (habit ? 'Écris le nom de l’habitude.' : 'Décris ton habitude, par exemple « Lire 20 pages chaque jour ».'),
     'habit-jour-1': rhythm.kind === 'days' && days.length === 0 && 'Choisis au moins un jour.',
+    'habit-fois':
+      (rhythm.kind === 'week' || rhythm.kind === 'month') &&
+      !(Number.isInteger(rhythm.times) && rhythm.times >= 1 && rhythm.times <= MAX_TIMES[rhythm.kind]) &&
+      `Indique un nombre de jours entre 1 et ${MAX_TIMES[rhythm.kind]}.`,
     'habit-intervalle':
       rhythm.kind === 'every' && !intervalOk && `Indique un nombre de jours entre ${MIN_INTERVAL} et ${MAX_INTERVAL}.`,
     'habit-prochaine': rhythm.kind === 'every' && rhythm.next < todayKey && 'Choisis aujourd’hui ou un jour à venir.',
@@ -322,18 +310,18 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
       (endDate < todayKey
         ? 'Choisis aujourd’hui ou un jour à venir.'
         : rhythm.kind === 'every' && endDate < rhythm.next && 'La fin tombe avant la première fois.'),
-    'habit-unit': goal.mode === 'quantity' && unit.length === 0 && 'Indique ce que tu comptes : pages, km, verres…',
+    'habit-unit': goal.mode === 'quantity' && unit.length === 0 && 'Choisis une unité : pages, km, verres…',
     'habit-target':
       hasGoal && target === null && `Indique un nombre entre 0 et ${formatNumber(MAX_QUANTITY_VALUE)}.`,
     'habit-etape-1': goal.mode === 'steps' && filledItems.length === 0 && 'Donne un intitulé à au moins une étape.',
   };
   const form = useFormCheck(problems, (id) => {
-    if (id !== 'habit-nom') setOpen(RHYTHM_FIELDS.includes(id) ? 'days' : 'goal');
+    if (id === 'habit-fin') setOpen('end');
   });
 
   const everyDay = days.length === 7;
   const frequency = ((): Frequency => {
-    if (rhythm.kind === 'week') return { type: 'TIMES_PER_WEEK', times: rhythm.times };
+    if (rhythm.kind === 'week') return rhythm.times === 7 ? { type: 'DAILY' } : { type: 'TIMES_PER_WEEK', times: rhythm.times };
     if (rhythm.kind === 'month') return { type: 'TIMES_PER_MONTH', times: rhythm.times };
     if (rhythm.kind === 'every') {
       const before = habit?.frequency;
@@ -346,19 +334,11 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
     }
     return everyDay ? { type: 'DAILY' } : { type: 'SPECIFIC_DAYS', days };
   })();
-  const rhythmOk = RHYTHM_FIELDS.every((id) => !problems[id]);
 
   const measures = withMeasures(habitMeasures(name), [...measuresOf(initialGoal), ...measuresOf(goal)]);
-  const otherMeasures = OTHER_HABIT_MEASURES.filter((m) => !measures.some((x) => x.unit === m.unit));
-  const lower = target === null ? null : stepTarget(target, unit, -1);
-  const higher = target === null ? 1 : stepTarget(target, unit, 1);
-
-  const goalValue =
-    goal.mode === 'check'
-      ? 'Je coche'
-      : goal.mode === 'steps'
-        ? filledItems.length > 0 && `${filledItems.length} étape${filledItems.length > 1 ? 's' : ''}`
-        : target !== null && unit !== '' && `${formatNumber(target)} ${unitFor(target, unit)}`;
+  const known = [...measures, ...OTHER_HABIT_MEASURES.filter((m) => !measures.some((x) => x.unit === m.unit))];
+  const units = known.filter((m) => m.mode === 'quantity');
+  const durations = known.filter((m) => m.mode === 'duration');
 
   const set = (change: Partial<Manual>) => setManual((prev) => ({ ...prev, ...change }));
   const setGoal = (change: Partial<GoalDraft>) => set({ goal: { ...goal, ...change } });
@@ -422,112 +402,124 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
     });
   }
 
-  /** Commun aux quatre lignes. Les mots lus dans la phrase quittent le nom : la
-   *  ligne qu'ils ont remplie propose de les y remettre (« Lire 1984 pages »). */
+  /** Les mots lus dans la phrase quittent le nom ; ce qu'ils ont rempli propose de les y remettre. */
+  const keepWords = (kind: FoundKind) => {
+    const words = phrase.found.filter((f) => f.kind === kind && manual[f.kind] === undefined).map((f) => f.words);
+    return (
+      words.length > 0 && (
+        <button type="button" onClick={() => setIgnored((prev) => [...prev, ...words])} className={linkButton}>
+          Garder « {words.join(' », « ')} » dans le nom
+        </button>
+      )
+    );
+  };
+  /** Les options, repliées : une seule s'ouvre à la fois. */
   const section = (kind: Section) => ({
     open: open === kind,
     onToggle: () => setOpen(open === kind ? null : kind),
-    words: phrase.found.filter((f) => f.kind === kind && manual[f.kind] === undefined).map((f) => f.words),
+    words: kind === 'reminder' && manual.reminder === undefined ? phrase.found.filter((f) => f.kind === 'reminder').map((f) => f.words) : [],
     onKeepWords: (words: string[]) => setIgnored((prev) => [...prev, ...words]),
     wordsGoTo: 'nom',
   });
 
+  const tile = (selected: boolean) =>
+    `flex min-h-12 min-w-0 items-center justify-center rounded-chip text-sm font-semibold ${
+      selected ? 'bg-action-primary text-on-action-primary' : 'bg-surface-2 text-ink hover:bg-pressed'
+    }`;
+  const times = rhythm.kind === 'week' || rhythm.kind === 'month' ? rhythm.times : 0;
+  const parentName = parent ?? (privateSpace ? 'Espace privé' : 'Aujourd’hui');
+  const title = first ? 'Par quoi tu commences ?' : habit ? 'Modifier l’habitude' : privateSpace ? 'Nouvelle habitude privée' : 'Nouvelle habitude';
+
   return (
     <div>
-      <BackHeader title={habit ? "Modifier l'habitude" : 'Nouvelle habitude'} parent={parent ?? (privateSpace ? 'Espace privé' : "Aujourd'hui")} onBack={onCancel} />
+      {first ? (
+        <BackHeader title={title} onBack={first.onBack}>
+          <span className="text-base font-semibold">2 sur 2</span>
+        </BackHeader>
+      ) : (
+        <BackHeader
+          title={title}
+          parent={parentName}
+          onBack={onCancel}
+          look={!habit ? 'fermer' : privateSpace ? 'nuit' : 'bande'}
+        />
+      )}
 
-      <div className={`${pageWidth} pb-6 pt-2 md:pt-8`}>
+      <div className={`${pageWidth} pb-3 pt-5 md:pt-8`}>
         <div
-          className="mx-auto flex max-w-[640px] flex-col gap-5"
+          className="mx-auto flex max-w-[640px] flex-col gap-6"
           onKeyDown={onEnterInField(() => void handleSubmit())}
         >
-          <Field label={habit ? 'Nom' : 'Que veux-tu faire ?'} htmlFor="habit-nom" error={form.error('habit-nom')}>
+          {habit && (
+            <p className="-mb-1 text-base text-muted">
+              Les changements comptent à partir d’aujourd’hui. Ton historique ne change pas.
+            </p>
+          )}
+          <Field label={habit ? 'Nom de l’habitude' : 'Décris ton habitude'} htmlFor="habit-nom" error={form.error('habit-nom')}>
             <input
               ref={nameRef}
               {...form.field('habit-nom')}
               value={text}
               maxLength={habit ? HABIT_NAME_MAX_LENGTH : PHRASE_MAX_LENGTH}
               onChange={(e) => handleText(e.target.value)}
-              placeholder="ex. Lire 20 pages à 21h"
               autoComplete="off"
               // Champ déjà rempli : le clavier du téléphone cacherait les réglages.
-              autoFocus={!base}
-              className={`${inputClass} md:py-3 md:text-lg`}
+              autoFocus={!base && !first}
+              data-premier-champ={!base && !first ? '' : undefined}
+              className={inputClass}
             />
+            {!habit && name !== '' && name !== text.trim() && (
+              <p className="mt-2 text-sm text-muted">
+                Elle s’appellera « <span data-testid="habit-apercu">{name}</span> ».
+              </p>
+            )}
             {phrase.unsupported && (
               <p aria-live="polite" className="mt-2 text-sm text-ink">
                 L’app ne sait pas encore suivre « {phrase.unsupported} ». Choisis plutôt des jours
-                précis ou un nombre de fois par semaine ou par mois.
+                précis ou un nombre de jours par semaine ou par mois.
               </p>
             )}
           </Field>
 
-          {!habit && text.trim() === '' && <TemplateSuggestions habits={allHabits} onPick={pickTemplate} />}
+          {first && text.trim() === '' && <FirstExamples onPick={handleText} />}
+          {!first && !habit && text.trim() === '' && <TemplateSuggestions habits={allHabits} onPick={pickTemplate} />}
 
-          {/* Rien à régler tant qu'il n'y a pas de nom. En haut, la ligne telle qu'elle
-              sera une fois faite. */}
+          {/* Rien à régler tant qu'il n'y a pas de nom. */}
           {(name || habit) && (
-            <section className="min-w-0 overflow-hidden rounded-card bg-surface">
-              <div
-                className="flex min-h-[76px] items-center gap-3.5 px-4 py-3 text-on-color transition-colors sm:px-5"
-                style={{ background: color }}
-              >
-                <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-chip bg-on-color"
-                  style={{ color }}
-                >
-                  <Icon name={icon} size={23} stroke={1.9} />
-                </span>
-                <div
-                  data-testid="habit-apercu"
-                  className="line-clamp-2 min-w-0 break-words text-lg font-extrabold leading-tight tracking-tight"
-                >
-                  {name}
-                </div>
-              </div>
-
-              <Setting
-                label="Rythme"
-                value={
-                  rhythmOk &&
-                  [describeFrequency(frequency), endDate && describeEnd(endDate, todayKey)].filter(Boolean).join(', ')
-                }
-                {...section('days')}
-              >
-                <div role="group" aria-label="Quand" className="flex flex-wrap gap-1.5">
-                  <Chip
-                    label="Chaque jour"
-                    active={everyDay}
-                    onClick={() => set({ days: EVERY_DAY })}
-                  />
-                  <Chip
-                    label="Jours fixes"
-                    active={rhythm.kind === 'days' && !everyDay}
-                    onClick={() => {
-                      // Le retoucher ne doit pas vider les jours cochés.
-                      if (rhythm.kind !== 'days' || everyDay) set({ days: { kind: 'days', days: [] } });
-                    }}
-                  />
-                  <Chip
-                    label="Par semaine"
-                    active={rhythm.kind === 'week'}
-                    onClick={() => rhythm.kind !== 'week' && set({ days: { kind: 'week', times: 3 } })}
-                  />
-                  <Chip
-                    label="Par mois"
-                    active={rhythm.kind === 'month'}
-                    onClick={() => rhythm.kind !== 'month' && set({ days: { kind: 'month', times: 1 } })}
-                  />
-                  <Chip
-                    label="Tous les X jours"
-                    active={rhythm.kind === 'every'}
-                    onClick={() =>
-                      rhythm.kind !== 'every' && set({ days: { kind: 'every', every: '3', next: todayKey } })
-                    }
-                  />
-                </div>
-                {rhythm.kind === 'every' ? (
-                  <div className="mt-4 flex flex-col gap-4">
+            <>
+              <Field label="Quels jours ?">
+                {rhythm.kind === 'days' ? (
+                  <>
+                    <Chip label="Tous les jours" active={everyDay} onClick={() => set({ days: everyDay ? { kind: 'days', days: [] } : EVERY_DAY })} />
+                    <div className="mt-2.5 grid grid-cols-7 gap-1.5">
+                      {WEEKDAYS_ORDERED.map((day) => {
+                        const selected = !everyDay && days.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            id={`habit-jour-${day}`}
+                            type="button"
+                            onClick={() =>
+                              set({
+                                days: {
+                                  kind: 'days',
+                                  days: everyDay ? [day] : selected ? days.filter((d) => d !== day) : [...days, day],
+                                },
+                              })
+                            }
+                            aria-label={DAY_LABELS[day]}
+                            aria-pressed={selected}
+                            className={tile(selected)}
+                          >
+                            {DAY_LABELS[day].slice(0, 3)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {form.error('habit-jour-1') && <FieldError>{form.error('habit-jour-1')}</FieldError>}
+                  </>
+                ) : rhythm.kind === 'every' ? (
+                  <div className="flex flex-col gap-4">
                     <Field label="Tous les combien ?" htmlFor="habit-intervalle" error={form.error('habit-intervalle')}>
                       <NumberInput
                         {...form.field('habit-intervalle')}
@@ -555,154 +547,124 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                       />
                     </Field>
                   </div>
-                ) : rhythm.kind !== 'days' ? (
-                  <>
-                    <div className="mt-2 grid auto-cols-fr grid-flow-col gap-1.5">
-                      {[...TIMES_CHOICES, ...(rhythm.times > 6 ? [rhythm.times] : [])].map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => set({ days: { ...rhythm, times: n } })}
-                          aria-label={`${n} fois par ${rhythm.kind === 'week' ? 'semaine' : 'mois'}`}
-                          aria-pressed={n === rhythm.times}
-                          className={`flex h-11 items-center justify-center rounded-chip text-base font-bold transition-colors ${
-                            n === rhythm.times ? 'bg-ink text-frame' : 'bg-surface-2 text-muted hover:text-ink'
-                          }`}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="mt-2 text-sm text-muted">Les jours que tu veux.</p>
-                  </>
                 ) : (
-                  !everyDay && (
-                  <div className="mt-2 grid grid-cols-7 gap-1.5">
-                    {WEEKDAYS_ORDERED.map((day) => {
-                      const selected = days.includes(day);
-                      return (
-                        <button
-                          key={day}
-                          id={`habit-jour-${day}`}
-                          type="button"
-                          onClick={() =>
-                            set({
-                              days: { kind: 'days', days: selected ? days.filter((d) => d !== day) : [...days, day] },
-                            })
-                          }
-                          aria-label={DAY_LABELS[day]}
-                          aria-pressed={selected}
-                          className={`flex h-11 items-center justify-center rounded-chip text-base font-bold transition-colors ${
-                            selected ? 'bg-ink text-frame' : 'bg-surface-2 text-muted hover:text-ink'
-                          }`}
-                        >
-                          {WEEKDAY_INITIALS[day]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  )
+                  <Field
+                    label={rhythm.kind === 'week' ? 'Jours par semaine' : 'Jours par mois'}
+                    hint={`Tu choisis lesquels au fil ${rhythm.kind === 'week' ? 'de la semaine' : 'du mois'}`}
+                    htmlFor="habit-fois"
+                    error={form.error('habit-fois')}
+                  >
+                    <NumberInput
+                      {...form.field('habit-fois')}
+                      value={times ? String(times).replace('.', ',') : ''}
+                      onChange={(next) => set({ days: { ...rhythm, times: parseQuantity(next) ?? 0 } })}
+                      steps={{
+                        lower: times > 1 ? times - 1 : null,
+                        higher: times < MAX_TIMES[rhythm.kind] ? times + 1 : null,
+                      }}
+                    />
+                  </Field>
                 )}
-                {form.error('habit-jour-1') && <FieldError>{form.error('habit-jour-1')}</FieldError>}
-
-                <div className="mt-4">
-                  <Field label="Dernier jour" optional htmlFor="habit-fin" error={form.error('habit-fin')}>
-                    <div className="flex items-center gap-3">
-                      <input
-                        {...form.field('habit-fin')}
-                        type="date"
-                        min={todayKey}
-                        value={endDate}
-                        onChange={(e) => set({ end: e.target.value })}
-                        className={inputClass}
-                      />
-                      {endDate && (
-                        <button
-                          type="button"
-                          onClick={() => set({ end: '' })}
-                          className="min-h-11 px-2 text-sm font-semibold text-muted hover:text-ink"
-                        >
-                          Enlever
+                <div className="mt-1 flex flex-wrap gap-x-6">
+                  {rhythm.kind !== 'days' && (
+                    <button type="button" className={linkButton} onClick={() => set({ days: EVERY_DAY })}>Choisir les jours</button>
+                  )}
+                  {rhythm.kind === 'days' && (
+                    <button type="button" className={linkButton} onClick={() => set({ days: { kind: 'week', times: 3 } })}>
+                      Plutôt un nombre de jours par semaine
+                    </button>
+                  )}
+                  {otherRhythms ? (
+                    <>
+                      {rhythm.kind !== 'month' && (
+                        <button type="button" className={linkButton} onClick={() => set({ days: { kind: 'month', times: 1 } })}>
+                          Un nombre de jours par mois
                         </button>
                       )}
-                    </div>
-                  </Field>
-                  {endDate && reminderTime && endNotice && <p className="mt-2 text-sm text-muted">{endNotice}</p>}
+                      {rhythm.kind !== 'every' && (
+                        <button type="button" className={linkButton} onClick={() => set({ days: { kind: 'every', every: '3', next: todayKey } })}>
+                          Tous les X jours
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button type="button" className={linkButton} onClick={() => setOtherRhythms(true)}>Un autre rythme</button>
+                  )}
+                  {keepWords('days')}
                 </div>
-              </Setting>
+              </Field>
 
-              <Setting label="Objectif" value={goalValue} {...section('goal')}>
-                {/* Des réponses plutôt que des types de suivi : l'unité vient du nom. */}
-                <div role="group" aria-label="Façon de compter" className="flex flex-wrap gap-1.5">
-                  <Chip
-                    label="Je coche"
-                    active={goal.mode === 'check'}
-                    onClick={() => set({ goal: { mode: 'check', target: '', unit: '' } })}
-                  />
-                  {measures.map((m) => (
-                    <Chip
-                      key={m.unit}
-                      label={measureLabel(m.unit)}
-                      active={hasGoal && !goal.other && goal.unit === m.unit}
-                      onClick={() => set({ goal: goalFromMeasure(m) })}
-                    />
-                  ))}
-                  <Chip
-                    label="En étapes"
-                    active={goal.mode === 'steps'}
-                    onClick={() => set({ goal: { mode: 'steps', target: '', unit: '' } })}
-                  />
-                  <Chip
-                    label="Autre"
-                    active={goal.other === true}
-                    onClick={() => {
-                      if (!goal.other) set({ goal: { mode: 'quantity', target: '1', unit: '', other: true } });
-                    }}
-                  />
-                </div>
+              <Field label="Que veux-tu suivre ?">
+                <Segmented
+                  label="Mode de suivi"
+                  options={GOAL_MODES}
+                  value={goal.mode}
+                  onChange={(mode) => {
+                    if (mode === goal.mode) return;
+                    if (mode === 'quantity') set({ goal: goalFromMeasure(units[0]!) });
+                    else if (mode === 'duration') set({ goal: goalFromMeasure(durations[0]!) });
+                    else set({ goal: { mode, target: '', unit: '' } });
+                  }}
+                />
 
-                {goal.other && (
-                  <div className="mt-4">
-                    <Field label="Tu comptes quoi ?" htmlFor="habit-unit" error={form.error('habit-unit')}>
-                      <input
-                        {...form.field('habit-unit')}
-                        value={goal.unit}
-                        onChange={(e) => setGoal({ unit: e.target.value })}
-                        placeholder="ex. exercices"
+                {goal.mode === 'quantity' && (
+                  <div className="mt-4 grid grid-cols-[2fr_3fr] items-start gap-3">
+                    <Field label="Quantité" htmlFor="habit-target" error={form.error('habit-target')}>
+                      <NumberInput {...form.field('habit-target')} value={goal.target} onChange={(next) => setGoal({ target: next })} />
+                    </Field>
+                    <Field label="Unité" htmlFor={goal.other ? 'habit-unit-liste' : 'habit-unit'} error={goal.other ? undefined : form.error('habit-unit')}>
+                      <select
+                        {...(goal.other ? { id: 'habit-unit-liste' } : form.field('habit-unit'))}
+                        value={goal.other ? 'autre' : goal.unit}
+                        onChange={(e) => {
+                          const picked = units.find((m) => m.unit === e.target.value);
+                          set({ goal: picked ? goalFromMeasure(picked) : { ...goal, unit: '', other: true } });
+                        }}
                         className={inputClass}
-                      />
+                      >
+                        {units.map((m) => <option key={m.unit} value={m.unit}>{unitName(m.unit)}</option>)}
+                        <option value="autre">Autre unité…</option>
+                      </select>
                     </Field>
-                    <div role="group" aria-label="Unités courantes" className="mt-2 flex flex-wrap gap-1.5">
-                      {otherMeasures.map((m) => (
-                        <Chip
-                          key={m.unit}
-                          label={unitName(m.unit)}
-                          active={false}
-                          onClick={() => set({ goal: goalFromMeasure(m) })}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {hasGoal && (!goal.other || unit !== '') && (
-                  <div className="mt-4">
-                    <Field label="Combien ?" htmlFor="habit-target" error={form.error('habit-target')}>
-                      <NumberInput
-                        {...form.field('habit-target')}
-                        value={goal.target}
-                        onChange={(next) => setGoal({ target: next })}
-                        unit={`${unitName(unit)} ${everyDay ? 'par jour' : 'à chaque fois'}`}
-                        steps={{ lower, higher: higher !== null && higher <= MAX_QUANTITY_VALUE ? higher : null }}
-                      />
-                    </Field>
-                    {isDuration && (
-                      <p className="mt-2 text-sm text-muted">Un chronomètre t’attendra sur l’accueil.</p>
+                    {goal.other && (
+                      <div className="col-span-2">
+                        <Field label="Ton unité" htmlFor="habit-unit" error={form.error('habit-unit')}>
+                          <input
+                            {...form.field('habit-unit')}
+                            value={goal.unit}
+                            onChange={(e) => setGoal({ unit: e.target.value })}
+                            placeholder="ex. exercices"
+                            className={inputClass}
+                          />
+                        </Field>
+                      </div>
                     )}
                   </div>
                 )}
 
-                {goal.mode === 'steps' && (
+                {isDuration && (
+                  <div className="mt-4 max-w-[240px]">
+                    <Field label="Durée" htmlFor="habit-target" error={form.error('habit-target')}>
+                      <NumberInput
+                        {...form.field('habit-target')}
+                        value={goal.target}
+                        onChange={(next) => setGoal({ target: next })}
+                        unit={unitName(unit)}
+                      />
+                    </Field>
+                    {durations.length > 1 && (
+                      <button
+                        type="button"
+                        className={linkButton}
+                        onClick={() => set({ goal: goalFromMeasure(durations.find((m) => m.unit !== unit)!) })}
+                      >
+                        Compter en {unitName(durations.find((m) => m.unit !== unit)!.unit)}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {goal.mode === 'steps' ? (
                   <div className="mt-3 flex flex-col gap-2">
                     <p className="text-sm text-muted">
                       La journée est validée quand toutes les étapes sont cochées.
@@ -715,16 +677,16 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                     />
                     {form.error('habit-etape-1') && <FieldError>{form.error('habit-etape-1')}</FieldError>}
                   </div>
+                ) : (
+                  <button type="button" className={`${linkButton} mr-5`} onClick={() => set({ goal: { mode: 'steps', target: '', unit: '' } })}>
+                    Plutôt des étapes à cocher
+                  </button>
                 )}
-              </Setting>
+                {keepWords('goal')}
+              </Field>
 
-              <Setting label="Moment de la journée" value={MOMENT_LABELS[moment]} {...section('moment')}>
-                <select aria-label="Moment de la journée" value={moment} onChange={e => set({ moment: e.target.value as Moment })} className={inputClass}>
-                  {Object.entries(MOMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-                <p className="mt-2 text-sm text-muted">Organise ta liste, sans déclencher de rappel.</p>
-              </Setting>
-
+              {!first && (
+                <section aria-label="Options" className="min-w-0 overflow-hidden rounded-card bg-surface [&>div:first-child]:border-t-0">
               <Setting
                 label="Rappel"
                 value={reminderTime || 'Aucun'}
@@ -755,7 +717,38 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                 </div>
               </Setting>
 
-              <Setting label="Icône, couleur, catégorie" value={category.trim()} {...section('look')}>
+              <Setting label="Moment de la journée" value={MOMENT_LABELS[moment]} {...section('moment')}>
+                <select aria-label="Moment de la journée" value={moment} onChange={e => set({ moment: e.target.value as Moment })} className={inputClass}>
+                  {Object.entries(MOMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                <p className="mt-2 text-sm text-muted">Organise ta liste, sans déclencher de rappel.</p>
+              </Setting>
+
+                  <Setting label="Dernier jour" value={endDate ? describeEnd(endDate, todayKey) : 'Aucun'} {...section('end')}>
+                  <Field label="Dernier jour" htmlFor="habit-fin" error={form.error('habit-fin')}>
+                    <div className="flex items-center gap-3">
+                      <input
+                        {...form.field('habit-fin')}
+                        type="date"
+                        min={todayKey}
+                        value={endDate}
+                        onChange={(e) => set({ end: e.target.value })}
+                        className={inputClass}
+                      />
+                      {endDate && (
+                        <button
+                          type="button"
+                          onClick={() => set({ end: '' })}
+                          className="min-h-11 px-2 text-sm font-semibold text-muted hover:text-ink"
+                        >
+                          Enlever
+                        </button>
+                      )}
+                    </div>
+                  </Field>
+                  {endDate && reminderTime && endNotice && <p className="mt-2 text-sm text-muted">{endNotice}</p>}
+                  </Setting>
+              <Setting label="Icône et catégorie" value={category.trim()} {...section('look')}>
                 <div className="flex flex-col gap-5">
                   <Field label="Icône">
                     <div className="grid grid-cols-6 gap-2 sm:grid-cols-9">
@@ -769,32 +762,10 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                             aria-label={`Icône ${ICON_NAMES[option] ?? option}`}
                             aria-pressed={selected}
                             className={`flex aspect-square items-center justify-center rounded-chip transition-colors ${
-                              selected ? 'text-on-color' : 'bg-surface-2 text-muted hover:text-ink'
+                              selected ? 'bg-action-primary text-on-action-primary' : 'bg-surface-2 text-ink hover:bg-pressed'
                             }`}
-                            style={selected ? { background: color } : undefined}
                           >
                             <Icon name={option} size={22} stroke={1.9} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </Field>
-
-                  <Field label="Couleur">
-                    <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
-                      {swatches.map((c) => {
-                        const selected = c.hex === color;
-                        return (
-                          <button
-                            key={c.hex}
-                            type="button"
-                            onClick={() => set({ color: c.hex })}
-                            aria-label={`Couleur ${c.name}`}
-                            aria-pressed={selected}
-                            className="flex aspect-square items-center justify-center rounded-chip text-on-color"
-                            style={{ background: c.hex }}
-                          >
-                            {selected && <Icon name="check" size={22} stroke={3} />}
                           </button>
                         );
                       })}
@@ -823,43 +794,32 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                   </Field>
                 </div>
               </Setting>
-            </section>
+                </section>
+              )}
+            </>
           )}
 
-          {/* Archivage / suppression (édition uniquement) */}
-          {habit && onArchive && (
-            // Sans confirmation : le message d'arrivée permet de revenir en arrière.
-            <button onClick={() => leave(() => void onArchive())} className={secondaryButton}>
-              <Icon name="archive" size={16} />
-              Archiver l’habitude
-            </button>
-          )}
-          {habit && onDelete && (
-            <button
-              onClick={() => setConfirmDelete(true)}
-              className={`${secondaryButton} !text-danger`}
-            >
-              <Icon name="trash" size={16} />
-              Supprimer définitivement
-            </button>
-          )}
         </div>
       </div>
 
-      <FormActions
-        label={habit ? 'Enregistrer' : 'Créer l’habitude'}
-        onSubmit={() => void handleSubmit()}
-        onCancel={onCancel}
-      />
-
-      {confirmDelete && habit && onDelete && (
-        <DeleteHabitDialog habit={habit} privateSpace={!!privateSpace}
-          onConfirm={async () => {await onDelete();setConfirmDelete(false);}}
-          onCancel={() => setConfirmDelete(false)}/>
+      {first ? (
+        <div className={`${pageWidth} flex flex-col items-center gap-2 pb-8 pt-3`}>
+          <button type="button" onClick={() => void handleSubmit()} className={`${primaryButton} w-full max-w-[640px]`}>Enregistrer</button>
+          <button type="button" onClick={onCancel} className={linkButton}>Passer</button>
+        </div>
+      ) : (
+        <FormActions label="Enregistrer" onSubmit={() => void handleSubmit()} onCancel={onCancel} />
       )}
+
     </div>
   );
 }
+
+const GOAL_MODES: { value: GoalDraft['mode']; label: string }[] = [
+  { value: 'check', label: 'Fait / non fait' },
+  { value: 'quantity', label: 'Quantité' },
+  { value: 'duration', label: 'Durée' },
+];
 
 const DAY_LABELS: Record<Weekday, string> = {
   1: 'Lundi',

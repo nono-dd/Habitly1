@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { act } from 'react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 
 /**
- * Section privée — la pastille de série de chaque habitude. Les hooks chiffrés
+ * Section privée — la série de chaque habitude et les gestes de base. Les hooks chiffrés
  * sont remplacés (leur propre chiffrement a ses tests) ; le calcul de série est le
  * vrai code.
  *
@@ -22,11 +23,15 @@ const etat = vi.hoisted(() => ({
   logs: [] as unknown[],
 }));
 
+const ecrire = vi.hoisted(() => ({ cocher: vi.fn(async () => {}), pause: vi.fn(async () => {}), lock: vi.fn() }));
+
 vi.mock('../../hooks/usePrivateHabits.ts', () => ({
   usePrivateHabits: () => etat.habits,
   usePrivateArchivedHabits: () => [],
   createPrivateHabit: vi.fn(),
   updatePrivateHabit: vi.fn(),
+  pausePrivateHabit: ecrire.pause,
+  resumePrivateHabit: vi.fn(async () => {}),
   archivePrivateHabit: vi.fn(),
   unarchivePrivateHabit: vi.fn(),
   startPrivateTimer: vi.fn(),
@@ -34,7 +39,8 @@ vi.mock('../../hooks/usePrivateHabits.ts', () => ({
 }));
 vi.mock('../../hooks/usePrivateHabitLogs.ts', () => ({
   usePrivateLogs: () => etat.logs,
-  togglePrivateCheckin: vi.fn(async () => {}),
+  togglePrivateCheckin: ecrire.cocher,
+  setPrivateQuantityValue: vi.fn(async () => {}),
   addPrivateQuantityValue: vi.fn(),
   setPrivateNote: vi.fn(),
   stopPrivateTimer: vi.fn(),
@@ -43,7 +49,7 @@ vi.mock('../../hooks/usePrivateBackup.ts', () => ({
   exportPrivateBackup: vi.fn(),
   getLastPrivateBackupAt: () => null,
 }));
-vi.mock('../../hooks/useVault.tsx', () => ({ useVault: () => ({ lock: vi.fn(), key: {} }) }));
+vi.mock('../../hooks/useVault.tsx', () => ({ useVault: () => ({ lock: ecrire.lock, key: 'cle' }) }));
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => AUJOURD_HUI }));
 // Le journal a ses propres dépendances (entrées chiffrées) et n'est pas le sujet.
 vi.mock('./PrivateJournalView.tsx', () => ({ PrivateJournalView: () => null }));
@@ -76,9 +82,14 @@ function afficher(habits: Habit[], logs: HabitLog[]) {
   return render(<PrivateScreen onBack={vi.fn()} />);
 }
 
-/** Ligne d'une habitude, repérée par son nom. */
-function ligne(nom: string): HTMLElement {
-  return screen.getByText(nom).closest('div[role="button"]') as HTMLElement;
+/** Série lue dans le calendrier d'une habitude : Gérer, sa fiche, son calendrier. */
+function serie(nom: string): string {
+  fireEvent.click(screen.getByRole('button', { name: 'Gérer' }));
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${nom}`) }));
+  fireEvent.click(screen.getByRole('button', { name: 'Voir le calendrier' }));
+  const valeur = screen.getByText('Série actuelle').previousElementSibling!.textContent!;
+  for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: 'Retour' }));
+  return valeur;
 }
 
 beforeEach(() => {
@@ -96,7 +107,7 @@ describe('PrivateScreen — série affichée', () => {
   it('compte la série jusqu’à la date affichée, pas jusqu’à l’horloge système', () => {
     afficher([habit()], [log('h1', '2026-08-10'), log('h1', '2026-08-11'), log('h1', '2026-08-12')]);
 
-    expect(within(ligne('Méditation')).getByText('3 jours d’affilée')).toBeTruthy();
+    expect(serie('Méditation')).toBe('3');
   });
 
   it('ne mélange pas les séries de deux habitudes', () => {
@@ -105,7 +116,37 @@ describe('PrivateScreen — série affichée', () => {
       [log('h1', '2026-08-12'), log('h2', '2026-08-11'), log('h2', '2026-08-12')],
     );
 
-    expect(within(ligne('Méditation')).getByText('1 jour d’affilée')).toBeTruthy();
-    expect(within(ligne('Lecture')).getByText('2 jours d’affilée')).toBeTruthy();
+    expect(serie('Méditation')).toBe('1');
+    expect(serie('Lecture')).toBe('2');
+  });
+});
+
+describe('PrivateScreen — gestes', () => {
+  const cliquer = (nom: string | RegExp) => act(async () => screen.getByRole('button', { name: nom }).click());
+
+  it('se coche depuis la carte du jour, d’un seul geste', async () => {
+    afficher([habit()], []);
+    await cliquer('Cocher · Méditation');
+    expect(ecrire.cocher).toHaveBeenCalledWith('cle', 'h1', AUJOURD_HUI);
+  });
+
+  it('se met en pause depuis ses options', async () => {
+    afficher([habit()], []);
+    await cliquer('Gérer');
+    await cliquer(/^Méditation/);
+    await cliquer('Options de l’habitude');
+    await cliquer('Mettre en pause');
+    await cliquer(/^Une semaine/);
+    expect(ecrire.pause).toHaveBeenCalledWith('cle', 'h1', 7);
+  });
+
+  it('« Verrouiller et quitter » oublie la clé avant de sortir', async () => {
+    const onBack = vi.fn();
+    etat.habits = [];
+    render(<PrivateScreen onBack={onBack} />);
+    expect(screen.getByText('Ton espace est prêt')).toBeTruthy();
+    await cliquer('Verrouiller et quitter');
+    expect(ecrire.lock).toHaveBeenCalled();
+    expect(onBack).toHaveBeenCalled();
   });
 });

@@ -2,31 +2,45 @@ import { regularity, firstCountedDays, fixedDayRatio, closedWeeklyRegularity, cl
 import { useMemo, useState, type ReactNode } from 'react';
 import { addMonths, format, startOfMonth, subDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import type { Weekday } from '../../db/types.ts';
+import type { Habit, HabitLog, Weekday } from '../../db/types.ts';
 import { BarChart, Bar, Cell, XAxis, LabelList, ResponsiveContainer } from 'recharts';
 import { useAllHabits } from '../../hooks/useHabits.ts';
 import { useAllLogs, groupLogDates } from '../../hooks/useHabitLogs.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { habitCorrelations, CORRELATION_WINDOW_DAYS } from '../../lib/correlations.ts';
-import { pauseOn } from '../../lib/pauses.ts';
-import { isOver, scanStreaks, historicalResult } from '../../lib/streaks.ts';
+import { dayStates, type DayState } from '../../lib/dayState.ts';
+import { leave } from '../../hooks/useUnsavedGuard.ts';
+import { scanStreaks, historicalResult } from '../../lib/streaks.ts';
 import { buildMonthCalendar, type MonthDayCell } from '../../lib/heatmap.ts';
 import { formatNumber, formatPct, plural } from '../../lib/tracking.ts';
 import { WEEKDAYS_ORDERED, WEEKDAY_INITIALS, dayKey, quotaOf } from '../../lib/frequency.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { Waiting } from '../ui/Waiting.tsx';
 import { dayShade } from './shade.ts';
-import { HabitTile, IconButton, PageHeader, ProgressBar, Segmented, clickableCard, pageWidth } from '../ui/kit.tsx';
+import { EmptyState, HabitTile, HeaderTabs, IconButton, PageHeader, pageWidth } from '../ui/kit.tsx';
+import { PeriodChoice, RegularityCard, type Period } from '../calendar/Regularity.tsx';
+import { DayHistory } from './DayHistory.tsx';
 
-/** Fenêtres d'analyse proposées (jours). */
-const PERIODS = [7, 30, 90] as const;
-type Period = (typeof PERIODS)[number];
-const PERIOD_OPTIONS = PERIODS.map((p) => ({ value: p, label: `${p} j` }));
+type View = 'regularity' | 'history';
+const VIEWS: { value: View; label: string }[] = [
+  { value: 'regularity', label: 'Régularité' },
+  { value: 'history', label: 'Historique' },
+];
 
-/** Écran Stats : vue d'ensemble sur période au choix, complétion par habitude
- *  (avec tendance), corrélations entre habitudes, heatmap mensuel, meilleurs/
- *  pires jours de la semaine, barres hebdomadaires. */
-export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOpenActivity: () => void; onOpenYear: () => void; onOpenBadges?:()=>void }) {
+/** Progression. « Régularité » : chaque habitude sur la période choisie, puis la vue
+ *  d'ensemble. « Historique » : un jour, à relire ou à corriger. */
+export function StatsScreen({
+  onOpenActivity,
+  onOpenYear,
+  onOpenBadges,
+  onOpenHabit,
+}: {
+  onOpenActivity: () => void;
+  onOpenYear: () => void;
+  onOpenBadges?: () => void;
+  onOpenHabit?: (habit: Habit, logs: HabitLog[]) => void;
+}) {
+  const [view, setView] = useState<View>('regularity');
   const habits = useAllHabits();
   const logs = useAllLogs();
 
@@ -80,16 +94,18 @@ export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOp
     return current.expected?{...current,deltaPct:previous.expected?current.pct-previous.pct:null}:null;
   }, [rates, prevRates]);
 
-  // Changer de période ne change jamais le record historique.
-  const bestStreak = useMemo(() => {
-    if (!habits || !byHabit) return 0;
-    let best = 0;
-    for (const habit of habits) {
-      const scan = scanStreaks(habit, Array.from(byHabit.get(habit.id)?.values() ?? []), ref);
-      best = Math.max(best, scan.best);
+  // Séries et état de chaque jour : un seul calcul, partagé par les bandes et l'historique.
+  const days = useMemo(() => {
+    const byId = new Map<string, { best: number; current: number; stateOf: (date: Date) => DayState }>();
+    for (const habit of habits ?? []) {
+      const entries = byHabit?.get(habit.id) ?? new Map<string, HabitLog>();
+      const scan = scanStreaks(habit, [...entries.values()], ref);
+      byId.set(habit.id, { best: scan.best, current: scan.current, stateOf: dayStates(habit, entries, ref, scan.frozenDays) });
     }
-    return best;
+    return byId;
   }, [habits, byHabit, ref]);
+  // Changer de période ne change jamais le record historique.
+  const bestStreak = Math.max(0, ...[...days.values()].map((d) => d.best));
 
   /** Cartes résumé : jours parfaits, check-ins réussis, record de série. */
   const summary = useMemo(() => {
@@ -130,27 +146,98 @@ export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOp
   }, [weekdayRates, period]);
 
   const header = (
-    <PageHeader title="Statistiques" subtitle="Progression">
-      <Segmented label="Période de progression" options={PERIOD_OPTIONS} value={period} onChange={setPeriod} />
-    </PageHeader>
+    <PageHeader
+      title="Progression"
+      tabs={<HeaderTabs label="Vues de la progression" options={VIEWS} value={view} onChange={(next) => leave(() => setView(next))} />}
+    />
   );
   // D'un bloc : les cartes ne se remplissent pas une à une en poussant les suivantes.
-  if (!rates || !monthCalendar || !weekdayRates) return <div>{header}<Waiting /></div>;
+  if (!habits || !byHabit || !rates || !monthCalendar || !weekdayRates) return <div>{header}<Waiting /></div>;
+
+  if (view === 'history') {
+    return (
+      <div>
+        {header}
+        <div className={`${pageWidth} pb-8 pt-5 md:pt-6`}>
+          <DayHistory
+            habits={habits}
+            byHabit={byHabit}
+            today={ref}
+            stateOf={(habit, date) => days.get(habit.id)!.stateOf(date)}
+            streakOf={(habit) => days.get(habit.id)!.current}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // Une habitude archivée ne s'affiche que si la période en garde quelque chose.
+  const listed = rates
+    .filter((r) => !r.habit.archived || r.expected > 0)
+    .sort((a, b) => Number(a.habit.archived) - Number(b.habit.archived) || (a.habit.order ?? Infinity) - (b.habit.order ?? Infinity));
 
   return (
     <div>
       {header}
-      {onOpenBadges&&<div className={pageWidth+' flex flex-wrap gap-3 pt-4'}><button className="min-h-12 rounded-chip bg-surface px-4 font-semibold text-action-link" onClick={onOpenBadges}>Réussites</button><button className="min-h-12 rounded-chip bg-surface px-4 font-semibold text-action-link" onClick={onOpenActivity}>Activité</button></div>}
+      <div className={`${pageWidth} pt-5 md:pt-6`}>
+        <PeriodChoice value={period} onChange={setPeriod} />
+        {listed.length === 0 ? (
+          <div className="mt-4"><EmptyState>Aucune habitude.</EmptyState></div>
+        ) : (
+          <div className="mt-4 grid gap-2.5 md:grid-cols-2 md:gap-4 xl:grid-cols-3">
+            {listed.map((r) => {
+              const prev = prevPct.get(r.habit.id);
+              return (
+                <RegularityCard
+                  key={r.habit.id}
+                  title={r.habit.name}
+                  habit={r.habit}
+                  entries={byHabit.get(r.habit.id)}
+                  today={ref}
+                  period={period}
+                  stateOf={days.get(r.habit.id)!.stateOf}
+                  delta={prev == null || r.pct === null ? 0 : r.pct - prev}
+                  {...(onOpenHabit
+                    ? { onOpen: () => onOpenHabit(r.habit, [...(byHabit.get(r.habit.id)?.values() ?? [])]) }
+                    : {})}
+                />
+              );
+            })}
+          </div>
+        )}
+        <nav aria-label="Plus loin" className="mt-6 overflow-hidden rounded-card bg-surface md:grid md:grid-cols-3">
+          {[
+            ...(onOpenBadges ? [{ icon: 'award' as const, label: 'Réussites', run: onOpenBadges }] : []),
+            { icon: 'activity' as const, label: 'Activité', run: onOpenActivity },
+            { icon: 'calendar' as const, label: `Ton année ${ref.getFullYear()}`, run: onOpenYear },
+          ].map(({ icon, label, run }, i) => (
+            <button
+              key={label}
+              type="button"
+              onClick={run}
+              className={`flex min-h-14 w-full items-center gap-4 px-4 text-left text-base font-semibold text-ink hover:bg-hover focus-visible:-outline-offset-3 ${i > 0 ? 'border-line max-md:border-t md:border-l' : ''}`}
+            >
+              <Icon name={icon} size={20} className="shrink-0 text-action-link" />
+              <span className="min-w-0 flex-1">{label}</span>
+              <Icon name="chevronRight" size={20} stroke={2} className="shrink-0" />
+            </button>
+          ))}
+        </nav>
+        <h2 className="titre mt-9 text-[22px] leading-tight text-ink">Vue d’ensemble</h2>
+        <p className="mt-1 text-sm text-muted">
+          Sur les {period} derniers jours terminés. Seules les semaines et les mois entiers comptent pour les quotas.
+          {rates.some((r) => r.unknown > 0) && ' Certaines données historiques sont incomplètes et ont été exclues.'}
+        </p>
+      </div>
 
       {/* Deux colonnes sur tablette, trois sur ordinateur : chaque carte garde la largeur pour laquelle elle
           est dessinée (un calendrier étiré sur 700 px aurait des cases énormes). */}
-      <p className={pageWidth+' pt-4 text-sm text-muted'}>Régularité sur les {period} derniers jours terminés. Seules les semaines et les mois entiers comptent pour les quotas.{rates?.some(r=>r.unknown>0)&&' Certaines données historiques sont incomplètes et ont été exclues.'}</p>
-      <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:grid md:grid-cols-2 md:gap-4 md:pt-6 xl:grid-cols-3`}>
+      <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-4 md:grid md:grid-cols-2 md:gap-4`}>
         <div className="flex flex-col gap-3 md:col-span-full xl:mb-2 xl:flex-row xl:items-end xl:justify-between xl:gap-12">
         {trend && (
           <section>
             <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
-              <span className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink">
+              <span className="text-[44px] titre leading-[0.95] text-ink">
                 {formatPct(trend.pct)}
               </span>
               {trend.deltaPct !== null && trend.deltaPct !== 0 && (
@@ -185,42 +272,6 @@ export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOp
           </div>
         )}
         </div>
-
-        <Card title="Par habitude" hint={`Tenu sur prévu, comparé aux ${period} jours d’avant`}>
-          {rates.length === 0 ? (
-            <p className="text-sm text-muted">Aucune habitude.</p>
-          ) : (
-            <div className="flex flex-col gap-4 xl:gap-5">
-              {rates.map((r) => {
-                const prev = prevPct.get(r.habit.id);
-                const delta = prev == null || r.pct === null ? 0 : r.pct - prev;
-                return (
-                  <div key={r.habit.id}>
-                    <div className="mb-1.5 flex items-baseline gap-2 text-sm">
-                      <span className="min-w-0 flex-1 font-semibold text-ink">{r.habit.name}</span>
-                      <span className="min-w-11 shrink-0 text-right font-extrabold text-ink">
-                        {r.pct === null ? <span className="font-medium text-muted">{r.unknown > 0 ? 'Données incomplètes' : isOver(ref, r.habit) ? 'Terminée' : pauseOn(r.habit, dayKey(ref)) ? 'En pause' : 'Non évaluée'}</span> : formatPct(r.pct)}
-                      </span>
-                    </div>
-                    {r.pct !== null && <ProgressBar pct={r.pct} />}
-                    {r.expected > 0 && (
-                      <div className="mt-1.5 flex justify-between gap-3 text-sm text-muted">
-                        <span>
-                          {r.done} sur {r.expected}
-                        </span>
-                        {delta !== 0 && (
-                          <span>
-                            {plural(Math.abs(delta), 'point')} de {delta > 0 ? 'plus' : 'moins'}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Card>
 
         <Card
           title={monthCalendar.monthLabel}
@@ -270,8 +321,7 @@ export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOp
           </div>
         </Card>
 
-        {/* Sur ordinateur, les deux graphiques se partagent la troisième colonne. */}
-        <div className="flex flex-col gap-3 md:col-span-full md:grid md:grid-cols-2 md:gap-4 xl:col-span-1 xl:grid-cols-1">
+        <div className="flex flex-col gap-3 md:gap-4">
         <Card
           title="Par jour de la semaine"
           {...(habits?.some((h) => quotaOf(h.frequency))
@@ -330,24 +380,6 @@ export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOp
             )}
           </Card>
         )}
-
-        <button
-          onClick={onOpenYear}
-          className={`flex min-h-14 items-center justify-between gap-3 rounded-card bg-surface px-4 text-left text-base font-bold text-ink md:col-span-full sm:px-5 ${clickableCard}`}
-        >
-          Voir ton année {ref.getFullYear()}
-          <Icon name="chevronRight" size={20} stroke={2} className="shrink-0 text-faint" />
-        </button>
-
-        {/* « Activité » a quitté la barre du bas, faute de place à 320 px (cf.
-            layout/tabs.ts) : sur petit écran, on y entre d'ici. */}
-        <button
-          onClick={onOpenActivity}
-          className="flex min-h-14 items-center justify-between gap-3 rounded-card bg-surface px-4 text-left text-base font-bold text-ink md:hidden"
-        >
-          Voir tout le fil d’activité
-          <Icon name="chevronRight" size={20} stroke={2} className="shrink-0 text-faint" />
-        </button>
       </div>
     </div>
   );
@@ -356,7 +388,7 @@ export function StatsScreen({ onOpenActivity, onOpenYear, onOpenBadges }: { onOp
 function Summary({ value, label }: { value: number; label: string }) {
   return (
     <div className="flex-1">
-      <div className="text-3xl font-extrabold leading-none tracking-tighter text-ink">{value}</div>
+      <div className="text-3xl titre leading-none text-ink">{value}</div>
       <div className="mt-1 text-sm text-muted xl:whitespace-nowrap">{label}</div>
     </div>
   );
@@ -379,7 +411,7 @@ function Card({
     <section className={`rounded-card bg-surface p-4 sm:p-5 ${className}`}>
       <div className="mb-4 flex items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-extrabold tracking-tight text-ink">{title}</h2>
+          <h2 className="text-lg titre text-ink">{title}</h2>
           {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
         </div>
         {action}
@@ -411,7 +443,7 @@ function PctBars<T extends { label: string; pct: number | null }>({
           <Bar dataKey="pct" radius={[5, 5, 5, 5]} maxBarSize={36} isAnimationActive={false}>
             <LabelList dataKey="pct" position="top" fill="var(--color-ink)" fontSize={12} fontWeight={600} />
             {data.map((d, i) => (
-              <Cell key={d.label} fill={highlight(d, i) ? 'var(--color-ink)' : 'var(--color-control)'} />
+              <Cell key={d.label} fill={highlight(d, i) ? 'var(--color-action-primary)' : 'var(--color-surface-2)'} />
             ))}
           </Bar>
         </BarChart>
@@ -429,9 +461,9 @@ function MonthCell({ day }: { day: MonthDayCell }) {
     <span
       title={day.ratio === null ? undefined : `${day.date.getDate()} : ${formatPct(day.ratio)}`}
       className={`flex aspect-square items-center justify-center rounded-cell text-xs font-medium ${
-        ratio >= 50 ? 'text-frame' : 'text-ink'
-      } ${day.isToday ? 'ring-2 ring-ink ring-offset-2 ring-offset-surface' : ''}`}
-      style={{ background: dayShade(ratio) }}
+        day.ratio === null ? 'text-muted' : 'text-ink'
+      } ${day.isToday ? 'ring-2 ring-action-primary ring-offset-2 ring-offset-surface' : ''}`}
+      style={{ background: day.ratio === null ? 'transparent' : dayShade(ratio) }}
     >
       {day.date.getDate()}
     </span>

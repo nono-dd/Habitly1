@@ -7,6 +7,7 @@ import type { IconName } from '../components/ui/Icon.tsx';
  *  plusieurs habitudes se ressemblent faute de choix — 8 icônes ne suffisaient
  *  pas à distinguer les 22 modèles (cf. constants/habitTemplates). */
 export const HABIT_ICONS: readonly IconName[] = [
+  'lotus', 'mountain', 'chat', 'glass', 'stretch', 'plant',
   'sun', 'book', 'droplet', 'pen', 'activity', 'moon', 'flame', 'target',
   'dumbbell', 'apple', 'music', 'wallet',
   'home', 'user', 'barChart', 'layers', 'sparkles', 'calendar',
@@ -14,6 +15,7 @@ export const HABIT_ICONS: readonly IconName[] = [
 
 /** Nom lu par un lecteur d'écran pour chaque icône proposée. */
 export const ICON_NAMES: Partial<Record<IconName, string>> = {
+  lotus: 'méditation', mountain: 'montagne', chat: 'bulle', glass: 'verre', stretch: 'étirement', plant: 'plante',
   sun: 'soleil', book: 'livre', droplet: 'goutte', pen: 'crayon', activity: 'pouls', moon: 'lune',
   flame: 'flamme', target: 'cible', dumbbell: 'haltère', apple: 'pomme', music: 'musique',
   wallet: 'portefeuille', home: 'maison', user: 'personne', barChart: 'graphique',

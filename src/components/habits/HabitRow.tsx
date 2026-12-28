@@ -39,10 +39,9 @@ export function ActionButton({ habit, done, onClick }: { habit: Habit; done: boo
       <span
         // Sans quoi la coche rebondirait encore à chaque retour sur l'accueil.
         onAnimationEnd={() => setLast({ done, justDone: false })}
-        className={`flex h-10 w-10 items-center justify-center rounded-chip transition-[scale] duration-150 group-active/action:scale-[0.94] ${
-          done ? `bg-on-color ${last.justDone ? 'animate-pop' : ''}` : 'border-2 border-control bg-surface text-ink'
+        className={`flex h-10 w-10 items-center justify-center rounded-full transition-[scale] duration-150 group-active/action:scale-[0.94] ${
+          done ? `bg-brand-night text-progress ${last.justDone ? 'animate-pop' : ''}` : 'border-2 border-ink bg-surface text-ink'
         }`}
-        style={done ? { color: habit.color } : undefined}
       >
         {done ? (
           <Icon name="check" size={22} stroke={3} />
@@ -130,11 +129,11 @@ export function PaintedRow({
         className="absolute inset-y-0 left-0 -z-10 transition-[width,background-color] duration-300"
         style={{
           width: `${pct}%`,
-          background: done ? habit.color : `color-mix(in srgb, ${habit.color} 32%, var(--color-surface))`,
+          background: 'var(--color-progress)',
         }}
       />
       <HabitTile habit={habit} />
-      <div className={`min-w-0 flex-1 ${done ? 'text-on-color' : 'text-ink'}`}>
+      <div className={`min-w-0 flex-1 text-ink`}>
         <div className="line-clamp-2 text-base font-bold leading-snug">{habit.name}</div>
         <div className="flex flex-wrap gap-x-3 text-sm leading-snug">
           {details.length > 0 ? (
@@ -151,7 +150,7 @@ export function PaintedRow({
             icon="pen"
             label={`${log?.note ? 'Relire la note' : 'Ajouter une note'} : ${habit.name}`}
             onClick={onOpenNote}
-            className={done ? 'text-on-color' : 'text-muted hover:text-ink'}
+            className={'text-ink'}
           />
         </span>
       )}

@@ -1,5 +1,14 @@
 # Hability — Design system
 
+> **En vigueur depuis le 28 décembre 2026 (COL10).** Les maquettes mobiles
+> « Hability-mobile » font foi pour l'apparence et sont appliquées dans l'application ;
+> les règles métier restent celles de `docs/HABILITY-01` à `06`. Décisions de
+> l'utilisateur : bouton Créer **bleu nuit** `#0A1240` (annule le jaune COL09),
+> **un seul thème, clair** (D-DS06 et le réglage « Apparence » sont abandonnés), fonctions
+> absentes des maquettes conservées dans le nouveau style. Les valeurs livrées sont dans
+> [tokens.css](tokens.css) et [base.css](base.css). Ce qui suit reste utile pour les
+> principes ; là où il parle de jaune ou de thème sombre, cette note prévaut.
+
 **Version :** 0.1 — proposition consolidée, 26 décembre 2026  
 **Statut :** direction et arbitrages D-DS01 à D-DS06 acceptés ; COL01 à COL07 révisés par COL08 (dernière maquette : création bleu nuit, 26 décembre 2026). Section 02 : arbitrages F01–F07 retenus le 27 décembre 2026 d'après la confirmation de correction de l'utilisateur ; section 03 (S01–S07) retenue le 27 décembre 2026 ; section 04A (CA01–CA07) clôturée côté conception le 27 décembre 2026 ; section 04B (CT01–CT05) retenue le 27 décembre 2026 ; finalisation des maquettes restantes en cours. Aucun changement dans l'application active.  
 **Périmètre :** interface PWA mobile, tablette et ordinateur ; Habitudes, Objectifs, Tâches, Aujourd'hui, Progression, Profil/Réglages et Espace privé.

@@ -101,7 +101,7 @@ function Recap({ recap, current }: { recap: YearRecap; current: boolean }) {
     <div className="flex flex-col gap-8 xl:grid xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:items-start xl:gap-x-12">
       <div className="flex flex-col gap-6">
         <div>
-          <p className="text-7xl font-extrabold leading-[0.85] tracking-tighter text-ink md:text-8xl">
+          <p className="text-[44px] titre leading-[0.95] text-ink md:text-7xl">
             {formatNumber(recap.done)}
           </p>
           <p className="mt-3 text-base text-muted">
@@ -118,7 +118,7 @@ function Recap({ recap, current }: { recap: YearRecap; current: boolean }) {
             <div key={f.label} className="min-w-0">
               <dt className="text-sm text-muted">{f.label}</dt>
               <dd className="mt-1">
-                <span className="block text-2xl font-extrabold leading-tight tracking-tight text-ink first-letter:uppercase">
+                <span className="block text-2xl titre leading-tight text-ink first-letter:uppercase">
                   {f.value}
                 </span>
                 <span className="mt-0.5 block break-words text-sm text-muted">{f.detail}</span>
@@ -128,7 +128,7 @@ function Recap({ recap, current }: { recap: YearRecap; current: boolean }) {
         </dl>
 
         <section>
-          <h2 className="text-lg font-extrabold tracking-tight text-ink">Ce que tu as fait le plus</h2>
+          <h2 className="text-lg titre text-ink">Ce que tu as fait le plus</h2>
           <ul className="mt-3 flex flex-col gap-2">
             {recap.habits.map(({ habit, done, total }) => (
               <li
@@ -140,7 +140,7 @@ function Recap({ recap, current }: { recap: YearRecap; current: boolean }) {
                   className="absolute inset-y-0 left-0 -z-10"
                   style={{
                     width: `${(done / most) * 100}%`,
-                    background: `color-mix(in srgb, ${habit.color} 32%, var(--color-surface))`,
+                    background: 'var(--color-progress)',
                   }}
                 />
                 <HabitTile habit={habit} size={36} />

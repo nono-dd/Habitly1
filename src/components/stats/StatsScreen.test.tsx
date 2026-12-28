@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { render, screen, cleanup } from '@testing-library/react';
 import { act } from 'react';
 import { subDays } from 'date-fns';
 import type { Habit, HabitLog } from '../../db/types.ts';
@@ -84,26 +84,26 @@ describe('StatsScreen — taux et record de série', () => {
 
     render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
 
-    const row = screen.getByText('Sport').closest('div')!;
-    expect(within(row).getByText('13 %')).toBeTruthy();
+    const row = screen.getByText('Sport').closest('section')!;
+    expect(row.textContent).toMatch(/13\s%/);
     // Le taux ne va jamais sans ce qu'il résume.
-    expect(screen.getByText('4 sur 30')).toBeTruthy();
+    expect(row.textContent).toContain('4/30 jours prévus');
     expect(screen.getByText(/Fait 4 fois sur 30 prévues/)).toBeTruthy();
     expect(summaryCard('Record série')).toBe('5');
   });
 
-  it('bascule sur 7 j : le taux affiché change en conséquence', async () => {
+  it('bascule sur 7 jours : le taux affiché change en conséquence', async () => {
     // Sur les 7 jours terminés, 4 réalisations donnent 57 %.
     etat.habits = [habit()];
     etat.logs = lastDays(5).map((d) => log('h1', d));
 
     render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
     await act(async () => {
-      screen.getByText('7 j').click();
+      screen.getByText('7 jours').click();
     });
 
-    const row = screen.getByText('Sport').closest('div')!;
-    expect(within(row).getByText('57 %')).toBeTruthy();
+    const row = screen.getByText('Sport').closest('section')!;
+    expect(row.textContent).toMatch(/57\s%/);
   });
 
   it('sans aucune habitude, affiche les états vides plutôt que de planter', () => {
@@ -152,7 +152,7 @@ describe('StatsScreen — ne rien dire de faux', () => {
     etat.logs = [log('h1', '2026-08-10')];
     render(<StatsScreen onOpenActivity={vi.fn()} onOpenYear={vi.fn()} />);
     await act(async () => {
-      screen.getByText('7 j').click();
+      screen.getByText('7 jours').click();
     });
     expect(screen.queryByText(/Ta régularité est la plus élevée/)).toBeNull();
   });
