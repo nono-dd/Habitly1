@@ -18,7 +18,14 @@ Date : 28 décembre 2026.
 
 ## Derniers résultats et travaux ouverts
 
-Nouveau design mobile appliqué le 28 décembre 2026 (voir la note en tête de `design-system/HABILITY-Design-System.md`). 1 049 tests unitaires et 98 parcours Chromium réussis, dont les 19 anciens parcours restés à qualifier. Restent : essai sur un vrai téléphone, Safari et Firefox, lecteur d'écran.
+Nouveau design mobile appliqué le 28 décembre 2026 (voir la note en tête de `design-system/HABILITY-Design-System.md`). Au 29 décembre, avec les ajouts ci-dessous : 1 075 tests unitaires et 103 parcours Chromium réussis, dont les 19 anciens parcours restés à qualifier. Restent : essai sur un vrai téléphone, Safari et Firefox, lecteur d'écran.
+
+Ajouts du 29 décembre 2026 :
+
+- **Minuteur :** plein écran au démarrage (`FocusTimer`). Une session vise ce qui reste à faire dans la journée, pas l'objectif entier (`lib/timer`).
+- **Intervalles :** `tracking.intervals` (`work` et `rest`, en secondes), sur une habitude de durée. La cible ne compte que l'effort ; le nombre de séries s'en déduit. Champ facultatif, sans migration.
+- **Défis :** l'habitude peut être créée dans la feuille du défi (`lib/habitFromPhrase`).
+- **Couleurs :** une teinte par catégorie (`constants/categoryColors`) ; sans catégorie, l'habitude garde la sienne.
 
 Prévu par les maquettes, pas encore possible sans nouvelles données : méthode « Confirmer un résultat », seuil de régularité en %, objectif sans échéance, raccourci d'ajout choisi par habitude. Le rappel quotidien ne sonne que si l'app est ouverte.
 

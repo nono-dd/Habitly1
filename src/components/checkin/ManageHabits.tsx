@@ -17,6 +17,7 @@ import { describePause, pauseOn } from '../../lib/pauses.ts';
 import { isOver } from '../../lib/streaks.ts';
 import { YEAR_OFFER_MIN_DAYS, yearToOffer } from '../../lib/yearRecap.ts';
 import { AsideLine, HabitLine } from '../habits/HabitLine.tsx';
+import { categoryColor } from '../../constants/categoryColors.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { BackHeader, Chip, linkButton, pageWidth } from '../ui/kit.tsx';
 import { ArchivedSection, BackupReminder, FirstHabit, HabitListSkeleton, HomeScreen, YearNotice } from './HomeScreen.tsx';
@@ -88,7 +89,7 @@ function HabitList({ onBack, onOpenHabit, onOpenSettings, onOpenYear, onCreate, 
           <div className="scrollarea scrollarea-x -mx-5 flex gap-2 overflow-x-auto px-5 py-0.5" role="group" aria-label="Catégories">
             <Chip label="Toutes" active={category === null} onClick={() => setChosen(null)} />
             {categories.map((c) => (
-              <Chip key={c} label={c} active={category === c} onClick={() => setChosen(category === c ? null : c)} />
+              <Chip key={c} label={c} dot={categoryColor(c)} active={category === c} onClick={() => setChosen(category === c ? null : c)} />
             ))}
           </div>
         )}

@@ -10,9 +10,9 @@ import { useToday } from '../../hooks/useToday.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { goalSummary, linkedHabitId } from '../../lib/goals.ts';
 import { Icon } from '../ui/Icon.tsx';
-import { EmptyState, PageHeader, pageWidth, primaryButton } from '../ui/kit.tsx';
+import { EmptyState, PageHeader, createButton, pageWidth, secondaryButton } from '../ui/kit.tsx';
 import { Waiting } from '../ui/Waiting.tsx';
-import { ChallengeSection } from './ChallengeSection.tsx';
+import { ChallengeForm, ChallengeSection } from './ChallengeSection.tsx';
 import { GoalCard } from './GoalCard.tsx';
 
 interface GoalsScreenProps {
@@ -31,6 +31,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
   const logs = useAllLogs();
   const today = useToday();
   const [closedOpen, setClosedOpen] = useState(false);
+  const [challengeOpen, setChallengeOpen] = useState(false);
 
   const milestonesByGoal = useMemo(() => {
     const m = new Map<string, Milestone[]>();
@@ -96,20 +97,22 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
       {loading ? <Waiting /> : (
       /* Ordinateur : objectifs à gauche, défis du mois à droite. */
       <div
-        className={`${pageWidth} flex flex-col gap-8 py-5 md:pt-6 xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start xl:gap-x-8 2xl:grid-cols-[minmax(0,1fr)_420px]`}
+        className={`${pageWidth} flex flex-col gap-6 py-5 md:pt-6 xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start xl:gap-x-8 2xl:grid-cols-[minmax(0,1fr)_420px]`}
       >
+        {/* En tête de liste : leur place ne dépend pas du nombre d'objectifs. */}
+        <div className="flex flex-wrap gap-2 whitespace-nowrap sm:gap-3 xl:col-span-2">
+          <button onClick={onCreate} className={`${createButton} !px-3 max-sm:flex-auto sm:!px-5`}>
+            <Icon name="plus" size={20} stroke={2.4} />
+            Créer un objectif
+          </button>
+          <button onClick={() => setChallengeOpen(true)} className={`${secondaryButton} !px-3 max-sm:flex-auto sm:!px-5`}>
+            <Icon name="plus" size={20} stroke={2.4} />
+            Créer un défi
+          </button>
+        </div>
         <div className="flex min-w-0 flex-col gap-8">
           {goals.length === 0 && (
-            <EmptyState
-              action={
-                <button onClick={onCreate} className={primaryButton}>
-                  <Icon name="plus" size={20} />
-                  Nouvel objectif
-                </button>
-              }
-            >
-              Aucun objectif en cours
-            </EmptyState>
+            <EmptyState>Aucun objectif en cours</EmptyState>
           )}
           {groups.ready.length > 0 && (
             <section>
@@ -152,6 +155,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
         <ChallengeSection challenges={challenges} habits={habits} logsByHabit={logsByHabit} />
       </div>
       )}
+      {challengeOpen && <ChallengeForm logsByHabit={logsByHabit} onClose={() => setChallengeOpen(false)} />}
     </div>
   );
 }

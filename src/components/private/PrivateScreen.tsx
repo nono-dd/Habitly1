@@ -28,6 +28,7 @@ import { HabitCalendar } from '../calendar/HabitCalendar.tsx';
 import { StreakCard } from '../detail/StreakCard.tsx';
 import { habitFacts } from '../detail/habitFacts.ts';
 import { DeleteHabitDialog } from '../habits/DeleteHabitDialog.tsx';
+import { FocusSession, type TimerActions } from '../habits/FocusTimer.tsx';
 import { HabitForm } from '../habits/HabitForm.tsx';
 import { AsideLine, HabitLine } from '../habits/HabitLine.tsx';
 import { PauseSheet } from '../habits/PauseSheet.tsx';
@@ -89,6 +90,8 @@ export function PrivateScreen({ onBack }: { onBack: () => void }) {
 
   /** Saisie ouverte : une habitude, un jour. */
   const [sheet, setSheet] = useState<{ id: string; date: Date }>();
+  /** Séance au premier plan. */
+  const [focused, setFocused] = useState<string>();
   const [menu, setMenu] = useState(false);
   const [asking, setAsking] = useState<'pause' | 'delete'>();
   const [busy, setBusy] = useState<string>();
@@ -164,9 +167,16 @@ export function PrivateScreen({ onBack }: { onBack: () => void }) {
     else if (plus) void run(h.id, () => journal.addPrivateQuantityValue(key, h.id, today, plus), NOT_SAVED);
     else if (h.tracking.type === 'QUANTITY') {
       armTimerSound();
-      void run(h.id, () => store.startPrivateTimer(h.id), 'L’appareil n’a pas pu démarrer la session.');
+      void run(h.id, async () => { await store.startPrivateTimer(h.id); setFocused(h.id); }, 'L’appareil n’a pas pu démarrer la session.');
     } else setSheet({ id: h.id, date: today });
   }
+
+  const sessionOf = (id: string): TimerActions => ({
+    pause: () => { if (key) void run(id, () => store.pausePrivateTimer(key, id), 'L’appareil n’a pas pu mettre la session en pause.'); },
+    resume: () => { armTimerSound(); void run(id, () => store.resumePrivateTimer(id), 'L’appareil n’a pas pu reprendre la session.'); },
+    stop: () => { if (key) void run(id, () => journal.stopPrivateTimer(key, id), 'L’appareil n’a pas pu enregistrer la session. Elle reste ouverte.'); },
+    cancel: () => { if (key) void run(id, () => store.cancelPrivateTimer(key, id), 'L’appareil n’a pas pu annuler la session. Elle reste ouverte.'); },
+  });
 
   const stateFor = (habit: Habit) => {
     const entries = entriesOf(habit.id);
@@ -426,12 +436,8 @@ export function PrivateScreen({ onBack }: { onBack: () => void }) {
                           failure={failure?.id === id ? failure : undefined}
                           onOpen={() => setSheet({ id, date: today })}
                           onAct={() => act(row)}
-                          session={{
-                            pause: () => { if (key) void run(id, () => store.pausePrivateTimer(key, id), 'L’appareil n’a pas pu mettre la session en pause.'); },
-                            resume: () => void run(id, () => store.resumePrivateTimer(id), 'L’appareil n’a pas pu reprendre la session.'),
-                            stop: () => { if (key) void run(id, () => journal.stopPrivateTimer(key, id), 'L’appareil n’a pas pu enregistrer la session. Elle reste ouverte.'); },
-                            cancel: () => { if (key) void run(id, () => store.cancelPrivateTimer(key, id), 'L’appareil n’a pas pu annuler la session. Elle reste ouverte.'); },
-                          }}
+                          session={sessionOf(id)}
+                          onFocus={() => setFocused(id)}
                         />
                       );
                     })}
@@ -461,6 +467,18 @@ export function PrivateScreen({ onBack }: { onBack: () => void }) {
         <ExportCard />
       </div>
       {daySheet()}
+      {key && rows.filter((r) => r.h.id === focused).map(({ h, log }) => (
+        <FocusSession
+          key={h.id}
+          habit={h}
+          log={log}
+          busy={busy === h.id}
+          error={failure?.id === h.id ? failure.text : undefined}
+          actions={sessionOf(h.id)}
+          autoStop={() => journal.stopPrivateTimer(key, h.id)}
+          onClose={() => setFocused(undefined)}
+        />
+      ))}
     </div>
   );
 }

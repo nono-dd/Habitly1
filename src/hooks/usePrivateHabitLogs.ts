@@ -1,6 +1,6 @@
 import { trackingOn } from '../lib/versions.ts';
 import { useEffect, useState } from 'react';
-import { sessionValues, SessionDatesUnavailable, validSessionBank } from '../lib/session.ts';
+import { sessionStartDay, sessionValues, SessionDatesUnavailable, validSessionBank } from '../lib/session.ts';
 import Dexie from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
@@ -19,7 +19,6 @@ import {
   hasProgress,
 
   timerState,
-  trackingOf,
   unchecked,
   withNote,
 } from '../lib/tracking.ts';
@@ -197,7 +196,7 @@ export async function setPrivateNote(key: CryptoKey, habitId: string, date: Date
 }
 
 /** Arrête le chronomètre et ajoute (cumul) son résultat au total du jour — mêmes
- *  règles que côté public (cf. `timerResult`). L'état du chrono est en clair,
+ *  règles que côté public (cf. `sessionValues`). L'état du chrono est en clair,
  *  l'unité et l'objectif sont déchiffrés depuis l'habitude. */
 export async function stopPrivateTimer(key: CryptoKey, habitId: string, note?: string): Promise<void> {
   await db.transaction('rw',[db.privateHabits,db.privateHabitLogs],async()=>{
@@ -205,8 +204,12 @@ export async function stopPrivateTimer(key: CryptoKey, habitId: string, note?: s
     if (!habit || timerState(habit) === 'idle') return;
     const payload = await Dexie.waitFor(decryptJson<PrivateHabitPayload>(key, habit));
     if (!validSessionBank({ ...habit, timerDays: payload.timerDays })) throw new SessionDatesUnavailable();
-    const tracking = trackingOf(payload);
-    for (const {at,value} of sessionValues({ ...habit, timerDays: payload.timerDays },tracking,new Date())) {
+    const session = { ...habit, timerDays: payload.timerDays };
+    const now = new Date();
+    const day = sessionStartDay(session) ?? dayKey(now);
+    const row = await db.privateHabitLogs.where('[habitId+date]').equals([habitId, day]).first();
+    const before = row && (await Dexie.waitFor(decryptJson<PrivateHabitLogPayload>(key, row)));
+    for (const {at,value} of sessionValues(session,trackingOn(payload,day),now,before?.value)) {
       await addPrivateQuantityValue(key,habitId,at,value,note);
     }
     delete payload.timerDays;

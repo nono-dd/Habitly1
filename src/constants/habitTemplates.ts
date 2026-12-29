@@ -83,8 +83,8 @@ export const FAMILY_COLORS = {
   Travail: '#A3AEC2',
   Créativité: '#FF9A52',
   Maison: '#F6C445',
-  Finances: '#45CFA8',
-  Social: '#F58BC0',
+  Finances: '#3FC4DB',
+  Social: '#E58CF2',
 } as const;
 
 export const HABIT_TEMPLATES: readonly HabitTemplate[] = [
@@ -98,6 +98,7 @@ export const HABIT_TEMPLATES: readonly HabitTemplate[] = [
      comme les étirements sont précisément ce qu'on saute quand rien ne le rappelle. */
   { id: 'sport', name: 'Séance de sport', icon: 'dumbbell', color: FAMILY_COLORS.Sport, frequency: LUN_MER_VEN, tracking: etapes('Échauffement', 'Renforcement', 'Étirements'), category: 'Sport' },
   { id: 'course', name: 'Course à pied', icon: 'activity', color: FAMILY_COLORS.Sport, frequency: MAR_JEU_SAM, tracking: quantite('km', 5), category: 'Sport' },
+  { id: 'corde', name: 'Corde à sauter', icon: 'dumbbell', color: FAMILY_COLORS.Sport, frequency: LUN_MER_VEN, tracking: { type: 'QUANTITY', unit: 'min', target: 25, inputMode: 'timer', intervals: { work: 300, rest: 60 } }, category: 'Sport' },
   { id: 'etirements', name: 'Étirements', icon: 'dumbbell', color: FAMILY_COLORS.Sport, frequency: QUOTIDIEN, tracking: chrono(10), category: 'Sport' },
 
   // ── Nutrition ──

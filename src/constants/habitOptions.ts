@@ -40,6 +40,9 @@ export const HABIT_PALETTE = [
   { hex: '#45CFA8', name: 'Menthe' },
   { hex: '#9BD14F', name: 'Pomme' },
   { hex: '#A3AEC2', name: 'Ardoise' },
+  { hex: '#3FC4DB', name: 'Lagon' },
+  { hex: '#E58CF2', name: 'Orchidée' },
+  { hex: '#D9B08C', name: 'Sable' },
 ] as const;
 
 export const HABIT_COLORS: readonly string[] = HABIT_PALETTE.map((c) => c.hex);

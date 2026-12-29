@@ -15,7 +15,7 @@ import { unitName } from '../../constants/measures.ts';
 import { DayChoicePicker } from '../habits/DayChoice.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { NumberInput } from '../ui/NumberInput.tsx';
-import { Field, FieldError, linkButton, primaryButton, secondaryButton } from '../ui/kit.tsx';
+import { Field, FieldError, HabitTile, linkButton, primaryButton, secondaryButton } from '../ui/kit.tsx';
 
 /** « Aujourd'hui », « Hier », « Lundi 21 décembre ». */
 export function dayName(date: Date, today: Date): string {
@@ -65,7 +65,7 @@ export function DayCard({
   return (
     <div className="rounded-card border border-control text-ink">
       <div className="flex min-h-16 items-center gap-3 py-2 pl-4 pr-2">
-        <Icon name={habit.icon} size={22} className="shrink-0" />
+        <HabitTile habit={habit} size={36} />
         <div className="min-w-0 flex-1">
           <div className="break-words text-base font-bold leading-snug">{title}</div>
           <div className="flex items-start gap-1.5 text-sm">

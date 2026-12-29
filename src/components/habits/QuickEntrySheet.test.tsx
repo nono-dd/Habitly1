@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, within } from '@testing-library/react';
 import { act } from 'react';
 import type { Habit } from '../../db/types.ts';
 
@@ -166,14 +166,39 @@ describe('QuickEntrySheet — QUANTITY manuelle', () => {
 
 describe('QuickEntrySheet — chrono', () => {
   const timerHabit = habit({ tracking: { type: 'QUANTITY', unit: 'min', target: 10, inputMode: 'timer' } });
+  /** Démarre, puis réduit le plein écran : on revient à la feuille. */
+  const demarrer = async () => {
+    await act(async () => screen.getByText('Démarrer').click());
+    await act(async () => screen.getByLabelText('Réduire le minuteur').click());
+  };
+
+  it('Démarrer met le minuteur au premier plan, avec les mêmes commandes', async () => {
+    const a = actions();
+    render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
+    await act(async () => screen.getByText('Démarrer').click());
+    const plein = within(screen.getAllByRole('dialog').at(-1)!);
+    expect(plein.getByRole('heading', { name: 'Méditation' })).toBeTruthy();
+    expect(plein.getByRole('timer', { name: '00:00' })).toBeTruthy();
+    await act(async () => plein.getByText('Pause').click());
+    expect(a.pauseTimer).toHaveBeenCalledTimes(1);
+    await act(async () => plein.getByText('Arrêter').click());
+    expect(a.stopTimer).toHaveBeenCalledTimes(1);
+  });
+
+  it('deuxième session du jour : vise ce qui reste, et rappelle ce qui est fait', async () => {
+    const fait = { id: 'l', habitId: 'h1', date: '2026-08-12', value: 4, target: 10, createdAt: '2026-08-12T08:00:00.000Z' };
+    render(<QuickEntrySheet habit={timerHabit} todayLog={fait} actions={actions()} onClose={vi.fn()} />);
+    await act(async () => screen.getByText('Démarrer').click());
+    const plein = within(screen.getAllByRole('dialog').at(-1)!);
+    expect(plein.getByText('sur 06:00')).toBeTruthy();
+    expect(plein.getByText('Déjà 4 min aujourd’hui, sur 10')).toBeTruthy();
+  });
 
   it('Démarrer puis Arrêter appellent les actions du chrono', async () => {
     const a = actions();
     render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
 
-    await act(async () => {
-      screen.getByText('Démarrer').click();
-    });
+    await demarrer();
     expect(a.startTimer).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -188,9 +213,7 @@ describe('QuickEntrySheet — chrono', () => {
     const a = actions();
     render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
 
-    await act(async () => {
-      screen.getByText('Démarrer').click();
-    });
+    await demarrer();
     await act(async () => {
       screen.getByText('Pause').click();
     });
@@ -208,7 +231,7 @@ describe('QuickEntrySheet — chrono', () => {
     const a = actions();
     const onClose = vi.fn();
     render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={onClose} />);
-    await act(async () => screen.getByText('Démarrer').click());
+    await demarrer();
     await act(async () => screen.getByText('Annuler la session').click());
     await act(async () => screen.getByText('Continuer').click());
     expect(a.cancelTimer).not.toHaveBeenCalled();
@@ -222,9 +245,7 @@ describe('QuickEntrySheet — chrono', () => {
     const a = actions();
     render(<QuickEntrySheet habit={timerHabit} todayLog={undefined} actions={a} onClose={vi.fn()} />);
 
-    await act(async () => {
-      screen.getByText('Démarrer').click();
-    });
+    await demarrer();
     await act(async () => {
       screen.getByText('Pause').click();
     });

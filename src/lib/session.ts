@@ -2,7 +2,8 @@ import { addDays, parseISO, startOfDay } from 'date-fns';
 import type { Habit, TrackingType } from '../db/types.ts';
 import { dayKey } from './frequency.ts';
 import { validDay } from './tasks.ts';
-import { elapsedValueFromMs, timerTargetMs } from './tracking.ts';
+import { effortMs, isTimer, timerLimitMs } from './timer.ts';
+import { elapsedValueFromMs, timerState } from './tracking.ts';
 
 type Timer = Pick<Habit, 'activeTimerStartedAt' | 'timerAccumulatedMs'> & { timerDays?: Habit['timerDays'] };
 
@@ -36,8 +37,17 @@ export function sessionDays(h: Timer, now: Date, limit = Infinity) {
   return days;
 }
 
-export function sessionValues(h: Timer, t: TrackingType, now: Date) {
-  const limit = t.type === 'QUANTITY' && t.inputMode === 'timer' ? timerTargetMs(t) : Infinity;
+/** Jour où la session ouverte a commencé : c'est son total qu'elle complète. */
+export function sessionStartDay(h: Timer): string | undefined {
+  if (timerState(h) === 'idle') return undefined;
+  const banked = Object.keys(h.timerDays ?? {}).sort()[0];
+  return banked ?? (h.activeTimerStartedAt ? dayKey(parseISO(h.activeTimerStartedAt)) : undefined);
+}
+
+/** `recorded` : déjà enregistré le jour du départ. La session s'arrête à ce qui manquait. */
+export function sessionValues(h: Timer, t: TrackingType, now: Date, recorded = 0) {
+  const limit = isTimer(t) ? timerLimitMs(t, recorded) : Infinity;
+  const plan = isTimer(t) ? t.intervals : undefined;
   const unit = t.type === 'QUANTITY' ? t.unit : 'min';
   let total = 0,
     credited = 0;
@@ -46,7 +56,7 @@ export function sessionValues(h: Timer, t: TrackingType, now: Date) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, ms]) => {
       total = Math.min(limit, total + ms);
-      const rounded = elapsedValueFromMs(unit, total);
+      const rounded = elapsedValueFromMs(unit, effortMs(plan, total));
       const value = rounded - credited;
       credited = rounded;
       return { at: parseISO(date), value };

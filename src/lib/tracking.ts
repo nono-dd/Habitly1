@@ -211,6 +211,14 @@ export function progressPct(tracking: TrackingType, value: number | undefined): 
   return Math.min(100, Math.round(((value ?? 0) / target) * 100));
 }
 
+/** « 07:05 », « 75:00 ». */
+export function formatElapsed(ms: number): string {
+  const totalSeconds = Math.floor(ms / 1000);
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 /* ── Chronomètre ──
  * L'objectif d'un chrono se définit en minutes (`unit: 'min'`) OU en secondes
  * (`unit: 's'`) : même mécanique, seule l'échelle change. Les deux helpers

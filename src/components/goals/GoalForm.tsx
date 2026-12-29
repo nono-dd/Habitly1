@@ -18,6 +18,7 @@ import {
   MAX_QUANTITY_VALUE,
   parseSignedNumber,
 } from '../../lib/validation.ts';
+import { categoryColor } from '../../constants/categoryColors.ts';
 import { CATEGORY_SUGGESTIONS } from '../../constants/habitOptions.ts';
 import {
   OTHER_GOAL_UNITS,
@@ -511,7 +512,7 @@ export function GoalForm({ goal, onSubmit, onCancel }: GoalFormProps) {
                       <input id="objectif-categorie" value={category} maxLength={CATEGORY_MAX_LENGTH} onChange={(e) => setCategory(e.target.value)} className={inputClass} />
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {CATEGORY_SUGGESTIONS.map((c) => (
-                          <Chip key={c} label={c} active={category.trim() === c} onClick={() => setCategory(category.trim() === c ? '' : c)} />
+                          <Chip key={c} label={c} dot={categoryColor(c)} active={category.trim() === c} onClick={() => setCategory(category.trim() === c ? '' : c)} />
                         ))}
                       </div>
                     </Field>

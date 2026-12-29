@@ -4,9 +4,12 @@ import { db } from '../db/db.ts';
 import type { Habit } from '../db/types.ts';
 import { stopTimer } from './useHabits.ts';
 import { confirmSaved, dismissNotice, showNotice, type Notice } from './useNotice.ts';
-import { trackingOf, timerTargetMs, timerElapsedMs } from '../lib/tracking.ts';
+import { sessionStartDay } from '../lib/session.ts';
+import { isTimer, phaseAt, timerLimitMs, type Phase } from '../lib/timer.ts';
+import { timerElapsedMs } from '../lib/tracking.ts';
+import { trackingOn } from '../lib/versions.ts';
 import { soundsOn } from './useStoredFlag.ts';
-import { playTimerDone } from '../lib/sound.ts';
+import { playPhase, playTimerDone } from '../lib/sound.ts';
 
 /**
  * Arrêt automatique des chronomètres à l'objectif atteint, où que soit
@@ -31,12 +34,33 @@ export function finishTimer(id: string, stop: () => Promise<void>): Promise<void
   return attempt;
 }
 
+/** Dernière phase annoncée par habitude : plusieurs vues suivent la même séance. */
+const announced = new Map<string, number>();
+
+/** Prévient d'un passage effort / repos, une seule fois, et jamais à la première lecture. */
+export function announcePhase(id: string, { index, kind }: Phase): void {
+  const before = announced.get(id);
+  if (before === index) return;
+  announced.set(id, index);
+  if (before === undefined || index < before || !soundsOn()) return;
+  playPhase(kind);
+  if (typeof navigator.vibrate === 'function') navigator.vibrate(kind === 'work' ? [180, 90, 180] : 260);
+}
+
 /** Après un échec : assez long pour ne pas harceler une base en panne. */
 const RETRY_MS = 30_000;
 
 export function useTimerAutoStop(): void {
   const running = useLiveQuery(
-    () => db.habits.filter((h) => h.activeTimerStartedAt !== null && !h.archived).toArray(),
+    async () => {
+      const habits = await db.habits.filter((h) => h.activeTimerStartedAt !== null && !h.archived).toArray();
+      // Le total du jour de départ : une session s'arrête à ce qui manquait encore.
+      return Promise.all(habits.map(async (habit) => {
+        const day = sessionStartDay(habit)!;
+        const log = await db.habitLogs.where('[habitId+date]').equals([habit.id, day]).first();
+        return { habit, tracking: trackingOn(habit, day), recorded: log?.value ?? 0 };
+      }));
+    },
     [],
   );
   /** Arrêts refusés : la session reste en base, on réessaie plus tard. */
@@ -47,7 +71,7 @@ export function useTimerAutoStop(): void {
 
     // Arrêté, mis en pause ou annulé entre-temps : l'alerte n'a plus d'objet.
     for (const [id, { notice }] of failures.current) {
-      if (running.some((h) => h.id === id)) continue;
+      if (running.some(({ habit }) => habit.id === id)) continue;
       failures.current.delete(id);
       dismissNotice(notice);
     }
@@ -80,14 +104,18 @@ export function useTimerAutoStop(): void {
 
     function check() {
       const now = new Date();
-      for (const habit of running!) {
-        const tracking = trackingOf(habit);
-        if (tracking.type !== 'QUANTITY' || tracking.inputMode !== 'timer') continue;
+      for (const { habit, tracking, recorded } of running!) {
+        if (!isTimer(tracking)) continue;
         if (!habit.activeTimerStartedAt) continue;
         // Total écoulé, banque des pauses COMPRISE : un chrono repris après
         // pause doit s'arrêter à l'objectif cumulé, pas rejouer la durée entière
         // depuis la reprise.
-        if (timerElapsedMs(habit, now) < timerTargetMs(tracking)) continue;
+        const elapsed = timerElapsedMs(habit, now);
+        if (elapsed < timerLimitMs(tracking, recorded)) {
+          const phase = phaseAt(tracking, recorded, elapsed);
+          if (phase) announcePhase(habit.id, phase);
+          continue;
+        }
         if (stopping.has(habit.id)) continue;
         if (now.getTime() < (failures.current.get(habit.id)?.retryAt ?? 0)) continue;
 

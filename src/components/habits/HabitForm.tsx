@@ -25,7 +25,9 @@ import {
   quotaOf,
 } from '../../lib/frequency.ts';
 import { parseHabitPhrase, type FoundKind, type HabitPhrase } from '../../lib/habitPhrase.ts';
+import { formatSeconds, isTimer, roundsOf } from '../../lib/timer.ts';
 import { formatNumber } from '../../lib/tracking.ts';
+import { categoryColor } from '../../constants/categoryColors.ts';
 import { guessLook } from '../../constants/habitLooks.ts';
 import {
   HABIT_ICONS,
@@ -79,7 +81,30 @@ interface GoalDraft {
   unit: string;
   /** « Autre » : l'unité s'écrit à la main. */
   other?: boolean;
+  /** Séance en intervalles, telle que tapée : la cible s'en déduit. */
+  intervals?: IntervalDraft;
 }
+
+type SpanDraft = { value: string; unit: 'min' | 's' };
+interface IntervalDraft {
+  work: SpanDraft;
+  rest: SpanDraft;
+  rounds: string;
+}
+
+const spanFrom = (seconds: number): SpanDraft =>
+  seconds % 60 === 0 ? { value: typed(seconds / 60), unit: 'min' } : { value: typed(seconds), unit: 's' };
+
+/** En secondes, ou `null` si ce n'en est pas une durée. */
+function secondsOf({ value, unit }: SpanDraft): number | null {
+  const n = parseQuantity(value);
+  const seconds = n === null ? 0 : Math.round(n * (unit === 'min' ? 60 : 1));
+  return seconds > 0 && seconds <= MAX_SPAN ? seconds : null;
+}
+/** Une phase d'effort ou de repos dure au plus trois heures. */
+const MAX_SPAN = 3 * 3600;
+const MAX_ROUNDS = 99;
+const FIRST_INTERVALS: IntervalDraft = { work: { value: '5', unit: 'min' }, rest: { value: '1', unit: 'min' }, rounds: '5' };
 
 const typed = (n: number) => String(n).replace('.', ',');
 
@@ -99,6 +124,15 @@ function goalFromTracking(tracking: TrackingType | undefined): GoalDraft {
     mode: tracking.inputMode === 'timer' ? 'duration' : 'quantity',
     target: typed(tracking.target),
     unit: tracking.unit,
+    ...(isTimer(tracking) && tracking.intervals
+      ? {
+          intervals: {
+            work: spanFrom(tracking.intervals.work),
+            rest: spanFrom(tracking.intervals.rest),
+            rounds: String(roundsOf(tracking, tracking.intervals)),
+          },
+        }
+      : {}),
   };
 }
 
@@ -119,7 +153,7 @@ const settingsKey = (
   JSON.stringify([
     rhythm.kind === 'days' ? [...rhythm.days].sort() : Object.values(rhythm), end,
     goal.mode,
-    goal.mode === 'steps' ? items.map((i) => i.label.trim()).filter(Boolean) : [goal.target, goal.unit],
+    goal.mode === 'steps' ? items.map((i) => i.label.trim()).filter(Boolean) : [goal.target, goal.unit, goal.intervals],
     reminder, icon, color, category.trim(),
   ]);
 
@@ -283,8 +317,15 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
 
   /* ── Validation ── */
   const isDuration = goal.mode === 'duration';
-  const target = parseQuantity(goal.target);
-  const unit = goal.unit.trim();
+  const plan = isDuration ? goal.intervals : undefined;
+  const work = plan && secondsOf(plan.work);
+  const rest = plan && secondsOf(plan.rest);
+  const typedRounds = plan ? parseQuantity(plan.rounds) : null;
+  const rounds = typedRounds !== null && Number.isInteger(typedRounds) && typedRounds <= MAX_ROUNDS ? typedRounds : null;
+  /** Effort de toute la séance, en secondes : c'est lui, et pas le repos, que vise la journée. */
+  const effort = work && rounds ? work * rounds : null;
+  const target = !plan ? parseQuantity(goal.target) : effort && (effort % 60 ? effort : effort / 60);
+  const unit = !plan ? goal.unit.trim() : effort && effort % 60 ? 's' : 'min';
   /** Étapes retenues à l'enregistrement : une ligne laissée en blanc ne doit pas
    *  devenir une étape impossible à cocher. */
   const filledItems = items
@@ -312,7 +353,10 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
         : rhythm.kind === 'every' && endDate < rhythm.next && 'La fin tombe avant la première fois.'),
     'habit-unit': goal.mode === 'quantity' && unit.length === 0 && 'Choisis une unité : pages, km, verres…',
     'habit-target':
-      hasGoal && target === null && `Indique un nombre entre 0 et ${formatNumber(MAX_QUANTITY_VALUE)}.`,
+      hasGoal && !plan && target === null && `Indique un nombre entre 0 et ${formatNumber(MAX_QUANTITY_VALUE)}.`,
+    'habit-effort': !!plan && !work && 'Indique une durée d’effort, de trois heures au plus.',
+    'habit-repos': !!plan && !rest && 'Indique une durée de repos, de trois heures au plus.',
+    'habit-series': !!plan && !rounds && `Indique un nombre de séries entre 1 et ${MAX_ROUNDS}.`,
     'habit-etape-1': goal.mode === 'steps' && filledItems.length === 0 && 'Donne un intitulé à au moins une étape.',
   };
   const form = useFormCheck(problems, (id) => {
@@ -386,7 +430,7 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
       goal.mode === 'steps'
         ? { type: 'CHECKLIST', items: filledItems }
         : hasGoal
-          ? { type: 'QUANTITY', unit, target: target!, inputMode: isDuration ? 'timer' : 'manual' }
+          ? { type: 'QUANTITY', unit, target: target!, inputMode: isDuration ? 'timer' : 'manual', ...(work && rest ? { intervals: { work, rest } } : {}) }
           : { type: 'BOOLEAN' };
     await onSubmit({
       name,
@@ -642,7 +686,59 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                   </div>
                 )}
 
-                {isDuration && (
+                {plan && (
+                  <div className="mt-4 flex flex-col gap-4">
+                    {([['work', 'Effort', 'habit-effort'], ['rest', 'Repos', 'habit-repos']] as const).map(([part, label, id]) => (
+                      <Field key={part} label={label} htmlFor={id} error={form.error(id)}>
+                        <div className="grid grid-cols-[2fr_3fr] gap-3">
+                          <NumberInput
+                            {...form.field(id)}
+                            value={plan[part].value}
+                            onChange={(value) => setGoal({ intervals: { ...plan, [part]: { ...plan[part], value } } })}
+                          />
+                          <select
+                            aria-label={`Unité, ${label.toLowerCase()}`}
+                            value={plan[part].unit}
+                            onChange={(e) => setGoal({ intervals: { ...plan, [part]: { ...plan[part], unit: e.target.value as SpanDraft['unit'] } } })}
+                            className={inputClass}
+                          >
+                            <option value="min">minutes</option>
+                            <option value="s">secondes</option>
+                          </select>
+                        </div>
+                      </Field>
+                    ))}
+                    <Field label="Répétitions" htmlFor="habit-series" error={form.error('habit-series')}>
+                      <NumberInput
+                        {...form.field('habit-series')}
+                        value={plan.rounds}
+                        onChange={(value) => setGoal({ intervals: { ...plan, rounds: value } })}
+                        unit="séries"
+                        steps={{
+                          lower: rounds && rounds > 1 ? rounds - 1 : null,
+                          higher: rounds ? (rounds < MAX_ROUNDS ? rounds + 1 : null) : 1,
+                        }}
+                      />
+                    </Field>
+                    {effort && rest && rounds && (
+                      <p role="status" className="text-sm text-muted">
+                        Séance de {formatSeconds(effort + rest * (rounds - 1))}, dont {formatSeconds(effort)} d’effort. Seul l’effort compte dans ton total.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      className={`${linkButton} -mt-2 self-start`}
+                      onClick={() => {
+                        const { intervals: _, ...simple } = goal;
+                        set({ goal: target ? { ...simple, target: typed(target), unit } : simple });
+                      }}
+                    >
+                      Revenir à une durée simple
+                    </button>
+                  </div>
+                )}
+
+                {isDuration && !plan && (
                   <div className="mt-4 max-w-[240px]">
                     <Field label="Durée" htmlFor="habit-target" error={form.error('habit-target')}>
                       <NumberInput
@@ -661,6 +757,9 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                         Compter en {unitName(durations.find((m) => m.unit !== unit)!.unit)}
                       </button>
                     )}
+                    <button type="button" className={linkButton} onClick={() => setGoal({ intervals: FIRST_INTERVALS })}>
+                      Alterner effort et repos
+                    </button>
                   </div>
                 )}
 
@@ -786,6 +885,7 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                         <Chip
                           key={c}
                           label={c}
+                          dot={categoryColor(c)}
                           active={category.trim() === c}
                           onClick={() => set({ category: category.trim() === c ? '' : c })}
                         />

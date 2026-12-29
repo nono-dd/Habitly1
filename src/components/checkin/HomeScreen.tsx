@@ -82,6 +82,7 @@ import { buildYearHeatmap, type Heatmap } from '../../lib/heatmap.ts';
 import { cellStyle } from '../../lib/color.ts';
 import { DAY_STATE_LABELS, dayStates } from '../../lib/dayState.ts';
 import { describePause, pauseOn } from '../../lib/pauses.ts';
+import { categoryColor } from '../../constants/categoryColors.ts';
 import { HABIT_TEMPLATES, type HabitTemplate } from '../../constants/habitTemplates.ts';
 import { applyPendingCheckins } from '../../lib/optimisticCheckins.ts';
 import { useOptimisticCheckins } from '../../hooks/useOptimisticCheckins.ts';
@@ -539,6 +540,7 @@ export function HomeScreen({ onBack, onOpenHabit, onOpenSettings, onCreate, fres
               <Chip
                 key={c}
                 label={c}
+                dot={categoryColor(c)}
                 active={categoryFilter === c}
                 onClick={() => setCategoryFilter(categoryFilter === c ? null : c)}
               />

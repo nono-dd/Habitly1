@@ -17,14 +17,13 @@ export function armTimerSound(): void {
   }
 }
 
-/** Double bip doux (la²/mi³). Silencieux si le contexte n'a pas pu être armé. */
-export function playTimerDone(): void {
+type Note = readonly [freq: number, start: number];
+
+/** Silencieux si le contexte n'a pas pu être armé. */
+function play(notes: readonly Note[]): void {
   if (!ctx || ctx.state !== 'running') return;
   const t0 = ctx.currentTime;
-  for (const [freq, start] of [
-    [880, 0],
-    [1318.5, 0.18],
-  ] as const) {
+  for (const [freq, start] of notes) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -37,3 +36,10 @@ export function playTimerDone(): void {
     osc.stop(t0 + start + 0.4);
   }
 }
+
+/** Double bip doux (la²/mi³) : la session est finie. */
+export const playTimerDone = (): void => play([[880, 0], [1318.5, 0.18]]);
+
+/** Deux notes vives pour repartir, une grave pour souffler : on les distingue sans regarder. */
+export const playPhase = (kind: 'work' | 'rest'): void =>
+  play(kind === 'work' ? [[988, 0], [988, 0.2]] : [[523, 0]]);

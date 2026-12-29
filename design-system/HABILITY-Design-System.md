@@ -94,6 +94,12 @@ Une seule famille : **Archivo variable**, largeur disponible 62–125 %, poids 4
 
 Plancher courant 14 px ; 12 px uniquement pour les légendes non essentielles, jamais pour une action principale. Champs tactiles 16 px minimum. Alignement à gauche ; pas de tout-majuscules prolongées, de centrage systématique ni de texte tronqué qui perd une valeur importante. Adapter les titres larges et le retour à la ligne à 320 px et au zoom. Pas de taille forcée en px empêchant le redimensionnement.
 
+### 2.5 Ajouts du 29 décembre 2026
+
+- **Couleur de catégorie :** pastille arrondie derrière l'icône, une teinte par catégorie (`src/constants/categoryColors.ts`). Elle ne dit jamais l'état ; un liseré blanc la détache du vert de progression.
+- **Barre mobile :** flottante, sur un voile givré de la couleur de la page (`.voile-nav`) ; le texte s'efface avant de passer dessous.
+- **Minuteur :** au centre, au premier plan, page floutée derrière.
+
 ## 3. Composition et système spatial
 
 ### 3.1 Espacements et formes

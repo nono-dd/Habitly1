@@ -24,6 +24,7 @@ import { todayHabitGroups } from '../lib/todayHabitGroups.ts';
 import { formatNumber, isDayComplete, plural, progressPct, timerState, unitFor } from '../lib/tracking.ts';
 import { trackingOn } from '../lib/versions.ts';
 import { GoalCard } from './goals/GoalCard.tsx';
+import { FocusSession, type TimerActions } from './habits/FocusTimer.tsx';
 import { QuickEntrySheet } from './habits/QuickEntrySheet.tsx';
 import { DoneHabit, HabitCard, dayTotal, quickStep, type HabitFailure, type HabitRow } from './today/HabitCard.tsx';
 import { LoadingLines, TaskEditor, TasksScreen, TodayTasks } from './today/Tasks.tsx';
@@ -68,6 +69,8 @@ export function Today({
   const measurements = useAllMeasurements();
   const [editor, setEditor] = useState<Task>();
   const [sheet, setSheet] = useState<string>();
+  /** Séance au premier plan. */
+  const [focused, setFocused] = useState<string>();
   const [busy, setBusy] = useState<string>();
   const [failure, setFailure] = useState<{ id: string } & HabitFailure>();
   const [failedTask, setFailedTask] = useState<string>();
@@ -135,6 +138,7 @@ export function Today({
     return { ...placed, groups: placed.groups.map((g) => ({ ...g, rows: g.rows.map((r) => byId.get(r.h.id)!) })) };
   }, [rows, fresh, donePlace, moments, revealed]);
   const selected = rows.find((r) => r.h.id === sheet);
+  const inFocus = rows.find((r) => r.h.id === focused);
   const taskTotal = groups.done.length + groups.pending.length;
 
   /** Un geste ailleurs n'efface pas ce qu'une autre carte demande encore. */
@@ -172,6 +176,7 @@ export function Today({
     clearFailure(id);
     try {
       await habits.startTimer(id);
+      setFocused(id);
     } catch (error) {
       const other = error instanceof SessionConflict ? rows.find((r) => r.h.id !== id && timerState(r.h) !== 'idle') : undefined;
       if (other) {
@@ -212,6 +217,14 @@ export function Today({
     setBusy(undefined);
     await start(row);
   }
+
+  const sessionOf = (row: HabitRow): TimerActions => ({
+    pause: () => void run(row, () => habits.pauseTimer(row.h.id), 'L’appareil n’a pas pu mettre la session en pause.'),
+    resume: () => { armTimerSound(); void run(row, () => habits.resumeTimer(row.h.id), 'L’appareil n’a pas pu reprendre la session.'); },
+    stop: () =>
+      void run(row, () => habits.stopTimer(row.h.id), `L’appareil n’a pas pu enregistrer la session. Ton total de ${dayTotal(row)} est conservé.`, true),
+    cancel: () => void run(row, () => habits.cancelTimer(row.h.id), 'L’appareil n’a pas pu annuler la session. Elle reste ouverte.'),
+  });
 
   function act(row: HabitRow) {
     const { h, log } = row;
@@ -343,13 +356,8 @@ export function Today({
                           failure={failure?.id === row.h.id ? failure : undefined}
                           onOpen={() => setSheet(row.h.id)}
                           onAct={() => act(row)}
-                          session={{
-                            pause: () => void run(row, () => habits.pauseTimer(row.h.id), 'L’appareil n’a pas pu mettre la session en pause.'),
-                            resume: () => void run(row, () => habits.resumeTimer(row.h.id), 'L’appareil n’a pas pu reprendre la session.'),
-                            stop: () =>
-                              void run(row, () => habits.stopTimer(row.h.id), `L’appareil n’a pas pu enregistrer la session. Ton total de ${dayTotal(row)} est conservé.`, true),
-                            cancel: () => void run(row, () => habits.cancelTimer(row.h.id), 'L’appareil n’a pas pu annuler la session. Elle reste ouverte.'),
-                          }}
+                          session={sessionOf(row)}
+                          onFocus={() => setFocused(row.h.id)}
                         />
                       ),
                     )}
@@ -413,6 +421,17 @@ export function Today({
         </section>
       </div>
       {taskSheet}
+      {inFocus && (
+        <FocusSession
+          key={inFocus.h.id}
+          habit={inFocus.h}
+          log={inFocus.log}
+          busy={busy === inFocus.h.id}
+          error={failure?.id === inFocus.h.id ? failure.text : undefined}
+          actions={sessionOf(inFocus)}
+          onClose={() => setFocused(undefined)}
+        />
+      )}
       {selected && (
         <QuickEntrySheet
           habit={selected.h}

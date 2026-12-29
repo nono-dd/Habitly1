@@ -11,7 +11,7 @@ const LOOKS: readonly [words: RegExp, icon: IconName, family: keyof typeof FAMIL
   [/\b(guitare|piano|violon|batterie|chant|chanter|musique|solfege|instrument)/, 'music', 'Créativité'],
   [/\b(ecran|telephone|dormir|coucher|sommeil|sieste|nuit)/, 'moon', 'Sommeil'],
   [/\b(eau|boire|hydrat|verres?|douche)\b/, 'droplet', 'Santé'],
-  [/\b(sport|muscu|pompes?|gainage|abdos?|squats?|fitness|gym|etire|renfo|boxe|escalade)/, 'dumbbell', 'Sport'],
+  [/\b(sport|muscu|pompes?|gainage|corde|abdos?|squats?|fitness|gym|etire|renfo|boxe|escalade)/, 'dumbbell', 'Sport'],
   [/\b(courir|course a pied|course|footing|jogging|velo|nager|natation|tennis|foot|rando)/, 'activity', 'Sport'],
   [/\b(march|promen|\d+ pas\b)/, 'activity', 'Santé'],
   [/\b(fruit|legume|sucre|manger|repas|cuisin|petit.dejeuner|dejeuner|diner|alcool|cafe)/, 'apple', 'Nutrition'],

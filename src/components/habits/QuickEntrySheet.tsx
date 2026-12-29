@@ -3,10 +3,10 @@ import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import {
+  formatElapsed,
   formatNumber,
   quickAmounts,
   targetOf,
-  timerTargetMs,
   trackingOf,
   unitFor,
 } from '../../lib/tracking.ts';
@@ -15,12 +15,14 @@ import { parseQuantity, MAX_QUANTITY_VALUE } from '../../lib/validation.ts';
 import { armTimerSound } from '../../lib/sound.ts';
 import { dayKey } from '../../lib/frequency.ts';
 import { SessionDatesUnavailable } from '../../lib/session.ts';
-import { finishTimer } from '../../hooks/useTimerAutoStop.ts';
+import { dayLine, effortMs, isTimer as timed, phaseAt, timerLimitMs, unitMs } from '../../lib/timer.ts';
+import { announcePhase, finishTimer } from '../../hooks/useTimerAutoStop.ts';
 import { useFormCheck } from '../../hooks/useFormCheck.ts';
 import { confirmSaved } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { DayChoicePicker, type DayStatus } from './DayChoice.tsx';
+import { CancelSession, Digits, FocusTimer, recordedToday } from './FocusTimer.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { NumberInput } from '../ui/NumberInput.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
@@ -30,7 +32,6 @@ import {
   IconButton,
   ProgressBar,
   SheetActions,
-  dangerButton,
   linkButton,
   inputClass,
   primaryButton,
@@ -105,6 +106,13 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
    *  0 — signale la pause, exactement comme en base (cf. `timerState`). */
   const [localBankedMs, setLocalBankedMs] = useState(habit.timerAccumulatedMs);
   const [finished, setFinished] = useState(false);
+  /** Séance au premier plan, par-dessus cette feuille. */
+  const [focus, setFocus] = useState(false);
+  /** Total du jour au départ ; figé à la fin, quand l'arrêt vient de l'augmenter. */
+  const recordedNow = localStartedAt === habit.activeTimerStartedAt && habit.activeTimerStartedAt ? recordedToday(habit, todayLog) : currentValue;
+  const recordedBefore = useRef(recordedNow);
+  if (!finished) recordedBefore.current = recordedNow;
+  const recorded = recordedBefore.current;
 
   const running = localStartedAt !== null && !finished;
   const paused = localStartedAt === null && localBankedMs !== undefined && !finished;
@@ -120,8 +128,11 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
   const elapsedMs = running
     ? (localBankedMs ?? 0) + Math.max(0, now - new Date(localStartedAt!).getTime())
     : (localBankedMs ?? 0);
-  const targetMs =
-    tracking.type === 'QUANTITY' && tracking.inputMode === 'timer' ? timerTargetMs(tracking) : 0;
+  const targetMs = timed(tracking) ? timerLimitMs(tracking, recorded) : 0;
+  const phase = running ? phaseAt(tracking, recorded, elapsedMs) : null;
+  useEffect(() => {
+    if (phase) announcePhase(habit.id, phase);
+  });
   const reached = running && targetMs > 0 && elapsedMs >= targetMs;
 
   // Objectif atteint pendant que le panneau est ouvert : arrêt auto + son, avec
@@ -143,7 +154,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- déclenché une seule fois, à l'atteinte
   }, [reached]);
-  const isTimer = tracking.type === 'QUANTITY' && tracking.inputMode === 'timer';
+  const isTimer = timed(tracking);
   /* Le chrono ne vaut que pour aujourd'hui : un jour passé se saisit en minutes. */
   const showTimer = isTimer && isToday;
   const session = running || paused || finished;
@@ -224,6 +235,7 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
         setLocalBankedMs(undefined);
       }
       setLocalStartedAt(startedAt);
+      setFocus(true);
     } catch (e) {
       setTimerError(e instanceof Error && e.message.startsWith('Une autre session') ? e.message : 'Démarrage impossible. Réessaie.');
     }
@@ -301,17 +313,23 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
         </ul>
       )}
 
-      {tracking.type === 'QUANTITY' && showTimer && (
+      {isTimer && showTimer && (
         <div className="mb-6 rounded-[20px] bg-surface p-4">
           {session && (
             <>
+              {phase && (
+                <div className="mb-1 text-center text-sm font-semibold text-ink">
+                  {phase.kind === 'rest' ? 'Repos' : 'Effort'} · série {phase.round} sur {phase.rounds}
+                </div>
+              )}
               <Digits ms={finished ? targetMs : elapsedMs} />
               <div className="mt-1 text-center text-sm text-muted">
                 {finished ? 'Objectif atteint 🎉' : `sur ${formatElapsed(targetMs)}`}
               </div>
               {paused && <div className="mt-1 text-center text-sm font-semibold text-ink">En pause</div>}
+              {!finished && recorded > 0 && <div className="mt-1 text-center text-sm text-muted">{dayLine(tracking, recorded)}</div>}
               <div className="my-4">
-                <ProgressBar pct={finished ? 100 : Math.min(100, (elapsedMs / targetMs) * 100)} />
+                <ProgressBar pct={finished ? 100 : Math.min(100, (((recorded < tracking.target ? recorded * unitMs(tracking.unit) : 0) + effortMs(tracking.intervals, elapsedMs)) / (tracking.target * unitMs(tracking.unit))) * 100)} />
               </div>
             </>
           )}
@@ -340,9 +358,12 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
             (confirmingCancel ? (
               <CancelSession onConfirm={() => void handleCancelTimer()} onKeep={() => setConfirmingCancel(false)} />
             ) : (
-              <button onClick={() => setConfirmingCancel(true)} className={`${linkButton} mt-1`}>
-                Annuler la session
-              </button>
+              <div className="mt-1 flex flex-wrap justify-between gap-x-4">
+                <button onClick={() => setFocus(true)} className={linkButton}>Plein écran</button>
+                <button onClick={() => setConfirmingCancel(true)} className={linkButton}>
+                  Annuler la session
+                </button>
+              </div>
             ))}
         </div>
       )}
@@ -426,51 +447,21 @@ export function QuickEntrySheet({ habit, todayLog, forDate, day, actions, onClos
           </button>
         </div>
       )}
+      {focus && session && (
+        <FocusTimer
+          habit={habit}
+          recorded={recorded}
+          elapsed={elapsedMs}
+          paused={paused}
+          finished={finished}
+          error={timerError || undefined}
+          pause={() => void handlePause()}
+          resume={() => void handleStartOrResume()}
+          stop={() => void handleStop()}
+          cancel={() => void handleCancelTimer()}
+          onReduce={() => (finished ? close() : setFocus(false))}
+        />
+      )}
     </Sheet>
   );
-}
-
-/** Le temps mesuré sera perdu : on le demande sur place. */
-export function CancelSession({ onConfirm, onKeep }: { onConfirm: () => void; onKeep: () => void }) {
-  return (
-    <div role="group" aria-label="Annuler cette session ?" className="mt-4">
-      <p className="text-base leading-normal text-ink">
-        Annuler cette session ? Son temps ne sera pas enregistré. Ton total ne change pas.
-      </p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className={dangerButton} onClick={onConfirm}>
-          Annuler la session
-        </button>
-        <button type="button" autoFocus className={secondaryButton} onClick={onKeep}>
-          Continuer
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Temps affiché chiffre par chiffre, dans des cases de même largeur : le compteur ne
- *  tremble pas à chaque seconde. */
-function Digits({ ms }: { ms: number }) {
-  const text = formatElapsed(ms);
-  return (
-    <div
-      role="timer"
-      aria-label={text}
-      className="flex justify-center text-5xl titre leading-none text-ink"
-    >
-      {[...text].map((c, i) => (
-        <span key={i} aria-hidden="true" className={`text-center ${c === ':' ? 'w-[0.35em]' : 'w-[0.78em]'}`}>
-          {c}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-export function formatElapsed(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000);
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }

@@ -140,6 +140,29 @@ describe('chronomètre — cycle complet en base', () => {
     expect(timerState(h!)).toBe('idle');
   });
 
+  it('plusieurs sessions dans la journée s’additionnent ; la dernière s’arrête à l’objectif', async () => {
+    const total = async () => (await db.habitLogs.toArray()).map((l) => [l.date, l.value]);
+    await startTimer('h1');
+    avancer(6 * 60);
+    await stopTimer('h1');
+    expect(await total()).toEqual([['2026-08-12', 6]]);
+
+    avancer(9 * 3600); // le soir, oubliée une heure
+    await startTimer('h1');
+    avancer(3600);
+    await stopTimer('h1');
+    expect(await total(), '6 min le matin + les 4 qui manquaient').toEqual([['2026-08-12', 10]]);
+    expect(isDayComplete((await lire())!, (await db.habitLogs.toArray())[0])).toBe(true);
+  });
+
+  it('séance en intervalles : seul l’effort est enregistré', async () => {
+    await db.habits.update('h1', { tracking: { type: 'QUANTITY', unit: 'min', target: 10, inputMode: 'timer', intervals: { work: 300, rest: 60 } } });
+    await startTimer('h1');
+    avancer(8 * 60); // 5 min d'effort, 1 de repos, 2 d'effort
+    await stopTimer('h1');
+    expect((await db.habitLogs.toArray()).map((l) => l.value)).toEqual([7]);
+  });
+
   it('on peut arrêter directement depuis la pause', async () => {
     await startTimer('h1');
     avancer(180); // 3 min

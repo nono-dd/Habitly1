@@ -3,6 +3,7 @@ import type { DayState } from './dayState.ts';
 import { quotaOf } from './frequency.ts';
 import { frequencyOn } from './streaks.ts';
 import { formatNumber, targetOf, unitFor } from './tracking.ts';
+import { describeIntervals } from './timer.ts';
 import { trackingOn } from './versions.ts';
 
 /** Ce qu'un jour montre dans un calendrier : quatre apparences, pas une de plus. */
@@ -52,6 +53,7 @@ export const hasQuotaOn = (habit: Habit, date: Date): boolean => quotaOf(frequen
 export function describeTracking({ tracking: t }: Pick<Habit, 'tracking'>): string {
   if (!t || t.type === 'BOOLEAN') return 'Fait / non fait';
   if (t.type === 'CHECKLIST') return `Étapes, ${t.items.length} à cocher`;
+  if (t.type === 'QUANTITY' && t.intervals) return `Intervalles, ${describeIntervals(t)}`;
   return `${t.inputMode === 'timer' ? 'Durée' : 'Quantité'}, ${formatNumber(t.target)} ${unitFor(t.target, t.unit)}`;
 }
 

@@ -106,6 +106,7 @@ describe('buildBackup / parseBackup', () => {
     ['à fin illisible', { endDate: 'bientôt' }],
     ['à rythme impossible', { frequency: { type: 'TIMES_PER_WEEK', times: 0 } }],
     ['sans date de création', { createdAt: undefined }],
+    ['à intervalles impossibles', { tracking: { type: 'QUANTITY', unit: 'min', target: 25, inputMode: 'timer', intervals: { work: 0, rest: 60 } } }],
     ['à suivi incomplet', { tracking: { type: 'CHECKLIST' } }],
   ])('rejette une habitude %s : l’accueil planterait en l’affichant', (_cas, champs) => {
     const result = parseBackup({

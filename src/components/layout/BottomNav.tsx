@@ -15,13 +15,15 @@ interface BottomNavProps {
 
 /**
  * Barre de navigation du téléphone : une pastille blanche qui flotte au-dessus du contenu,
- * et la création à côté, au même arrondi. Dès la tablette (`md`), elle cède la place à la
+ * et la création à côté, au même arrondi. Un voile dépoli, derrière, efface le contenu qui
+ * défile autour et au-dessous. Dès la tablette (`md`), elle cède la place à la
  * navigation latérale (cf. SideNav).
  */
 export function BottomNav({ current, onNavigate, onCreate }: BottomNavProps) {
   return (
-    <nav className="flex items-stretch gap-2.5 md:hidden">
-      <div className="flex min-w-0 flex-1 rounded-[22px] bg-surface p-[5px] shadow-nav">
+    <nav className="relative flex items-stretch gap-2.5 md:hidden">
+      <span aria-hidden="true" className="voile-nav" />
+      <div className="flex min-w-0 flex-1 rounded-[22px] bg-surface/90 p-[5px] shadow-nav backdrop-blur-xl">
         {TABS_BARRE_BASSE.map((t) => (
           <NavItem key={t.id} {...t} active={current === t.id} onClick={() => onNavigate(t.id)} />
         ))}

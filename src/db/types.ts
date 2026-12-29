@@ -42,9 +42,16 @@ export interface ChecklistItem {
   label: string;
 }
 
+/** Séance découpée en efforts et en repos, en secondes. Le nombre de séries se déduit de
+ *  la cible : elle ne compte que l'effort (cf. lib/timer). */
+export interface Intervals {
+  work: number;
+  rest: number;
+}
+
 export type TrackingType =
   | { type: 'BOOLEAN' }
-  | { type: 'QUANTITY'; unit: string; target: number; inputMode: 'manual' | 'timer' }
+  | { type: 'QUANTITY'; unit: string; target: number; inputMode: 'manual' | 'timer'; intervals?: Intervals }
   /** Petite routine cochable, remise à zéro chaque jour (échauffement / cardio /
    *  étirements). Le jour compte quand TOUTES les étapes sont cochées : la cible
    *  vaut donc `items.length`, ce qui laisse `isDayComplete` répondre avec la

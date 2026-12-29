@@ -194,6 +194,31 @@ describe('HabitForm — l’objectif d’après le nom', () => {
     expect(await creer()).toEqual({ type: 'QUANTITY', unit: 'min', target: 15, inputMode: 'timer' });
   });
 
+  it('effort et repos : la cible est l’effort de toute la séance', async () => {
+    const creer = afficher();
+    setInput(champ(), 'Corde');
+    await cliquer('Durée');
+    await cliquer('Alterner effort et repos');
+    expect(screen.getByText('Séance de 29 min, dont 25 min d’effort. Seul l’effort compte dans ton total.')).toBeTruthy();
+    setInput(champDe('habit-effort')!, '');
+    await act(async () => screen.getByText('Enregistrer').click());
+    expect(screen.getByRole('alert').textContent).toMatch(/^Indique une durée d’effort/);
+    setInput(champDe('habit-effort')!, '1,5');
+    setInput(champDe('habit-repos')!, '0,5');
+    setInput(champDe('habit-series')!, '3');
+    // 4 min 30 d'effort : pas un nombre rond de minutes, donc compté en secondes.
+    expect(await creer()).toEqual({ type: 'QUANTITY', unit: 's', target: 270, inputMode: 'timer', intervals: { work: 90, rest: 30 } });
+  });
+
+  it('en édition, la séance en intervalles se retrouve telle quelle, et peut redevenir simple', async () => {
+    const tracking = { type: 'QUANTITY' as const, unit: 'min', target: 25, inputMode: 'timer' as const, intervals: { work: 300, rest: 60 } };
+    const enregistrer = afficher({ habit: habit({ name: 'Corde', tracking }) });
+    expect(champDe('habit-series')!.value).toBe('5');
+    expect(await enregistrer()).toEqual(tracking);
+    await cliquer('Revenir à une durée simple');
+    expect(champDe('habit-target')!.value).toBe('25');
+  });
+
   it('une unité rendue au nom n’est pas devinée à la place', async () => {
     afficher();
     setInput(champ(), 'Boire 3 L d’eau');

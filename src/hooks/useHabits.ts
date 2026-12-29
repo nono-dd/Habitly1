@@ -1,11 +1,11 @@
 import { linkedHabitId } from '../lib/goals.ts';
 import { beginSession } from './timerLock.ts';
-import { knownTracking, reviseTracking } from '../lib/versions.ts';
+import { knownTracking, reviseTracking, trackingOn } from '../lib/versions.ts';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db.ts';
 import type { Habit, Pause } from '../db/types.ts';
 import { awardForHabit, awardGlobal } from './useBadges.ts';
-import { sessionDays, sessionValues } from '../lib/session.ts';
+import { sessionDays, sessionStartDay, sessionValues } from '../lib/session.ts';
 import { writeQuantity, setChecked } from './useHabitLogs.ts';
 import { isDayComplete, timerElapsedMs, timerState, trackingOf } from '../lib/tracking.ts';
 import { nextFrequencyHistory, pausesAfterResuming, targetToFreeze, trackingChanged } from '../lib/habitHistory.ts';
@@ -258,7 +258,10 @@ export async function stopTimer(habitId: string, note?: string): Promise<void> {
   const saved = await db.transaction('rw',[db.habits,db.habitLogs],async()=>{
     const habit = await db.habits.get(habitId);
     if (!habit || timerState(habit) === 'idle') return false;
-    const rows = sessionValues(habit,trackingOf(habit),new Date());
+    const now = new Date();
+    const day = sessionStartDay(habit) ?? dayKey(now);
+    const before = await db.habitLogs.where('[habitId+date]').equals([habitId, day]).first();
+    const rows = sessionValues(habit,trackingOn(habit,day),now,before?.value);
     for (const {at,value} of rows) await writeQuantity(habitId,at,value,note);
     await cancelTimer(habitId);
     return rows.length>0;

@@ -118,7 +118,8 @@ function isValidTracking(t: unknown): boolean {
   if (t === undefined) return true;
   if (!isRecord(t)) return false;
   if (t.type === 'BOOLEAN') return true;
-  if (t.type === 'QUANTITY') return typeof t.unit === 'string' && typeof t.target === 'number' && Number.isFinite(t.target) && t.target > 0;
+  if (t.type === 'QUANTITY') return typeof t.unit === 'string' && typeof t.target === 'number' && Number.isFinite(t.target) && t.target > 0 &&
+    (t.intervals === undefined || (isRecord(t.intervals) && [t.intervals.work, t.intervals.rest].every((n) => Number.isSafeInteger(n) && (n as number) > 0)));
   return (
     t.type === 'CHECKLIST' &&
     Array.isArray(t.items) &&

@@ -79,7 +79,9 @@ test('objectif : relevé corrigé, supprimé, annulé ; terminé puis repris', a
   await page.setViewportSize(TELEPHONE);
   await ouvrir(page);
   await cliquer(page, 'Objectifs');
-  await cliquer(page, 'Nouvel objectif');
+  // L'accueil a un bouton du même nom : attendre que l'écran ait changé.
+  await expect(page.getByRole('heading', { name: 'Objectifs', level: 1 })).toBeVisible();
+  await cliquer(page, 'Créer un objectif');
   await page.getByLabel('Nom de l’objectif').fill('Perdre 5 kg en 6 mois');
   await cliquer(page, 'Continuer');
   await page.getByLabel('Valeur de départ').fill('80');
@@ -179,7 +181,9 @@ test('objectif créé : le message permet d’en créer un autre', async ({ page
   await page.setViewportSize(TELEPHONE);
   await ouvrir(page);
   await cliquer(page, 'Objectifs');
-  await cliquer(page, 'Nouvel objectif');
+  // L'accueil a un bouton du même nom : attendre que l'écran ait changé.
+  await expect(page.getByRole('heading', { name: 'Objectifs', level: 1 })).toBeVisible();
+  await cliquer(page, 'Créer un objectif');
   const champ = page.getByLabel('Nom de l’objectif');
   await cliquer(page, 'Continuer');
   await expect(page.getByRole('alert')).toBeVisible();

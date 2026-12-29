@@ -127,11 +127,11 @@ describe('GoalsScreen — chargement et vide', () => {
     expect(screen.getByText('Aucun objectif en cours')).toBeTruthy();
   });
 
-  it('« Nouvel objectif » appelle onCreate', async () => {
+  it('« Créer un objectif » appelle onCreate', async () => {
     const onCreate = vi.fn();
     render(<GoalsScreen onOpenGoal={vi.fn()} onCreate={onCreate} />);
     await act(async () => {
-      screen.getByText('Nouvel objectif').click();
+      screen.getByText('Créer un objectif').click();
     });
     expect(onCreate).toHaveBeenCalledTimes(1);
   });

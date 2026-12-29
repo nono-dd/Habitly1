@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import type { Habit } from '../../db/types.ts';
+import { habitTint } from '../../constants/categoryColors.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import { usePersonalMenu } from './personalMenu.ts';
 
@@ -266,15 +267,17 @@ export function BackHeader({
 /** L'icône d'une habitude, à l'encre : le vert est réservé à ce qui est fait. */
 export function HabitTile({
   habit,
-  size = 44,
+  size = 40,
 }: {
-  habit: Pick<Habit, 'icon'>;
+  habit: Pick<Habit, 'icon' | 'color' | 'category'>;
   size?: number;
 }) {
-  const icon = Math.max(18, Math.round(size * 0.55));
   return (
-    <span className="flex shrink-0 items-center justify-center text-ink" style={{ width: icon + 4, height: icon + 4 }}>
-      <Icon name={habit.icon} size={icon} />
+    <span
+      className="tuile flex shrink-0 items-center justify-center text-ink"
+      style={{ width: size, height: size, borderRadius: size * 0.32, background: habitTint(habit) }}
+    >
+      <Icon name={habit.icon} size={Math.round(size * 0.58)} />
     </span>
   );
 }
@@ -356,10 +359,13 @@ export function Chip({
   label,
   active,
   onClick,
+  dot,
 }: {
   label: string;
   active: boolean;
   onClick: () => void;
+  /** Teinte de la catégorie, en pastille devant son nom. */
+  dot?: string;
 }) {
   return (
     <button
@@ -370,7 +376,8 @@ export function Chip({
         active ? 'border-action-primary bg-action-primary text-on-action-primary' : 'border-control bg-surface text-ink hover:border-ink'
       }`}
     >
-      {active && <Icon name="check" size={18} />}{label}
+      {active ? <Icon name="check" size={18} /> : dot && <span aria-hidden="true" className="size-3 rounded-full" style={{ background: dot }} />}
+      {label}
     </button>
   );
 }

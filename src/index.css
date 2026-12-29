@@ -16,3 +16,16 @@ body,
 #root {
   height: 100%;
 }
+
+/* Verre dépoli derrière la barre du téléphone : opaque sous elle, il s'efface en montant. */
+.voile-nav {
+  position: absolute;
+  z-index: -1;
+  inset: -28px -1rem calc(-1 * max(1rem, env(safe-area-inset-bottom)));
+  pointer-events: none;
+  background: linear-gradient(to top, var(--color-frame) 45%, color-mix(in srgb, var(--color-frame) 82%, transparent) 78%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  -webkit-mask-image: linear-gradient(to top, #000 72%, transparent);
+  mask-image: linear-gradient(to top, #000 72%, transparent);
+}

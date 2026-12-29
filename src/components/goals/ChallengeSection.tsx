@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { Challenge, Habit, HabitLog } from '../../db/types.ts';
 import { createChallenge, deleteChallenge } from '../../hooks/useChallenges.ts';
-import { useActiveHabits } from '../../hooks/useHabits.ts';
+import { createHabit, useActiveHabits } from '../../hooks/useHabits.ts';
 import { useFormCheck } from '../../hooks/useFormCheck.ts';
 import { confirmSaved } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
@@ -14,6 +14,9 @@ import {
   currentMonth,
   type ChallengeStatus,
 } from '../../lib/challenges.ts';
+import { describeTracking } from '../../lib/dayWords.ts';
+import { describeFrequency } from '../../lib/frequency.ts';
+import { habitFromPhrase } from '../../lib/habitFromPhrase.ts';
 import { plural } from '../../lib/tracking.ts';
 import { parseQuantity } from '../../lib/validation.ts';
 import { HabitPicker } from '../ui/HabitPicker.tsx';
@@ -27,12 +30,13 @@ import {
   ProgressBar,
   SheetActions,
   inputClass,
-  secondaryButton,
+  linkButton,
 } from '../ui/kit.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 /** Défis mensuels (« 20 jours de méditation en novembre ») — section de l'écran
- *  Objectifs. Création via un bottom sheet minimal, suppression au tap corbeille
+ *  Objectifs. Création via un bottom sheet minimal (`ChallengeForm`, ouvert depuis le haut
+ *  de l'écran), suppression au tap corbeille
  *  (avec confirmation) : pas d'édition, un défi se retente le mois suivant. */
 
 const STATUS_CLASS: Record<ChallengeStatus, string> = {
@@ -61,7 +65,6 @@ interface ChallengeSectionProps {
 
 export function ChallengeSection({ challenges, habits, logsByHabit }: ChallengeSectionProps) {
   const today = useToday();
-  const [formOpen, setFormOpen] = useState(false);
 
   const habitsById = useMemo(() => new Map(habits.map((h) => [h.id, h])), [habits]);
 
@@ -96,12 +99,6 @@ export function ChallengeSection({ challenges, habits, logsByHabit }: ChallengeS
         </div>
       )}
 
-      <button onClick={() => setFormOpen(true)} className={`${secondaryButton} sm:self-start`}>
-        <Icon name="plus" size={20} />
-        <span>Nouveau défi</span>
-      </button>
-
-      {formOpen && <ChallengeForm logsByHabit={logsByHabit} onClose={() => setFormOpen(false)} />}
     </section>
   );
 }
@@ -172,7 +169,7 @@ function ChallengeCard({
   );
 }
 
-function ChallengeForm({
+export function ChallengeForm({
   logsByHabit,
   onClose,
 }: {
@@ -183,26 +180,42 @@ function ChallengeForm({
   const today = useToday();
   const thisMonth = currentMonth(today);
   const [habitId, setHabitId] = useState('');
+  const [wantsNew, setWantsNew] = useState(false);
+  const [phrase, setPhrase] = useState('');
+  /** Déjà créée, si seul le défi a échoué : réessayer n'en crée pas une deuxième. */
+  const created = useRef<{ key: string; id: string } | null>(null);
   const [month, setMonth] = useState(thisMonth);
   /** `null` tant que rien n'est tapé : le nombre proposé suit alors l'habitude et le mois. */
   const [typedDays, setTypedDays] = useState<string | null>(null);
   const [firstMonth] = useState(month);
 
-  useUnsavedGuard(habitId !== '' || month !== firstMonth || typedDays !== null);
+  useUnsavedGuard(habitId !== '' || phrase.trim() !== '' || month !== firstMonth || typedDays !== null);
   const close = () => leave(onClose);
 
   // Firefox et Safari n'ont pas de sélecteur de mois sur ordinateur : il s'y tape à la main.
   const monthOk = /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
-  const habit = habits?.find((h) => h.id === habitId);
+  // Sans aucune habitude, il n'y a rien à choisir : on en crée une d'emblée.
+  const creating = wantsNew || habits?.length === 0;
+  const fresh = useMemo(
+    () => (creating ? habitFromPhrase(phrase, (habits ?? []).map((h) => h.color), today) : null),
+    [creating, phrase, habits, today],
+  );
+  const habit = creating ? undefined : habits?.find((h) => h.id === habitId);
+  const known = habit !== undefined || !!fresh?.draft.name;
   // Un mois passé se refuse déjà pour lui-même : pas de second reproche sur les jours.
-  const room = monthOk && month >= thisMonth ? challengeRoom(habit, logsByHabit.get(habitId) ?? [], month, today) : null;
+  const room = monthOk && month >= thisMonth ? challengeRoom(habit, (habit && logsByHabit.get(habit.id)) ?? [], month, today) : null;
   const done = room?.done ?? 0;
   const most = room ? done + room.left : 31;
   const targetDays = typedDays ?? String(Math.min(Math.max(20, done + 1), most));
   const target = parseQuantity(targetDays);
 
   const form = useFormCheck({
-    'defi-habitude': !habit && 'Choisis l’habitude à tenir.',
+    'defi-habitude': !creating && !habit && 'Choisis l’habitude à tenir.',
+    'defi-nouvelle':
+      !!fresh &&
+      (!fresh.draft.name
+        ? 'Décris l’habitude à créer, par exemple « Lire 20 pages ».'
+        : !!fresh.unsupported && `L’app ne sait pas suivre « ${fresh.unsupported} ». Indique des jours, ou un nombre de jours par semaine.`),
     'defi-mois': !monthOk
       ? 'Choisis un mois.'
       : month < thisMonth && 'Ce mois est passé : choisis le mois en cours ou un mois à venir.',
@@ -210,7 +223,7 @@ function ChallengeForm({
       target === null || !Number.isInteger(target)
         ? 'Indique un nombre de jours, sans virgule.'
         : // Le maximum dépend de l'habitude : sans elle, c'est elle qu'on demande.
-          habit !== undefined &&
+          known &&
           (done === most
             ? 'Tous les jours de ce mois sont déjà faits : choisis un autre mois.'
             : target > most
@@ -219,8 +232,15 @@ function ChallengeForm({
   });
 
   async function save() {
-    await createChallenge({ habitId, month, targetDays: target! });
-    confirmSaved(`Défi lancé : ${plural(target!, 'jour')} de ${habit!.name}.`);
+    let id = habitId;
+    if (fresh) {
+      const key = phrase.trim();
+      if (created.current?.key !== key) created.current = { key, id: await createHabit(fresh.draft) };
+      id = created.current.id;
+    }
+    await createChallenge({ habitId: id, month, targetDays: target! });
+    const name = fresh ? fresh.draft.name : habit!.name;
+    confirmSaved(`${fresh ? `« ${name} » est ajoutée. ` : ''}Défi lancé : ${plural(target!, 'jour')} de ${name}.`);
     onClose();
   }
 
@@ -237,15 +257,46 @@ function ChallengeForm({
           Nouveau défi mensuel
         </h2>
 
-        {habits?.length === 0 ? (
-          <p id="defi-habitude" className="text-base text-muted">
-            Tu n’as pas encore d’habitude à mettre au défi. Crée-la d’abord sur l’accueil.
-          </p>
-        ) : (
           <div className="flex flex-col gap-5">
-            <Field label="Habitude" error={form.error('defi-habitude')}>
-              <HabitPicker id="defi-habitude" habits={habits ?? []} value={habitId} onChange={setHabitId} />
-            </Field>
+            {fresh ? (
+              <Field label="Nouvelle habitude" htmlFor="defi-nouvelle" error={form.error('defi-nouvelle')}>
+                <input
+                  {...form.field('defi-nouvelle')}
+                  autoFocus
+                  autoComplete="off"
+                  value={phrase}
+                  maxLength={140}
+                  placeholder="ex. Lire 20 pages"
+                  onChange={(e) => setPhrase(e.target.value)}
+                  className={inputClass}
+                />
+                {fresh.draft.name && (
+                  <div className="mt-2 flex items-center gap-3 rounded-chip bg-surface px-3 py-2">
+                    <HabitTile habit={fresh.draft} size={36} />
+                    <span className="min-w-0">
+                      <span className="block break-words text-base font-semibold leading-snug text-ink">{fresh.draft.name}</span>
+                      <span className="block text-sm text-muted first-letter:uppercase">
+                        {describeTracking(fresh.draft)} · {describeFrequency(fresh.draft.frequency)}
+                      </span>
+                    </span>
+                  </div>
+                )}
+                <p className="mt-2 text-sm text-muted">Elle sera créée avec le défi. Tu pourras tout modifier dans sa fiche.</p>
+                {!!habits?.length && (
+                  <button type="button" className={linkButton} onClick={() => setWantsNew(false)}>
+                    Choisir une habitude existante
+                  </button>
+                )}
+              </Field>
+            ) : (
+              <Field label="Habitude" error={form.error('defi-habitude')}>
+                <HabitPicker id="defi-habitude" habits={habits ?? []} value={habitId} onChange={setHabitId} />
+                <button type="button" className={`${linkButton} mt-1`} onClick={() => setWantsNew(true)}>
+                  <Icon name="plus" size={20} />
+                  Créer une nouvelle habitude
+                </button>
+              </Field>
+            )}
 
             <Field label="Mois" htmlFor="defi-mois" error={form.error('defi-mois')}>
               <input
@@ -271,7 +322,7 @@ function ChallengeForm({
                 }}
               />
               {/* Un défi lancé en cours de mois peut être perdu d'avance : on le dit avant. */}
-              {habit && room && !form.error('defi-jours') && (
+              {known && room && !form.error('defi-jours') && (
                 <p role="status" className="mt-2 text-sm text-muted">
                   {done > 0 && `Déjà ${plural(done, 'jour')} ce mois-là. `}
                   Tu peux en viser {most} au maximum.
@@ -279,7 +330,6 @@ function ChallengeForm({
               )}
             </Field>
           </div>
-        )}
 
         <SheetActions label="Lancer le défi" onCancel={close} />
       </form>

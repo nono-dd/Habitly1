@@ -18,10 +18,11 @@ import type { Challenge, Habit, HabitLog } from '../../db/types.ts';
 const AUJOURD_HUI = new Date(2026, 7, 12); // mercredi 12 août 2026
 const HORLOGE_SYSTEME = new Date(2027, 2, 3); // mercredi 3 mars 2027
 
-const etat = vi.hoisted(() => ({ challenges: [] as unknown[], today: undefined as Date | undefined }));
+const etat = vi.hoisted(() => ({ challenges: [] as unknown[], today: undefined as Date | undefined, habits: undefined as unknown[] | undefined }));
 const ecrire = vi.hoisted(() => ({
   createChallenge: vi.fn(async () => 'c1'),
   deleteChallenge: vi.fn(async () => {}),
+  createHabit: vi.fn(async (_draft: unknown) => 'h-neuve'),
 }));
 
 vi.mock('../../hooks/useChallenges.ts', () => ({
@@ -30,14 +31,22 @@ vi.mock('../../hooks/useChallenges.ts', () => ({
 }));
 vi.mock('../../hooks/useToday.ts', () => ({ useToday: () => etat.today ?? AUJOURD_HUI }));
 
-import { ChallengeSection as Section } from './ChallengeSection.tsx';
+import { useState } from 'react';
+import { ChallengeForm, ChallengeSection as Section } from './ChallengeSection.tsx';
 import { LeaveDialog } from '../ui/LeaveDialog.tsx';
 import { NoticeBar } from '../ui/NoticeBar.tsx';
 
-/** `GoalsScreen` fournit les défis et les habitudes : ici, ceux du test. */
-const ChallengeSection = ({ logsByHabit }: { logsByHabit: Map<string, HabitLog[]> }) => (
-  <Section challenges={etat.challenges as Challenge[]} habits={[habit()]} logsByHabit={logsByHabit} />
-);
+/** `GoalsScreen` fournit les défis, les habitudes et le bouton : ici, ceux du test. */
+function ChallengeSection({ logsByHabit }: { logsByHabit: Map<string, HabitLog[]> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Créer un défi</button>
+      <Section challenges={etat.challenges as Challenge[]} habits={[habit()]} logsByHabit={logsByHabit} />
+      {open && <ChallengeForm logsByHabit={logsByHabit} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
 
 const cliquer = (nom: string) => act(async () => screen.getByRole('button', { name: nom }).click());
 
@@ -62,7 +71,8 @@ const log = (date: string): HabitLog => ({
 });
 
 vi.mock('../../hooks/useHabits.ts', () => ({
-  useActiveHabits: () => [habit()],
+  useActiveHabits: () => etat.habits ?? [habit()],
+  createHabit: ecrire.createHabit,
 }));
 
 beforeEach(() => {
@@ -70,10 +80,12 @@ beforeEach(() => {
   vi.setSystemTime(HORLOGE_SYSTEME);
   ecrire.createChallenge.mockClear();
   ecrire.deleteChallenge.mockClear();
+  ecrire.createHabit.mockClear();
 });
 afterEach(() => {
   cleanup();
   etat.today = undefined;
+  etat.habits = undefined;
   vi.useRealTimers();
 });
 
@@ -95,7 +107,7 @@ describe('ChallengeSection — création', () => {
   it('sans habitude choisie, dit ce qui manque et y mène ; complété, lance et le confirme', async () => {
     etat.challenges = [];
     render(<><ChallengeSection logsByHabit={new Map()} /><NoticeBar /></>);
-    await cliquer('Nouveau défi');
+    await cliquer('Créer un défi');
 
     await cliquer('Lancer le défi');
     expect(ecrire.createChallenge).not.toHaveBeenCalled();
@@ -118,7 +130,7 @@ describe('ChallengeSection — création', () => {
   ])('refuse %s', async (_nom, mois, jours, message) => {
     etat.challenges = [];
     render(<ChallengeSection logsByHabit={new Map()} />);
-    await cliquer('Nouveau défi');
+    await cliquer('Créer un défi');
     await cliquer('Méditation');
     fireEvent.change(screen.getByLabelText('Mois'), { target: { value: mois } });
     fireEvent.change(screen.getByLabelText('Jours visés'), { target: { value: jours } });
@@ -132,7 +144,7 @@ it('un défi perdu d’avance : le maximum est dit avant, et la cible refusée',
   etat.challenges = [];
   // Le 12 août, 2 jours déjà faits : restent 20 jours, du 12 au 31.
   render(<ChallengeSection logsByHabit={new Map([['h1', [log('2026-08-01'), log('2026-08-02')]]])} />);
-  await cliquer('Nouveau défi');
+  await cliquer('Créer un défi');
   await cliquer('Méditation');
   expect(screen.getByRole('status').textContent).toBe('Déjà 2 jours ce mois-là. Tu peux en viser 22 au maximum.');
   const jours = screen.getByLabelText('Jours visés') as HTMLInputElement;
@@ -171,11 +183,11 @@ describe('ChallengeSection — suppression', () => {
 it('un défi commencé ne se ferme pas sans demander ; vierge, si', async () => {
   etat.challenges = [];
   render(<><ChallengeSection logsByHabit={new Map()} /><LeaveDialog /></>);
-  await cliquer('Nouveau défi');
+  await cliquer('Créer un défi');
   await cliquer('Annuler');
   expect(screen.queryByRole('dialog')).toBeNull();
 
-  await cliquer('Nouveau défi');
+  await cliquer('Créer un défi');
   const jours = screen.getByLabelText('Jours visés') as HTMLInputElement;
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(jours, '12');
@@ -191,11 +203,53 @@ it('le nombre proposé reste possible en fin de mois, et ne reproche rien avant 
   etat.today = new Date('2026-08-26T10:00:00');
   etat.challenges = [];
   render(<ChallengeSection logsByHabit={new Map()} />);
-  await cliquer('Nouveau défi');
+  await cliquer('Créer un défi');
   await cliquer('Lancer le défi');
   expect(screen.getByRole('alert').textContent).toBe('Choisis l’habitude à tenir.');
   await cliquer('Méditation');
   expect(screen.getByLabelText('Jours visés')).toHaveProperty('value', '6'); // du 26 au 31
   await cliquer('Lancer le défi');
   expect(ecrire.createChallenge).toHaveBeenCalledExactlyOnceWith({ habitId: 'h1', month: '2026-08', targetDays: 6 });
+});
+
+describe('créer l’habitude depuis le défi', () => {
+  const nommer = (texte: string) => fireEvent.change(screen.getByLabelText('Nouvelle habitude'), { target: { value: texte } });
+
+  it('crée l’habitude puis le défi, sans quitter la feuille', async () => {
+    etat.challenges = [];
+    render(<><ChallengeSection logsByHabit={new Map()} /><NoticeBar /></>);
+    await cliquer('Créer un défi');
+    await cliquer('Créer une nouvelle habitude');
+    await cliquer('Lancer le défi');
+    expect(screen.getByRole('alert').textContent).toMatch(/^Décris l’habitude/);
+
+    nommer('Lire 20 pages');
+    await cliquer('Lancer le défi');
+    expect(ecrire.createHabit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'Lire', tracking: { type: 'QUANTITY', unit: 'pages', target: 20, inputMode: 'manual' } }),
+    );
+    expect(ecrire.createChallenge).toHaveBeenCalledExactlyOnceWith({ habitId: 'h-neuve', month: '2026-08', targetDays: 20 });
+    expect(screen.getByText('« Lire » est ajoutée. Défi lancé : 20 jours de Lire.')).toBeTruthy();
+  });
+
+  it('défi refusé par l’appareil : réessayer ne crée pas l’habitude deux fois', async () => {
+    etat.challenges = [];
+    etat.habits = [];
+    ecrire.createChallenge.mockRejectedValueOnce(new Error('quota'));
+    const refus = vi.fn((e: Event) => e.preventDefault());
+    const nodeRefus = () => {};
+    const node = (globalThis as unknown as { process: Record<'on' | 'off', (event: string, run: () => void) => void> }).process;
+    window.addEventListener('unhandledrejection', refus);
+    node.on('unhandledRejection', nodeRefus);
+    render(<ChallengeSection logsByHabit={new Map()} />);
+    await cliquer('Créer un défi');
+    nommer('Marcher');
+    await cliquer('Lancer le défi');
+    await cliquer('Lancer le défi');
+    await new Promise((r) => setTimeout(r, 0));
+    window.removeEventListener('unhandledrejection', refus);
+    node.off('unhandledRejection', nodeRefus);
+    expect(ecrire.createChallenge).toHaveBeenCalledTimes(2);
+    expect(ecrire.createHabit).toHaveBeenCalledTimes(1);
+  });
 });

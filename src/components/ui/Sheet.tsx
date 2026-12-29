@@ -11,8 +11,9 @@ interface SheetProps {
   /** `alertdialog` : confirmation qui interrompt. */
   role?: 'dialog' | 'alertdialog';
   onClose: () => void;
-  /** `menu` : petite liste sous l'initiale, en haut à droite. */
-  look?: 'air' | 'blanche' | 'menu';
+  /** `menu` : petite liste sous l'initiale, en haut à droite. `focus` : au centre de l'écran,
+   *  l'app floutée derrière. */
+  look?: 'air' | 'blanche' | 'menu' | 'focus';
   children: ReactNode;
 }
 
@@ -102,7 +103,7 @@ export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, look 
   return createPortal(
     <div
       ref={overlay}
-      className={`fixed inset-0 z-50 flex bg-brand-night/50 ${look === 'menu' ? 'items-start justify-end px-5 pt-[calc(5.4rem+env(safe-area-inset-top))] md:pr-[4%]' : 'items-end justify-center sm:items-center sm:p-8'}`}
+      className={`fixed inset-0 z-50 flex ${look === 'focus' ? 'bg-brand-night/40 backdrop-blur-md' : 'bg-brand-night/50'} ${look === 'focus' ? 'items-center justify-center p-4' : look === 'menu' ? 'items-start justify-end px-5 pt-[calc(5.4rem+env(safe-area-inset-top))] md:pr-[4%]' : 'items-end justify-center sm:items-center sm:p-8'}`}
       onClick={onClose}
     >
       <div
@@ -117,6 +118,8 @@ export function Sheet({ labelledBy, describedBy, role = 'dialog', onClose, look 
         className={`scrollarea overflow-y-auto shadow-lift outline-none ${
           look === 'menu'
             ? 'max-h-[70dvh] w-[284px] max-w-full animate-pop rounded-card bg-surface p-2'
+            : look === 'focus'
+              ? 'max-h-full w-full max-w-[400px] animate-pop rounded-sheet bg-surface p-5'
             : `max-h-[92dvh] w-full max-w-[480px] animate-sheet rounded-t-sheet px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6 sm:rounded-sheet ${look === 'blanche' ? 'bg-surface' : 'bg-frame'}`
         }`}
       >

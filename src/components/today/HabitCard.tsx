@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import type { quotaFor } from '../../lib/regularity.ts';
-import { formatNumber, plural, progressPct, quickAmounts, timerElapsedMs, timerState, timerTargetMs, unitFor } from '../../lib/tracking.ts';
-import { CancelSession, formatElapsed } from '../habits/QuickEntrySheet.tsx';
+import { formatNumber, plural, progressPct, quickAmounts, formatElapsed, timerState, unitFor } from '../../lib/tracking.ts';
+import { useElapsed } from '../../hooks/useElapsed.ts';
+import { effortMs, isTimer, phaseAt, timerLimitMs, unitMs, type Phase } from '../../lib/timer.ts';
+import { CancelSession, recordedToday, type TimerActions } from '../habits/FocusTimer.tsx';
 import { Icon } from '../ui/Icon.tsx';
-import { FieldError, linkButton, primaryButton, secondaryButton } from '../ui/kit.tsx';
+import { FieldError, HabitTile, linkButton, primaryButton, secondaryButton } from '../ui/kit.tsx';
 
 export interface HabitRow {
   h: Habit;
@@ -53,21 +55,24 @@ interface HabitCardProps {
   failure: HabitFailure | undefined;
   onOpen: () => void;
   onAct: () => void;
-  session: { pause: () => void; resume: () => void; stop: () => void; cancel: () => void };
+  session: TimerActions;
+  /** Remet la séance au premier plan. */
+  onFocus: () => void;
 }
 
-export function HabitCard({ row, busy, fresh, failure, onOpen, onAct, session }: HabitCardProps) {
+export function HabitCard({ row, busy, fresh, failure, onOpen, onAct, session, onFocus }: HabitCardProps) {
   const { h, log, done, q } = row;
   const t = h.tracking;
   const v = log?.value ?? 0;
-  const timer = t.type === 'QUANTITY' && t.inputMode === 'timer';
+  const timer = isTimer(t);
   const state = timer ? timerState(h) : 'idle';
   const open = state !== 'idle';
   const plus = quickStep(h);
-  const elapsed = useElapsed(h, open);
+  const recorded = recordedToday(h, log);
+  const elapsed = Math.min(useElapsed(h), timer ? timerLimitMs(t, recorded) : Infinity);
   const dayPct = done ? 100 : progressPct(t, v);
   const pct = q ? (q.adjustedQuota ? Math.min(100, (100 * q.eligibleCompleted) / q.adjustedQuota) : 0) : dayPct;
-  const ahead = open && !q ? Math.min(100, dayPct + (elapsed / timerTargetMs(t as Extract<typeof t, { type: 'QUANTITY' }>)) * 100) : 0;
+  const ahead = open && !q && timer ? Math.min(100, dayPct + (effortMs(t.intervals, elapsed) / (t.target * unitMs(t.unit))) * 100) : 0;
   const action = plus ? `Ajouter ${formatNumber(plus)}` : t.type === 'BOOLEAN' ? (done ? 'Décocher' : 'Cocher') : timer ? 'Démarrer' : 'Saisir';
   const week = q?.civilDays === 7;
   const extra = q?.adjustedQuota ? q.eligibleCompleted - q.adjustedQuota : 0;
@@ -83,7 +88,7 @@ export function HabitCard({ row, busy, fresh, failure, onOpen, onAct, session }:
       <div className="ht">
         {ahead > 0 && <span className="plein bleu" style={{ width: `${ahead}%` }} />}
         <span className="plein vert" style={{ width: `${pct}%` }} />
-        <Icon name={h.icon} size={26} className="shrink-0" />
+        <HabitTile habit={h} />
         <button className="ouv" onClick={onOpen}>
           <span className="nom">{h.name}</span>
           {q ? (
@@ -130,6 +135,8 @@ export function HabitCard({ row, busy, fresh, failure, onOpen, onAct, session }:
           elapsed={elapsed}
           paused={state === 'paused'}
           busy={busy}
+          phase={phaseAt(t, recorded, elapsed)}
+          onFocus={onFocus}
           {...session}
         />
       )}
@@ -146,18 +153,6 @@ export function HabitCard({ row, busy, fresh, failure, onOpen, onAct, session }:
   );
 }
 
-/** Temps couru, relu chaque seconde tant que le chronomètre tourne. */
-function useElapsed(h: Habit, open: boolean): number {
-  const [, tick] = useState(0);
-  const running = open && h.activeTimerStartedAt !== null;
-  useEffect(() => {
-    if (!running) return;
-    const id = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(id);
-  }, [running]);
-  return open ? timerElapsedMs(h, new Date()) : 0;
-}
-
 function Session({
   recorded,
   elapsed,
@@ -167,7 +162,9 @@ function Session({
   resume,
   stop,
   cancel,
-}: { recorded: string; elapsed: number; paused: boolean; busy: boolean } & HabitCardProps['session']) {
+  phase,
+  onFocus,
+}: { recorded: string; elapsed: number; paused: boolean; busy: boolean; phase: Phase | null; onFocus: () => void } & TimerActions) {
   const [confirming, setConfirming] = useState(false);
   return (
     <div className="bas">
@@ -195,7 +192,12 @@ function Session({
         <CancelSession onConfirm={cancel} onKeep={() => setConfirming(false)} />
       ) : (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4">
-          <span className="text-sm text-muted">Arrêter ajoute la session au total.</span>
+          <span className="w-full text-sm text-muted">
+            {phase
+              ? `${phase.kind === 'rest' ? 'Repos' : 'Effort'}, série ${phase.round} sur ${phase.rounds}. Encore ${formatElapsed(phase.leftMs)}.`
+              : 'Arrêter ajoute la session au total.'}
+          </span>
+          <button className={linkButton} onClick={onFocus}>Plein écran</button>
           <button className={linkButton} onClick={() => setConfirming(true)}>
             Annuler la session
           </button>
@@ -213,7 +215,7 @@ export function DoneHabit({ row, busy, onOpen, onUncheck }: { row: HabitRow; bus
   return (
     <li className="hf" data-habit={h.id}>
       <button className="ouvre" onClick={onOpen}>
-        <Icon name={h.icon} size={22} className="shrink-0" />
+        <HabitTile habit={h} size={32} />
         <span className="hn">{h.name}</span>
         {total && <span className="hv">{total}</span>}
       </button>

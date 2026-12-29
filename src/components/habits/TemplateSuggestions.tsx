@@ -1,11 +1,10 @@
 import { useMemo, useState } from 'react';
 import type { Habit } from '../../db/types.ts';
 import { HABIT_TEMPLATES, type HabitTemplate } from '../../constants/habitTemplates.ts';
-import { plainText } from '../../constants/habitLooks.ts';
 import { describeFrequency } from '../../lib/frequency.ts';
 import { formatNumber } from '../../lib/tracking.ts';
-import { Icon } from '../ui/Icon.tsx';
-import { linkButton } from '../ui/kit.tsx';
+import { guessLook, plainText } from '../../constants/habitLooks.ts';
+import { HabitTile, linkButton } from '../ui/kit.tsx';
 
 /** Proposés avant toute frappe : une façon de suivre et une famille différentes chacun. */
 const FEATURED = ['eau', 'lecture', 'meditation', 'sport', 'coucher-tot', 'routine-matin'];
@@ -35,7 +34,7 @@ export function TemplateSuggestions({ habits, onPick }: TemplateSuggestionsProps
       <h2 id="exemples" className="mb-3 text-base font-bold text-ink">Ou pars d’un exemple</h2>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {shown.map((t) => (
-          <Example key={t.id} icon={t.icon} name={t.name} detail={describe(t)} onPick={() => onPick(t)} />
+          <Example key={t.id} look={t} name={t.name} detail={describe(t)} onPick={() => onPick(t)} />
         ))}
       </div>
       {!showAll && available.length > shown.length && (
@@ -58,10 +57,10 @@ function describe({ tracking: t, frequency }: HabitTemplate): string {
 
 /** Premier lancement : quatre phrases complètes, comme on les écrirait soi-même. */
 const FIRST = [
-  { icon: 'book', name: 'Lire', detail: '10 pages par jour', phrase: 'Lire 10 pages chaque jour' },
-  { icon: 'sun', name: 'Méditer', detail: '5 min par jour', phrase: 'Méditer 5 min chaque jour' },
-  { icon: 'activity', name: 'Marcher', detail: '20 min par jour', phrase: 'Marcher 20 min chaque jour' },
-  { icon: 'dumbbell', name: 'Faire du sport', detail: '3 jours par semaine', phrase: 'Faire du sport 3 jours par semaine' },
+  { name: 'Lire', detail: '10 pages par jour', phrase: 'Lire 10 pages chaque jour' },
+  { name: 'Méditer', detail: '5 min par jour', phrase: 'Méditer 5 min chaque jour' },
+  { name: 'Marcher', detail: '20 min par jour', phrase: 'Marcher 20 min chaque jour' },
+  { name: 'Faire du sport', detail: '3 jours par semaine', phrase: 'Faire du sport 3 jours par semaine' },
 ];
 
 export function FirstExamples({ onPick }: { onPick: (phrase: string) => void }) {
@@ -69,13 +68,13 @@ export function FirstExamples({ onPick }: { onPick: (phrase: string) => void }) 
     <div role="group" aria-labelledby="exemples">
       <h2 id="exemples" className="mb-3 text-base font-bold text-ink">Ou pars d’un exemple</h2>
       <div className="grid grid-cols-2 gap-2">
-        {FIRST.map((e) => <Example key={e.name} {...e} onPick={() => onPick(e.phrase)} />)}
+        {FIRST.map((e) => <Example key={e.name} name={e.name} detail={e.detail} look={guessLook(e.phrase, [])} onPick={() => onPick(e.phrase)} />)}
       </div>
     </div>
   );
 }
 
-function Example({ icon, name, detail, onPick }: { icon: string; name: string; detail: string; onPick: () => void }) {
+function Example({ look, name, detail, onPick }: { look: Pick<Habit, 'icon' | 'color' | 'category'>; name: string; detail: string; onPick: () => void }) {
   return (
     <button
       type="button"
@@ -83,7 +82,7 @@ function Example({ icon, name, detail, onPick }: { icon: string; name: string; d
       onClick={onPick}
       className="flex min-h-[68px] min-w-0 items-center gap-3 rounded-[20px] bg-surface px-3 py-2.5 text-left text-ink hover:bg-hover active:bg-pressed"
     >
-      <Icon name={icon} size={22} className="shrink-0" />
+      <HabitTile habit={look} size={36} />
       <span className="min-w-0">
         <span className="block break-words text-base font-bold leading-snug">{name}</span>
         <span className="block text-sm leading-snug">{detail}</span>

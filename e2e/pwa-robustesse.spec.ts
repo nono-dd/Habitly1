@@ -61,7 +61,7 @@ test('PWA : un chronomètre hors ligne survit au rechargement sans doubler sa du
   await context.setOffline(true);
   await page.reload();
   await page.getByRole('button',{name:'Démarrer · Session de test',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button',{name:'Pause',exact:true})).toBeVisible();
   await page.clock.setFixedTime(new Date('2026-08-12T10:35:00'));
   await page.reload();
   await expect(page.getByText('Session en cours',{exact:true})).toBeVisible();
