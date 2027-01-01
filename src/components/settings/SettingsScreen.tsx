@@ -13,7 +13,8 @@ import {
 import { useSnapshots } from '../../hooks/useSnapshots.ts';
 import type { Snapshot } from '../../db/types.ts';
 import { useDailyReminder } from '../../hooks/useDailyReminder.ts';
-import { requestReminderPermission } from '../../hooks/useReminders.ts';
+import { requestReminderPermission } from '../../lib/notify.ts';
+import { isDesktop } from '../../lib/desktop.ts';
 import type { Profile } from '../../lib/profile.ts';
 import { plural } from '../../lib/tracking.ts';
 import { useDonePlace, type DonePlace } from '../../hooks/useDonePlace.ts';
@@ -33,6 +34,7 @@ import {
   Switch,
 } from '../ui/kit.tsx';
 import { Spinner } from '../ui/Spinner.tsx';
+import { WindowsSettings } from './WindowsSettings.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 const titleClass = 'text-lg titre text-ink';
@@ -158,6 +160,7 @@ export function SettingsScreen({ profile, parent = 'Aujourd’hui', onBack, onIm
       <div className={`${pageWidth} flex flex-col gap-3 pb-8 pt-5 md:gap-4 md:pt-6 xl:grid xl:grid-cols-2 xl:items-start`}>
         <div className="flex flex-col gap-3 md:gap-4">
         <Preferences />
+        {isDesktop && <WindowsSettings />}
 
         <section className="rounded-card bg-surface p-4 sm:p-5">
           <h2 className={titleClass}>Habitudes faites</h2>
@@ -216,7 +219,7 @@ export function SettingsScreen({ profile, parent = 'Aujourd’hui', onBack, onIm
         <section className="rounded-card bg-surface p-4 sm:p-5">
           <h2 className={titleClass}>Exporter mes données</h2>
           <p className="mt-1 text-sm leading-relaxed text-muted">
-            Télécharge un fichier JSON avec toutes tes habitudes, check-ins, badges, objectifs, défis
+            {isDesktop ? 'Enregistre dans ton dossier Téléchargements' : 'Télécharge'} un fichier JSON avec toutes tes habitudes, check-ins, badges, objectifs, défis
             et ton profil. Utile avant de changer de navigateur ou d'appareil.
           </p>
           <button
@@ -321,12 +324,16 @@ export function SettingsScreen({ profile, parent = 'Aujourd’hui', onBack, onIm
         <section className="rounded-card bg-surface p-4 sm:p-5">
           <h2 className={titleClass}>Stockage local</h2>
           <p className="mt-1 text-sm leading-relaxed text-muted">
+            {isDesktop
+              ? 'Tes données restent sur cet ordinateur, dans Hability. Elles ne suivent pas sur tes autres appareils : exporte régulièrement.'
+              : <>
             {storagePersisted === true &&
               'Stockage protégé : le navigateur ne supprimera pas tes données automatiquement.'}
             {storagePersisted === false &&
               'Le navigateur pourrait purger les données si l’espace vient à manquer. Installer l’app sur l’écran d’accueil renforce la protection — et exporte régulièrement.'}
             {storagePersisted === null &&
               'Statut de protection du stockage indisponible sur ce navigateur. Exporte régulièrement par précaution.'}
+              </>}
           </p>
         </section>
         </div>
@@ -339,7 +346,7 @@ export function SettingsScreen({ profile, parent = 'Aujourd’hui', onBack, onIm
 function Preferences() {
   const [daily, setDaily] = useDailyReminder();
   const [sounds, setSounds] = useSounds();
-  const [blocked, setBlocked] = useState(() => daily.on && typeof Notification !== 'undefined' && Notification.permission === 'denied');
+  const [blocked, setBlocked] = useState(() => !isDesktop && daily.on && typeof Notification !== 'undefined' && Notification.permission === 'denied');
   const on = daily.on && !blocked;
 
   async function toggle(next: boolean) {
@@ -368,7 +375,7 @@ function Preferences() {
               className={`${inputClass} !w-40`}
             />
           </Field>
-          <p className="mt-2 text-sm text-muted">Il s’affiche seulement si Hability est ouverte à cette heure-là.</p>
+          <p className="mt-2 text-sm text-muted">{isDesktop ? 'Il s’affiche même fenêtre fermée, tant que Hability est près de l’horloge.' : 'Il s’affiche seulement si Hability est ouverte à cette heure-là.'}</p>
         </div>
       )}
       {blocked && (

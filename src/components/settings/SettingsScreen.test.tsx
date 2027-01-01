@@ -37,7 +37,7 @@ const ecrire = vi.hoisted(() => ({
 }));
 
 const demander = vi.hoisted(() => vi.fn(async () => false));
-vi.mock('../../hooks/useReminders.ts', () => ({ requestReminderPermission: demander }));
+vi.mock('../../lib/notify.ts', () => ({ requestReminderPermission: demander }));
 vi.mock('../../hooks/useBackup.ts', () => ({
   exportBackup: ecrire.exportBackup,
   importBackup: ecrire.importBackup,

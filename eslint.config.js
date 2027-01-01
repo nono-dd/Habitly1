@@ -23,7 +23,7 @@ import reactRefresh from 'eslint-plugin-react-refresh';
  */
 export default tseslint.config(
   {
-    ignores: ['dist', 'node_modules', 'coverage', 'playwright-report', 'test-results', '.claude'],
+    ignores: ['dist', 'dist-windows', 'src-tauri', 'node_modules', 'coverage', 'playwright-report', 'test-results', '.claude'],
   },
   {
     files: ['**/*.{ts,tsx}'],

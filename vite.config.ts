@@ -26,7 +26,8 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     tailwindcss(),
-    VitePWA({
+    // L'app Windows embarque ses fichiers : un service worker y garderait une ancienne version.
+    ...(mode === 'windows' ? [] : [VitePWA({
       // Pas de prise de contrôle forcée : une version attend la fermeture de
       // TOUS les onglets/fenêtres existants, y compris ceux avec une saisie.
       // Le prochain démarrage utilise le nouveau cache, sans rechargement imposé.
@@ -72,6 +73,6 @@ export default defineConfig(({ mode }) => ({
         // réseau du tout (pas d'API — tout vit dans IndexedDB, cf. CLAUDE.md —
         // et les polices sont désormais servies par l'app elle-même).
       },
-    }),
+    })]),
   ],
 }));

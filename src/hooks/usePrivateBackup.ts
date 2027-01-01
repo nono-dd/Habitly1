@@ -1,3 +1,4 @@
+import { saveJson } from '../lib/saveJson.ts';
 import { db } from '../db/db.ts';
 import { buildPrivateVaultBackup, parsePrivateVaultBackup } from '../lib/privateBackup.ts';
 import { base64ToSalt, checkVerifier, decryptJson, deriveKey, encryptJson } from '../lib/vaultCrypto.ts';
@@ -34,13 +35,7 @@ export async function exportPrivateBackup(): Promise<void> {
       db.privateHabits.toArray(), db.privateHabitLogs.toArray(), db.privateJournalEntries.toArray(),
     ]));
   });
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `notes-${backup.exportedAt.slice(0, 10)}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  await saveJson(`notes-${backup.exportedAt.slice(0, 10)}.json`, backup);
   localStorage.setItem(LAST_KEY, backup.exportedAt);
 }
 

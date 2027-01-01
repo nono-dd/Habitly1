@@ -5,14 +5,15 @@ import { db } from '../db/db.ts';
 import type { HabitLog } from '../db/types.ts';
 import { dueReminders, duePrivateReminders, reminderKey, reminderWindowStart } from '../lib/reminders.ts';
 import { createReminderDelivery } from '../lib/reminderDelivery.ts';
+import { canNotify, showNotification } from '../lib/notify.ts';
 import { useLogsSince } from './useHabitLogs.ts';
 import { useDailyReminder } from './useDailyReminder.ts';
 import { useToday } from './useToday.ts';
 
 /**
  * Déclenchement des rappels par habitude (cf. lib/reminders pour la logique
- * pure). Vérification toutes les 30 s tant que l'app est ouverte — sans
- * backend, aucune notification n'est possible appli fermée, et c'est assumé.
+ * pure). Vérification toutes les 30 s tant que l'app tourne : ouverte dans un
+ * navigateur, ou restée près de l'horloge sous Windows (cf. lib/desktop).
  * Les clés « déjà notifié » sont persistées (localStorage) pour ne pas
  * re-notifier après un rechargement, et purgées des jours passés.
  */
@@ -22,25 +23,6 @@ const delivery = createReminderDelivery(
   () => localStorage.getItem(NOTIFIED_KEY),
   value => localStorage.setItem(NOTIFIED_KEY, value),
 );
-
-/** À appeler depuis un geste utilisateur (activation d'un rappel dans le
- *  formulaire). Renvoie true si les notifications sont permises. */
-export async function requestReminderPermission(): Promise<boolean> {
-  if (typeof Notification === 'undefined') return false;
-  if (Notification.permission === 'granted') return true;
-  if (Notification.permission === 'denied') return false;
-  return (await Notification.requestPermission()) === 'granted';
-}
-
-/** Affiche une notification. Dans une PWA installée (Android notamment),
- *  `new Notification()` lève « Illegal constructor » : quand un service worker
- *  est enregistré (build de prod via vite-plugin-pwa), on passe par lui ;
- *  sinon (dev, desktop sans SW) le constructeur direct reste valable. */
-async function showReminderNotification(title: string, options: NotificationOptions): Promise<void> {
-  const registration = await navigator.serviceWorker?.getRegistration();
-  if (registration) await registration.showNotification(title, options);
-  else new Notification(title, options);
-}
 
 export function useReminders(): void {
   const habits = useLiveQuery(() => db.habits.toArray(), []);
@@ -64,11 +46,11 @@ export function useReminders(): void {
   useEffect(() => {
     if (!daily.on) return;
     function check() {
-      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      if (!canNotify()) return;
       const now = new Date();
       if (format(now, 'HH:mm') < daily.time) return;
       const key = reminderKey('quotidien', now);
-      void delivery.deliver([key], now, () => showReminderNotification('Hability', { body: 'Un moment pour noter ta journée ?', tag: key }));
+      void delivery.deliver([key], now, () => showNotification('Hability', { body: 'Un moment pour noter ta journée ?', tag: key }));
     }
     check();
     const id = setInterval(check, 30_000);
@@ -80,7 +62,7 @@ export function useReminders(): void {
     if (privateHabits.length === 0 && !habits.some((h) => h.reminderTime && !h.archived)) return;
 
     function check() {
-      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      if (!canNotify()) return;
       const now = new Date();
 
       const kept = delivery.known(now);
@@ -97,7 +79,7 @@ export function useReminders(): void {
         const key = reminderKey(habit.id, now);
         // `tag` déduplique côté OS si deux onglets sont ouverts. Seule une
         // demande acceptée est mémorisée, sinon le prochain contrôle réessaie.
-        void delivery.deliver([key], now, () => showReminderNotification(habit.name, {
+        void delivery.deliver([key], now, () => showNotification(habit.name, {
           body: 'C’est l’heure. Touche pour ouvrir l’app.',
           tag: key,
         }));
@@ -108,7 +90,7 @@ export function useReminders(): void {
         (id) => reminderKey(id, now),
       );
       if (duePrivate.length > 0) {
-        void delivery.deliver(duePrivate, now, () => showReminderNotification('Rappel', { tag: duePrivate[0]! }));
+        void delivery.deliver(duePrivate, now, () => showNotification('Rappel', { tag: duePrivate[0]! }));
       }
     }
 

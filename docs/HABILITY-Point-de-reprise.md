@@ -27,6 +27,8 @@ Ajouts du 29 décembre 2026 :
 - **Défis :** l'habitude peut être créée dans la feuille du défi (`lib/habitFromPhrase`).
 - **Couleurs :** une teinte par catégorie (`constants/categoryColors`) ; sans catégorie, l'habitude garde la sienne.
 
+Version Windows (1er janvier 2027, branche `nono/app-windows`) : voir `docs/HABILITY-Windows.md`. 1 079 tests unitaires. Essayé en pilotant le vrai programme ; restent à voir à l'œil : la notification de l'app installée et le clic dessus.
+
 Prévu par les maquettes, pas encore possible sans nouvelles données : méthode « Confirmer un résultat », seuil de régularité en %, objectif sans échéance, raccourci d'ajout choisi par habitude. Le rappel quotidien ne sonne que si l'app est ouverte.
 
 Ce point de reprise n'est pas une certification de publication. Les données utilisateur résident dans le navigateur : exporter séparément les sauvegardes publique et privée depuis Hability si l'on souhaite conserver aussi ces données. L'archive du projet ne les contient pas.

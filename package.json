@@ -7,6 +7,9 @@
     "dev": "vite",
     "demo": "vite --mode demo --port 5180 --strictPort",
     "build": "tsc -b && vite build",
+    "build:windows": "tsc -b && vite build --mode windows --outDir dist-windows --emptyOutDir",
+    "windows": "tauri dev",
+    "windows:installer": "tauri build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -15,6 +18,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "date-fns": "^4.4.0",
     "dexie": "^4.4.4",
     "dexie-react-hooks": "^1.1.7",
@@ -26,6 +30,7 @@
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.62.1",
     "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/react": "^16.3.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

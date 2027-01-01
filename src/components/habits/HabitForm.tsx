@@ -43,7 +43,8 @@ import {
   type Measure,
 } from '../../constants/measures.ts';
 import type { HabitTemplate } from '../../constants/habitTemplates.ts';
-import { requestReminderPermission } from '../../hooks/useReminders.ts';
+import { isDesktop } from '../../lib/desktop.ts';
+import { requestReminderPermission } from '../../lib/notify.ts';
 import { MOMENT_LABELS, type Moment } from '../../lib/moments.ts';
 import { onEnterInField } from '../ui/a11y.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
@@ -792,7 +793,7 @@ export function HabitForm({ habit, template, reminderNotice, endNotice, onSubmit
                 // Dit même replié : on doit le savoir avant de créer l'habitude.
                 note={
                   reminderTime &&
-                  `Il ne s’affiche que si l’app est ouverte à cette heure-là. ${reminderNotice ?? ''}`
+                  `${isDesktop ? 'Il s’affiche même fenêtre fermée, tant que Hability est près de l’horloge.' : 'Il ne s’affiche que si l’app est ouverte à cette heure-là.'} ${reminderNotice ?? ''}`
                 }
                 {...section('reminder')}
               >

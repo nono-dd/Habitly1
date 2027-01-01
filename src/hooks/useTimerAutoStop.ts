@@ -4,6 +4,7 @@ import { db } from '../db/db.ts';
 import type { Habit } from '../db/types.ts';
 import { stopTimer } from './useHabits.ts';
 import { confirmSaved, dismissNotice, showNotice, type Notice } from './useNotice.ts';
+import { desktopNotify, isDesktop } from '../lib/desktop.ts';
 import { sessionStartDay } from '../lib/session.ts';
 import { isTimer, phaseAt, timerLimitMs, type Phase } from '../lib/timer.ts';
 import { timerElapsedMs } from '../lib/tracking.ts';
@@ -82,6 +83,8 @@ export function useTimerAutoStop(): void {
       try {
         await finishTimer(habit.id, () => stopTimer(habit.id));
         failures.current.delete(habit.id);
+        // Fenêtre fermée ou derrière une autre : le son seul ne dit pas ce qui est fini.
+        if (isDesktop && !document.hasFocus()) void desktopNotify(habit.name, 'Séance terminée, le temps est enregistré.').catch(() => {});
         if (failed) {
           dismissNotice(failed.notice);
           confirmSaved(`Temps de « ${habit.name} » enregistré.`);

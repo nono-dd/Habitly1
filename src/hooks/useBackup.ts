@@ -1,5 +1,6 @@
 import { db } from '../db/db.ts';
 import { parseBackup, type BackupFile } from '../lib/backup.ts';
+import { saveJson } from '../lib/saveJson.ts';
 import type { Profile } from '../lib/profile.ts';
 import { BACKUP_TABLES, readAll } from './backupTables.ts';
 import { saveSnapshot, hasBackupData } from './useSnapshots.ts';
@@ -54,13 +55,7 @@ export function getFirstSeenAt(): string {
  *  (fourni par l'appelant, cf. note de tête de fichier). */
 export async function exportBackup(profile: Profile | null): Promise<void> {
   const backup = await readAll(profile);
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `suivi-habitudes-${backup.exportedAt.slice(0, 10)}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  await saveJson(`suivi-habitudes-${backup.exportedAt.slice(0, 10)}.json`, backup);
   localStorage.setItem(LAST_BACKUP_KEY, backup.exportedAt);
 }
 

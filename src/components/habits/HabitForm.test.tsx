@@ -18,7 +18,7 @@ const etat = vi.hoisted(() => ({
   requestReminderPermission: vi.fn(async () => true),
 }));
 vi.mock('../../hooks/useHabits.ts', () => ({ useAllHabits: () => etat.habits }));
-vi.mock('../../hooks/useReminders.ts', () => ({
+vi.mock('../../lib/notify.ts', () => ({
   requestReminderPermission: etat.requestReminderPermission,
 }));
 
