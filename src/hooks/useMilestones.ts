@@ -43,9 +43,10 @@ export async function addMilestone(
 }
 
 export async function toggleMilestone(id: string): Promise<void> {
-  const milestone = await db.milestones.get(id);
-  if (!milestone) return;
-  await db.milestones.update(id, { done: !milestone.done });
+  // Lue et écrite d'un seul geste : deux touches rapides ne se perdent pas.
+  await db.milestones.update(id, (m) => {
+    m.done = !m.done;
+  });
 }
 
 /** Échange `order` avec le voisin adjacent dans le sens demandé. No-op si déjà

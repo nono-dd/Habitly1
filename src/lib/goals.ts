@@ -33,7 +33,33 @@ export function sortGoalsByPriority(goals: Goal[]): Goal[] {
 export function milestoneProgress(milestones: Milestone[]): number {
   if (milestones.length === 0) return 0;
   const done = milestones.filter((m) => m.done).length;
-  return Math.round((done / milestones.length) * 100);
+  return reachedPct(done / milestones.length, done === milestones.length);
+}
+
+/** 100 % veut dire atteint : 99,6 % du chemin ne s'y arrondit pas. */
+const reachedPct = (ratio: number, reached: boolean): number =>
+  reached ? 100 : Math.min(99, Math.max(0, Math.round(ratio * 100)));
+
+type Quantitative = Extract<GoalTracking, { type: 'QUANTITATIVE' }>;
+
+/** La cible est-elle atteinte ou dépassée, dans le sens de l'objectif ? */
+const hasReached = ({ startValue, targetValue }: Quantitative, value: number): boolean =>
+  targetValue >= startValue ? value >= targetValue : value <= targetValue;
+
+/**
+ * Une valeur si loin du chemin qu'elle tient sans doute de la faute de frappe, ou de
+ * l'écart noté à la place du total : « 10 » pour dix kilos perdus, de 110 à 90 kg. Sans
+ * question, elle passerait pour une cible atteinte. Jamais refusée : seulement confirmée.
+ * @param last dernière valeur connue ; absente au premier relevé.
+ */
+export function unlikelyReading({ startValue, targetValue }: Quantitative, last: number | undefined, value: number): boolean {
+  if (value < 0 && startValue >= 0 && targetValue >= 0) return true;
+  // Un total parti de zéro qui fond de moitié : l'ajout du jour, pas le total.
+  if (startValue === 0 && targetValue > 0 && last !== undefined && value < last / 2) return true;
+  // Une fois la longueur du chemin de chaque côté ; 10 % au moins, pour les petits écarts.
+  const margin = Math.max(Math.abs(targetValue - startValue), Math.max(Math.abs(startValue), Math.abs(targetValue)) / 10);
+  if (last !== undefined && Math.abs(value - last) <= margin) return false;
+  return value < Math.min(startValue, targetValue) - margin || value > Math.max(startValue, targetValue) + margin;
 }
 
 /** Relevés du plus ancien au plus récent ; le même jour, dans l'ordre de saisie. */
@@ -95,8 +121,8 @@ export function goalReadings(goal: Goal, { measurements, habit, habitLogs, today
  * objectif "ascendant" (ex. épargne 0→1000) que "descendant" (ex. poids 80→70),
  * car le dénominateur et le numérateur changent de signe ensemble.
  * - Aucune mesure : 0.
- * - `targetValue === startValue` : 100 si au moins une mesure existe (le seuil
- *   est atteint dès qu'on a une valeur), 0 sinon — évite une division par zéro.
+ * - `targetValue === startValue` : 100 si la valeur tient la cible, 0 sinon — évite une
+ *   division par zéro.
  * - "Dernière mesure" = la plus récente par `date`, puis par `createdAt` en cas
  *   d'égalité (plusieurs relevés le même jour) — jamais l'ordre d'insertion brut.
  */
@@ -108,10 +134,8 @@ export function quantitativeProgress(
   const latest = sortMeasurements(measurements)[measurements.length - 1]!;
 
   const { startValue, targetValue } = tracking;
-  if (targetValue === startValue) return 100;
-
-  const ratio = (latest.value - startValue) / (targetValue - startValue);
-  return Math.round(Math.min(1, Math.max(0, ratio)) * 100);
+  const ratio = targetValue === startValue ? 0 : (latest.value - startValue) / (targetValue - startValue);
+  return reachedPct(ratio, hasReached(tracking, latest.value));
 }
 
 /**
@@ -225,8 +249,8 @@ export function goalFacts(goal: Goal, ctx: GoalProgressContext): string | null {
       const { done, expected } = qualitativeCount(goal, ctx.habit, ctx.habitLogs, ctx.today);
       if (!ctx.habit || expected === 0) return null;
       return countsTimes(ctx.habit)
-        ? `${done} fois sur ${expected} prévues`
-        : `${plural(done, 'jour')} sur ${expected} prévus`;
+        ? `${done} fois sur ${expected} ${expected >= 2 ? 'prévues' : 'prévue'}`
+        : `${plural(done, 'jour')} sur ${expected} ${expected >= 2 ? 'prévus' : 'prévu'}`;
     }
   }
 }
@@ -267,7 +291,7 @@ export function goalSummary(goal: Goal, ctx: GoalProgressContext): GoalSummary {
       const latest = sortMeasurements(goalReadings(goal, ctx)).at(-1)?.value;
       const now = latest ?? startValue;
       const target = `${formatNumber(targetValue)} ${unitFor(targetValue, unit)}`;
-      const reached = latest !== undefined && (targetValue >= startValue ? latest >= targetValue : latest <= targetValue);
+      const reached = latest !== undefined && hasReached(tracking, latest);
       return {
         value: formatNumber(now),
         caption: startValue === 0 && targetValue > 0 ? `sur ${target}` : `${unitFor(now, unit)}, cible : ${formatNumber(targetValue)}`,

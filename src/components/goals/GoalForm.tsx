@@ -195,7 +195,7 @@ export function GoalForm({ goal, onSubmit, onCancel }: GoalFormProps) {
       isNumber && targetValue === null && !targetWillFollow
         ? `Indique le nombre que tu vises, ${formatNumber(MAX_QUANTITY_VALUE)} au plus.`
         : // Un objectif déjà enregistré ainsi doit rester modifiable.
-          !goal &&
+          (!saved || saved.startValue !== saved.targetValue) &&
           isNumber &&
           startValue !== null &&
           startValue === targetValue &&
@@ -420,6 +420,11 @@ export function GoalForm({ goal, onSubmit, onCancel }: GoalFormProps) {
                         ))}
                       </div>
                     </div>
+                  )}
+                  {saved && unit.trim() !== '' && unit.trim() !== saved.unit && (
+                    <p role="status" className="-mt-3 text-sm text-ink">
+                      Tes valeurs déjà notées en {unitName(saved.unit)} gardent leur nombre : elles ne sont pas converties.
+                    </p>
                   )}
                   <Field label="Valeur de départ" htmlFor="objectif-depart" error={form.error('objectif-depart')}>
                     <div className="max-w-[260px]">

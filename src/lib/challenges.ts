@@ -22,6 +22,8 @@ export interface ChallengeProgress {
   status: ChallengeStatus;
   /** Jours restants dans le mois (0 hors « ongoing »). */
   daysLeft: number;
+  /** Le mieux qu'on puisse encore faire ce mois-là ; sous `target`, le défi est hors de portée. */
+  best: number;
 }
 
 /** Premier jour du mois « yyyy-MM » (heure locale). */
@@ -70,12 +72,14 @@ export function challengeProgress(
   else if (challenge.month < nowMonth) status = 'failed';
   else status = 'ongoing';
 
+  const room = challengeRoom(habit, logs, challenge.month, today);
   return {
     done,
     target,
     pct: target === 0 ? 0 : Math.min(100, Math.round((done / target) * 100)),
     status,
     daysLeft: status === 'ongoing' ? differenceInCalendarDays(end, ref) + 1 : 0,
+    best: room.done + room.left,
   };
 }
 

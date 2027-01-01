@@ -3,6 +3,7 @@ import type { Habit, HabitLog, Goal, Milestone, Measurement } from '../db/types.
 import {
   milestoneProgress,
   quantitativeProgress,
+  unlikelyReading,
   qualitativeProgress,
   qualitativeWeeklySeries,
   goalProgress,
@@ -337,5 +338,45 @@ describe('goalReadings — quantités d’une habitude', () => {
   it('unité devenue autre : rien ne s’ajoute ; habitude supprimée : les crédits source disparaissent', () => {
     expect(values(goal('pages', 0, 100), lecture('min'), [['2026-06-02', 20]])).toEqual([]);
     expect(values(goal('pages', 0, 100), undefined, [['2026-06-02', 20]])).toEqual([]);
+  });
+});
+
+describe('unlikelyReading : une valeur à faire confirmer', () => {
+  const track = (startValue: number, targetValue: number) => ({ type: 'QUANTITATIVE' as const, unit: 'kg', startValue, targetValue });
+  const poids = track(110, 90);
+
+  it.each([0, 10, 69, 131, 900, -5])('110 → 90 kg : %s ne passe pas sans question', (value) => {
+    expect(unlikelyReading(poids, undefined, value)).toBe(true);
+    expect(unlikelyReading(poids, 108, value)).toBe(true);
+  });
+  it.each([112, 109.5, 100, 90, 84, 72])('110 → 90 kg : %s est crédible', (value) => {
+    expect(unlikelyReading(poids, 108, value)).toBe(false);
+  });
+  it('un petit écart laisse une marge : 110 → 109 kg accepte 107', () => {
+    expect(unlikelyReading(track(110, 109), 110, 107)).toBe(false);
+  });
+  it('un total parti de zéro : noter l’ajout du jour au lieu du total se voit', () => {
+    expect(unlikelyReading(track(0, 1000), 500, 50)).toBe(true);
+    expect(unlikelyReading(track(0, 1000), 500, 550)).toBe(false);
+    expect(unlikelyReading(track(0, 1000), undefined, 50)).toBe(false);
+  });
+  it('une dette peut finir à zéro, un solde négatif remonter', () => {
+    expect(unlikelyReading(track(5000, 0), 200, 0)).toBe(false);
+    expect(unlikelyReading(track(-500, 1000), undefined, -400)).toBe(false);
+  });
+  it('un dépassement déjà confirmé ne repose pas la question chaque jour', () => {
+    expect(unlikelyReading(track(0, 100), 250, 260)).toBe(false);
+  });
+});
+
+describe('100 % veut dire atteint', () => {
+  it('99,6 % du chemin ne s’arrondit pas à 100', () => {
+    const up = { type: 'QUANTITATIVE' as const, unit: '€', startValue: 0, targetValue: 1000 };
+    expect(quantitativeProgress(up, [mkMeasurement('2026-06-10', 996)])).toBe(99);
+    expect(quantitativeProgress(up, [mkMeasurement('2026-06-10', 1000)])).toBe(100);
+  });
+  it('299 étapes sur 300 non plus', () => {
+    const steps = Array.from({ length: 300 }, (_, i) => mkMilestone({ id: String(i), done: i > 0 }));
+    expect(milestoneProgress(steps)).toBe(99);
   });
 });

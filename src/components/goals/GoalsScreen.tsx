@@ -155,7 +155,7 @@ export function GoalsScreen({ onOpenGoal, onCreate }: GoalsScreenProps) {
         <ChallengeSection challenges={challenges} habits={habits} logsByHabit={logsByHabit} />
       </div>
       )}
-      {challengeOpen && <ChallengeForm logsByHabit={logsByHabit} onClose={() => setChallengeOpen(false)} />}
+      {challengeOpen && <ChallengeForm challenges={challenges ?? []} logsByHabit={logsByHabit} onClose={() => setChallengeOpen(false)} />}
     </div>
   );
 }

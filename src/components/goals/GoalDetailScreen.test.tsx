@@ -165,7 +165,27 @@ describe('GoalDetailScreen — relevé QUANTITATIVE (objectif « Perdre du poids
     expect(screen.queryByRole('alert')).toBeNull();
 
     await cliquer('Enregistrer');
+    await cliquer('Garder -5 kg'); // improbable pour 80 → 70 kg : demandé, jamais interdit
     expect(ecrire.addMeasurement).toHaveBeenCalledWith('g2', expect.any(Date), -5, undefined);
+  });
+
+  it('0 ou 10 kg vers 70 kg : rien ne s’enregistre sans confirmation, et l’on peut corriger', async () => {
+    afficherQuantitatif();
+    await saisir();
+    const champ = () => screen.getByLabelText(/^Valeur/) as HTMLInputElement;
+    for (const faute of ['0', '10']) {
+      setInput(champ(), faute);
+      await cliquer('Enregistrer');
+      expect(screen.getByRole('alertdialog').textContent).toContain(`${faute} kg, c’est bien ça ?`);
+      await cliquer('Corriger');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(champ().value).toBe(faute);
+    }
+    expect(ecrire.addMeasurement).not.toHaveBeenCalled();
+    setInput(champ(), '78');
+    await cliquer('Enregistrer');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(ecrire.addMeasurement).toHaveBeenCalledExactlyOnceWith('g2', expect.any(Date), 78, undefined);
   });
 
   it('accepte une valeur dans les bornes et l’envoie', async () => {
@@ -201,6 +221,7 @@ describe('GoalDetailScreen — relevés à corriger', () => {
     expect(document.activeElement).toBe(champ);
     setInput(champ, '0');
     await cliquer('Enregistrer');
+    await cliquer('Garder 0 kg');
     expect(ecrire.addMeasurement).toHaveBeenCalledWith('g2', expect.any(Date), 0, undefined);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('Valeur notée.')).toBeTruthy();
@@ -221,6 +242,17 @@ describe('GoalDetailScreen — relevés à corriger', () => {
     setInput(screen.getByLabelText('Jour'), '2026-08-11');
     await cliquer('Enregistrer');
     expect(ecrire.updateMeasurement).toHaveBeenCalledWith('m2', { date: '2026-08-11', value: 78.5, note: 'oups' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('une correction improbable se confirme aussi', async () => {
+    afficherReleves(releve('m1', '2026-08-01', 78));
+    await cliquer('Corriger : 78 kg, 1 août 2026');
+    setInput(within(screen.getByRole('dialog')).getByLabelText(/^Valeur/), '7,8');
+    await cliquer('Enregistrer');
+    expect(ecrire.updateMeasurement).not.toHaveBeenCalled();
+    await cliquer('Garder 7,8 kg');
+    expect(ecrire.updateMeasurement).toHaveBeenCalledWith('m1', { date: '2026-08-01', value: 7.8, note: '' });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -277,6 +309,21 @@ describe('GoalDetailScreen — terminer, abandonner, rouvrir', () => {
     expect(screen.getByText('Du 1er janvier 2026 au 23 juillet 2026')).toBeTruthy();
     await cliquer('Rouvrir l’objectif');
     expect(ecrire.setGoalStatus).toHaveBeenLastCalledWith('g2', 'active');
+  });
+});
+
+describe('GoalDetailScreen — objectif clôturé', () => {
+  it('son résultat ne bouge plus : il faut d’abord le rouvrir', async () => {
+    etat.measurements = [{ id: 'm', goalId: 'g2', date: '2026-08-10', createdAt: '2026-08-10T08:00:00.000Z', value: 75 }];
+    render(<GoalDetailScreen goal={{ ...goalQuantitative, status: 'completed', targetDate: '2026-07-23', closedOn: '2026-08-11' }} onBack={vi.fn()} onEdit={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Noter une valeur' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Corriger/ })).toBeNull();
+    await cliquer('Options de l’objectif');
+    expect(screen.queryByRole('button', { name: 'Modifier' })).toBeNull();
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    await cliquer('Faire le point');
+    expect(screen.queryByText(/-\d+ jour|−\d+ jour/)).toBeNull();
+    expect(screen.queryByLabelText('Changer l’échéance')).toBeNull();
   });
 });
 

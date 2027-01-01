@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon } from '../ui/Icon.tsx';
 import './goalReached.css';
 
@@ -35,13 +35,14 @@ const SPARKS = [
 ] as const;
 
 /**
- * « Cible atteinte », une seule fois par objectif : à l'enregistrement qui l'atteint, ou à
+ * « Cible atteinte », une seule fois par objectif ou défi : à l'enregistrement qui l'atteint, ou à
  * la première ouverture si une habitude l'a menée là. Repasser sous la cible la réarme.
  * Rien n'est bloqué, et le même message est écrit sous la carte : les lecteurs d'écran
  * l'ignorent.
  */
-export function GoalReached({ goalId, reached }: { goalId: string; reached: boolean }) {
+export function GoalReached({ goalId, reached, label = 'Cible atteinte' }: { goalId: string; reached: boolean; label?: string }) {
   const [playing, setPlaying] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const ids = seen();
     if (!reached) {
@@ -55,20 +56,27 @@ export function GoalReached({ goalId, reached }: { goalId: string; reached: bool
   }, [goalId, reached]);
   useEffect(() => {
     if (!playing) return;
+    // La carte peut être plus haut que le champ qu'on vient de remplir : sans cela, la fête
+    // se jouerait hors de l'écran, et une seule fois.
+    const { top = 0, bottom = 0 } = box.current?.getBoundingClientRect() ?? {};
+    if (top < 80 || bottom > window.innerHeight - 80) {
+      const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      box.current?.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+    }
     const id = window.setTimeout(() => setPlaying(false), DURATION_MS);
     return () => window.clearTimeout(id);
   }, [playing]);
 
   if (!playing) return null;
   return (
-    <span className="atteint" aria-hidden="true">
+    <span ref={box} className="atteint" aria-hidden="true">
       {SPARKS.map(([x, y, turn, color]) => (
         <i key={`${x}${y}`} className={color} style={{ '--x': `${x}px`, '--y': `${y}px`, '--r': `${turn}deg` } as CSSProperties} />
       ))}
       <span className="vert">
         <span className="mot titre">
           <Icon name="check" size={34} stroke={3.4} />
-          Cible atteinte
+          {label}
         </span>
       </span>
     </span>

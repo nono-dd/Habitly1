@@ -97,7 +97,12 @@ test('objectif : relevé corrigé, supprimé, annulé ; terminé puis repris', a
   await expect(valeur).toBeFocused();
   await valeur.fill('0');
   await valeur.press('Enter');
-  await expect(page.getByText('Cible atteinte', { exact: true }).first()).toBeVisible(); // la faute de frappe
+  // La faute de frappe n'est pas prise pour une réussite ; confirmée, elle reste corrigeable.
+  const question = page.getByRole('alertdialog');
+  await expect(question).toContainText('0 kg, c’est bien ça ?');
+  await expect(page.getByText('Cible atteinte', { exact: true })).toHaveCount(0);
+  await question.getByRole('button', { name: 'Garder 0 kg' }).click();
+  await expect(page.getByText('Cible atteinte', { exact: true }).first()).toBeVisible();
 
   await cliquer(page, 'Corriger : 0 kg, 12 août 2026');
   await feuille.getByLabel('Valeur', { exact: true }).fill('78');

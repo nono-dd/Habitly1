@@ -168,9 +168,16 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
           )}
 
           {tracking.type === 'QUANTITATIVE' && (
-            <MeasurementSection fed={habitId !== undefined} goalId={goal.id} unit={tracking.unit} measurements={measurements ?? []} />
+            <MeasurementSection
+              fed={habitId !== undefined}
+              closed={!active}
+              goalId={goal.id}
+              tracking={tracking}
+              last={sortMeasurements(readings).at(-1)?.value}
+              measurements={measurements ?? []}
+            />
           )}
-          {tracking.type === 'MILESTONES' && <MilestonesSection goalId={goal.id} milestones={milestones ?? []} />}
+          {tracking.type === 'MILESTONES' && <MilestonesSection closed={!active} goalId={goal.id} milestones={milestones ?? []} />}
 
           {habitId && (
             <section>
@@ -259,9 +266,10 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
       {panel === 'menu' && (
         <Sheet labelledBy="options-titre" onClose={() => setPanel(null)} look="menu">
           <h2 id="options-titre" className="sr-only">Options de l’objectif</h2>
-          <MenuItem icon="pen" label="Modifier" onClick={() => { setPanel(null); onEdit(goal); }} />
+          {/* Clôturé, sa cible et ses dates expliquent son résultat : rouvrir d'abord. */}
+          {active && <MenuItem icon="pen" label="Modifier" onClick={() => { setPanel(null); onEdit(goal); }} />}
           {active && <MenuItem icon="flag" label="Clôturer" onClick={() => setPanel('close')} />}
-          <div className="mx-3 my-1.5 border-t border-line" />
+          {active && <div className="mx-3 my-1.5 border-t border-line" />}
           <MenuItem icon="trash" label="Supprimer" danger onClick={() => setPanel('delete')} />
         </Sheet>
       )}
@@ -299,7 +307,9 @@ export function GoalDetailScreen({ goal: goalProp, parent = 'Objectifs', onBack,
           currentTargetDate={goal.targetDate}
           state={facts ?? (tracking.type === 'QUALITATIVE' ? 'Progression non disponible' : `${summary.value} ${summary.caption}`)}
           remaining={
-            remaining < 0 && active
+            !active
+              ? null
+              : remaining < 0
               ? `en retard de ${plural(-remaining, 'jour')}`
               : `${plural(remaining, 'jour')} ${remaining < 2 ? 'restant' : 'restants'}`
           }
@@ -430,7 +440,7 @@ function QualitativeChart({
   );
 }
 
-function MilestonesSection({ goalId, milestones }: { goalId: string; milestones: Milestone[] }) {
+function MilestonesSection({ goalId, milestones, closed }: { goalId: string; milestones: Milestone[]; closed: boolean }) {
   const [title, setTitle] = useState('');
   const [adding, setAdding] = useState(false);
   const [sorting, setSorting] = useState(false);
@@ -449,7 +459,7 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
     <section>
       <div className="mb-1 flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-ink">Étapes</h2>
-        {milestones.length > 0 && (
+        {milestones.length > 0 && !closed && (
           <button type="button" className={linkButton} aria-pressed={sorting} onClick={() => setSorting(!sorting)}>
             {sorting ? 'Terminé' : 'Ranger les étapes'}
           </button>
@@ -461,10 +471,10 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
           {milestones.map((m, i) => (
             <li key={m.id} className={`tl ${m.done ? 'fini' : ''}`}>
               <label className="case">
-                <input type="checkbox" aria-label={m.title} checked={m.done} onChange={() => void toggleMilestone(m.id)} />
+                <input type="checkbox" aria-label={m.title} checked={m.done} disabled={closed} onChange={() => void toggleMilestone(m.id)} />
               </label>
               <span className="tn min-w-0 flex-1 py-3.5">{m.title}</span>
-              {sorting && (
+              {sorting && !closed && (
                 <span className="-mr-2 flex shrink-0">
                   <IconButton icon="chevronUp" label={`Monter : ${m.title}`} disabled={i === 0} className={rowButton} onClick={() => void reorderMilestone(m.id, 'up')} />
                   <IconButton icon="chevronDown" label={`Descendre : ${m.title}`} disabled={i === milestones.length - 1} className={rowButton} onClick={() => void reorderMilestone(m.id, 'down')} />
@@ -474,7 +484,7 @@ function MilestonesSection({ goalId, milestones }: { goalId: string; milestones:
             </li>
           ))}
         </ul>
-        {adding ? (
+        {closed ? null : adding ? (
           <form
             noValidate
             className="grid gap-4 p-4"

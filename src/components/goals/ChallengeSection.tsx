@@ -33,6 +33,7 @@ import {
   linkButton,
 } from '../ui/kit.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { GoalReached } from './GoalReached.tsx';
 
 /** Défis mensuels (« 20 jours de méditation en novembre ») — section de l'écran
  *  Objectifs. Création via un bottom sheet minimal (`ChallengeForm`, ouvert depuis le haut
@@ -115,14 +116,16 @@ function ChallengeCard({
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const habitName = habit?.name ?? 'Habitude supprimée';
+  const current = challenge.month === currentMonth(useToday());
 
   return (
-    <div className="rounded-card bg-surface p-4">
+    <div className="relative rounded-card bg-surface p-4">
+      {current && <GoalReached goalId={challenge.id} reached={progress.status === 'success'} label="Défi réussi" />}
       <div className="flex items-start gap-3">
         {habit && <HabitTile habit={habit} />}
         <div className="min-w-0 flex-1">
           <h3 className="text-base font-bold leading-snug text-ink">
-            {plural(challenge.targetDays, 'jour')} de {habitName}
+            {habitName} : {plural(challenge.targetDays, 'jour')}
           </h3>
           <div className="mt-0.5 text-sm text-muted first-letter:uppercase">
             {monthLabel(challenge.month)}
@@ -152,10 +155,16 @@ function ChallengeCard({
         </span>
       </div>
 
+      {habit && progress.status === 'ongoing' && progress.best < progress.target && (
+        <p className="mt-2 text-sm text-ink">
+          Au mieux {plural(progress.best, 'jour')} ce mois-ci. Un jour oublié ? Coche-le dans le calendrier de l’habitude.
+        </p>
+      )}
+
       {confirmDelete && (
         <ConfirmDialog
           title="Supprimer ce défi ?"
-          message={`« ${plural(challenge.targetDays, 'jour')} de ${habitName} » (${monthLabel(challenge.month)}) sera définitivement supprimé. Tes check-ins, eux, ne sont pas touchés.`}
+          message={`« ${habitName} : ${plural(challenge.targetDays, 'jour')} » (${monthLabel(challenge.month)}) sera définitivement supprimé. Tes check-ins, eux, ne sont pas touchés.`}
           confirmLabel="Supprimer"
           destructive
           onConfirm={() => {
@@ -170,9 +179,11 @@ function ChallengeCard({
 }
 
 export function ChallengeForm({
+  challenges,
   logsByHabit,
   onClose,
 }: {
+  challenges: Challenge[];
   logsByHabit: Map<string, HabitLog[]>;
   onClose: () => void;
 }) {
@@ -205,6 +216,8 @@ export function ChallengeForm({
   // Un mois passé se refuse déjà pour lui-même : pas de second reproche sur les jours.
   const room = monthOk && month >= thisMonth ? challengeRoom(habit, (habit && logsByHabit.get(habit.id)) ?? [], month, today) : null;
   const done = room?.done ?? 0;
+  // Un défi réussi laisse la place à un plus grand ; en cours, le second ferait doublon.
+  const taken = !!habit && challenges.some((c) => c.habitId === habit.id && c.month === month && done < c.targetDays);
   const most = room ? done + room.left : 31;
   const targetDays = typedDays ?? String(Math.min(Math.max(20, done + 1), most));
   const target = parseQuantity(targetDays);
@@ -218,7 +231,9 @@ export function ChallengeForm({
         : !!fresh.unsupported && `L’app ne sait pas suivre « ${fresh.unsupported} ». Indique des jours, ou un nombre de jours par semaine.`),
     'defi-mois': !monthOk
       ? 'Choisis un mois.'
-      : month < thisMonth && 'Ce mois est passé : choisis le mois en cours ou un mois à venir.',
+      : month < thisMonth
+        ? 'Ce mois est passé : choisis le mois en cours ou un mois à venir.'
+        : taken && 'Cette habitude a déjà un défi ce mois-là : choisis un autre mois.',
     'defi-jours':
       target === null || !Number.isInteger(target)
         ? 'Indique un nombre de jours, sans virgule.'
@@ -240,7 +255,7 @@ export function ChallengeForm({
     }
     await createChallenge({ habitId: id, month, targetDays: target! });
     const name = fresh ? fresh.draft.name : habit!.name;
-    confirmSaved(`${fresh ? `« ${name} » est ajoutée. ` : ''}Défi lancé : ${plural(target!, 'jour')} de ${name}.`);
+    confirmSaved(`${fresh ? `« ${name} » est ajoutée. ` : ''}Défi lancé : ${name}, ${plural(target!, 'jour')}.`);
     onClose();
   }
 

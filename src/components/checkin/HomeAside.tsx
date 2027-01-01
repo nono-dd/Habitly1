@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { Habit, HabitLog } from '../../db/types.ts';
 import { useAllChallenges } from '../../hooks/useChallenges.ts';
 import { challengeProgress, sortChallenges } from '../../lib/challenges.ts';
+import { plural } from '../../lib/tracking.ts';
 import { ProgressBar } from '../ui/kit.tsx';
 import type { WeekStripDay } from './homeTypes.ts';
 
@@ -71,7 +72,7 @@ export function OngoingChallenges({
             <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
               <span className="min-w-0 truncate font-semibold text-ink">{habit.name}</span>
               <span className="shrink-0 text-muted">
-                {progress.done} / {progress.target} jours
+                {progress.done} / {plural(progress.target, 'jour')}
               </span>
             </div>
             <ProgressBar pct={progress.pct} />

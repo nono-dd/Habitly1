@@ -59,6 +59,12 @@ describe('challengeProgress', () => {
     expect(challengeProgress(challenge(), habit, [], today).daysLeft).toBe(16);
   });
 
+  it('dit combien de jours restent possibles : un jour manqué met 30 jours hors de portée', () => {
+    expect(challengeProgress(challenge(), habit, juneLogs([1, 2]), today).best).toBe(18); // 2 faits + du 15 au 30
+    expect(challengeProgress(challenge(), habit, juneLogs([1, 2, 15]), today).best).toBe(18);
+    expect(challengeProgress(challenge({ month: '2026-05' }), habit, [log('2026-05-02')], today).best).toBe(1);
+  });
+
   it('habitude supprimée : 0 fait, sans lever', () => {
     expect(challengeProgress(challenge(), undefined, [], today).done).toBe(0);
   });

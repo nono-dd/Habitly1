@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import type { Measurement } from '../../db/types.ts';
+import type { Goal, Measurement } from '../../db/types.ts';
 import {
   addMeasurement,
   deleteMeasurement,
@@ -13,10 +13,11 @@ import { confirmSaved, useUndoDelete } from '../../hooks/useNotice.ts';
 import { useToday } from '../../hooks/useToday.ts';
 import { leave, useUnsavedGuard } from '../../hooks/useUnsavedGuard.ts';
 import { dayKey, longDay } from '../../lib/frequency.ts';
-import { sortMeasurements } from '../../lib/goals.ts';
+import { sortMeasurements, unlikelyReading } from '../../lib/goals.ts';
 import { formatNumber, plural, unitFor } from '../../lib/tracking.ts';
 import { MAX_QUANTITY_VALUE, parseSignedNumber } from '../../lib/validation.ts';
 import { NumberInput } from '../ui/NumberInput.tsx';
+import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import {
@@ -38,21 +39,60 @@ const valueProblem = (raw: string) =>
     : parseSignedNumber(raw) === null &&
       `Indique un nombre entre −${formatNumber(MAX_QUANTITY_VALUE)} et ${formatNumber(MAX_QUANTITY_VALUE)}.`;
 
+type Quantitative = Extract<Goal['tracking'], { type: 'QUANTITATIVE' }>;
+
+const withUnit = (n: number, unit: string) => `${formatNumber(n)} ${unitFor(n, unit)}`;
+
+/** Une valeur improbable se confirme : sans cela, « 10 » vers 90 kg fêterait une réussite. */
+function UnlikelyDialog({
+  tracking,
+  value,
+  last,
+  onKeep,
+  onFix,
+}: {
+  tracking: Quantitative;
+  value: number;
+  last: number | undefined;
+  onKeep: () => Promise<void>;
+  onFix: () => void;
+}) {
+  const { unit, startValue, targetValue } = tracking;
+  return (
+    <ConfirmDialog
+      title={`${withUnit(value, unit)}, c’est bien ça ?`}
+      message={`${last === undefined ? `Tu pars de ${withUnit(startValue, unit)}` : `Ta dernière valeur est ${withUnit(last, unit)}`} et tu vises ${withUnit(targetValue, unit)}. Note ton total du jour, pas ce que tu as gagné ou perdu.`}
+      confirmLabel={`Garder ${withUnit(value, unit)}`}
+      cancelLabel="Corriger"
+      onConfirm={onKeep}
+      onCancel={onFix}
+    />
+  );
+}
+
 /** Relevés d'un objectif chiffré : en ajouter un, corriger ou supprimer les autres. */
 export function MeasurementSection({
   goalId,
-  unit,
+  tracking,
   measurements,
+  last,
   fed = false,
+  closed = false,
 }: {
   goalId: string;
-  unit: string;
+  tracking: Quantitative;
   measurements: Measurement[];
+  /** Dernière valeur connue, apports de l'habitude compris. */
+  last: number | undefined;
+  /** Clôturé : son résultat ne bouge plus, il faut d'abord le rouvrir. */
+  closed?: boolean;
   /** Une habitude ajoute déjà ses quantités : le relevé ne sert qu'à recaler le total. */
   fed?: boolean;
 }) {
+  const { unit } = tracking;
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
+  const [asking, setAsking] = useState(false);
   const [adding, setAdding] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [editing, setEditing] = useState<Measurement | null>(null);
@@ -69,11 +109,16 @@ export function MeasurementSection({
   const shown = showAll ? recent : recent.slice(0, SHOWN);
 
   async function handleAdd() {
+    if (unlikelyReading(tracking, last, parseSignedNumber(value)!)) setAsking(true);
+    else await add();
+  }
+  async function add() {
     await addMeasurement(goalId, new Date(), parseSignedNumber(value)!, note.trim() || undefined);
     stop();
     confirmSaved('Valeur notée.');
   }
   function stop() {
+    setAsking(false);
     setAdding(false);
     setValue('');
     setNote('');
@@ -82,7 +127,7 @@ export function MeasurementSection({
 
   return (
     <section>
-      {adding ? (
+      {closed ? null : adding ? (
         <form
           noValidate
           className="flex flex-col gap-5"
@@ -96,7 +141,7 @@ export function MeasurementSection({
             hint={
               fed
                 ? 'Ce total vaut pour toute la journée : l’habitude s’y ajoute à partir de demain.'
-                : `Datée d’aujourd’hui, ${format(today, 'EEEE d MMMM', { locale: fr })}`
+                : `Ton total aujourd’hui, pas la différence. ${last === undefined ? `Départ : ${withUnit(tracking.startValue, unit)}` : `Dernière valeur : ${withUnit(last, unit)}`}.`
             }
             htmlFor="nouveau-releve"
             error={form.error('nouveau-releve')}
@@ -125,7 +170,7 @@ export function MeasurementSection({
           <h2 className="mb-2.5 mt-7 text-base font-semibold text-ink">Valeurs notées</h2>
           <ul className="overflow-hidden rounded-[20px] bg-surface">
             {shown.map((m, i) => {
-              const amount = `${formatNumber(m.value)} ${unitFor(m.value, unit)}`;
+              const amount = withUnit(m.value, unit);
               const day = format(parseISO(m.date), 'd MMMM yyyy', { locale: fr });
               return (
                 <li key={m.id} className={`flex items-center gap-3 px-4 py-1.5 ${i > 0 ? 'border-t border-line' : ''}`}>
@@ -136,9 +181,11 @@ export function MeasurementSection({
                     </span>
                     {m.note && <p className="break-words text-sm text-muted">{m.note}</p>}
                   </div>
-                  <button type="button" className={`${linkButton} shrink-0`} aria-label={`Corriger : ${amount}, ${day}`} onClick={() => setEditing(m)}>
-                    Corriger
-                  </button>
+                  {!closed && (
+                    <button type="button" className={`${linkButton} shrink-0`} aria-label={`Corriger : ${amount}, ${day}`} onClick={() => setEditing(m)}>
+                      Corriger
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -151,19 +198,22 @@ export function MeasurementSection({
         </>
       )}
 
-      {editing && <MeasurementSheet measurement={editing} unit={unit} onRemove={() => void remove(editing.id)} onClose={() => setEditing(null)} />}
+      {asking && (
+        <UnlikelyDialog tracking={tracking} value={parseSignedNumber(value)!} last={last} onKeep={add} onFix={() => setAsking(false)} />
+      )}
+      {editing && <MeasurementSheet measurement={editing} tracking={tracking} onRemove={() => void remove(editing.id)} onClose={() => setEditing(null)} />}
     </section>
   );
 }
 
 function MeasurementSheet({
   measurement,
-  unit,
+  tracking,
   onRemove,
   onClose,
 }: {
   measurement: Measurement;
-  unit: string;
+  tracking: Quantitative;
   onRemove: () => void;
   onClose: () => void;
 }) {
@@ -172,6 +222,7 @@ function MeasurementSheet({
   const [value, setValue] = useState(initial);
   const [date, setDate] = useState(measurement.date);
   const [note, setNote] = useState(measurement.note ?? '');
+  const [asking, setAsking] = useState(false);
 
   // Un relevé futur resterait le « dernier » quoi qu'on relève ensuite.
   const dateOk = date !== '' && (date <= today || date === measurement.date);
@@ -185,6 +236,12 @@ function MeasurementSheet({
   );
 
   async function handleSave() {
+    const next = parseSignedNumber(value)!;
+    // Déjà enregistrée telle quelle : changer sa note ou son jour ne la remet pas en cause.
+    if (next !== measurement.value && unlikelyReading(tracking, undefined, next)) setAsking(true);
+    else await save();
+  }
+  async function save() {
     await updateMeasurement(measurement.id, { date, value: parseSignedNumber(value)!, note: note.trim() });
     confirmSaved('Valeur corrigée.');
     onClose();
@@ -193,6 +250,7 @@ function MeasurementSheet({
   const close = () => leave(onClose);
 
   return (
+    <>
     <Sheet labelledBy="releve-titre" onClose={close}>
       <form
         noValidate
@@ -212,7 +270,7 @@ function MeasurementSheet({
               onFocus={(e) => e.currentTarget.select()}
               value={value}
               onChange={setValue}
-              unit={unit}
+              unit={tracking.unit}
             />
           </Field>
           <Field label="Jour" htmlFor="releve-jour" error={form.error('releve-jour')}>
@@ -250,5 +308,9 @@ function MeasurementSheet({
         </div>
       </form>
     </Sheet>
+    {asking && (
+      <UnlikelyDialog tracking={tracking} value={parseSignedNumber(value)!} last={undefined} onKeep={save} onFix={() => setAsking(false)} />
+    )}
+    </>
   );
 }

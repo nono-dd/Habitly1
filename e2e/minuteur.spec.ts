@@ -74,5 +74,5 @@ test('créer un défi et son habitude sans quitter Objectifs', async ({ page }) 
   await page.getByLabel('Nouvelle habitude').fill('Méditer 10 min');
   await page.getByRole('button', { name: 'Lancer le défi' }).click();
   await expect(page.getByRole('heading', { name: 'Objectifs', level: 1 })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '20 jours de Méditer' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Méditer : 20 jours' })).toBeVisible();
 });

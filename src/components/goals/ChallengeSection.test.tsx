@@ -43,7 +43,7 @@ function ChallengeSection({ logsByHabit }: { logsByHabit: Map<string, HabitLog[]
     <>
       <button onClick={() => setOpen(true)}>Créer un défi</button>
       <Section challenges={etat.challenges as Challenge[]} habits={[habit()]} logsByHabit={logsByHabit} />
-      {open && <ChallengeForm logsByHabit={logsByHabit} onClose={() => setOpen(false)} />}
+      {open && <ChallengeForm challenges={etat.challenges as Challenge[]} logsByHabit={logsByHabit} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -103,7 +103,52 @@ describe('ChallengeSection — progression affichée', () => {
   });
 });
 
+describe('ChallengeSection — cible hors de portée et réussite', () => {
+  const defi = (targetDays: number, month = '2026-08') => ({ id: `c${targetDays}${month}`, habitId: 'h1', month, targetDays, createdAt: '2026-08-01T00:00:00.000Z' });
+  const jours = (n: number) => new Map([['h1', Array.from({ length: n }, (_, i) => log(`2026-08-0${i + 1}`))]]);
+  const fete = () => document.querySelector('.atteint') !== null;
+  beforeEach(() => localStorage.clear());
+
+  it('prévient quand il ne reste plus assez de jours, et seulement alors', () => {
+    etat.challenges = [defi(25)];
+    render(<ChallengeSection logsByHabit={jours(3)} />); // 3 + du 12 au 31 = 23
+    expect(screen.getByText(/^Au mieux 23 jours/)).toBeTruthy();
+    cleanup();
+    etat.challenges = [defi(23)];
+    render(<ChallengeSection logsByHabit={jours(3)} />);
+    expect(screen.queryByText(/^Au mieux/)).toBeNull();
+  });
+
+  it('se fête une fois, pas pour un vieux défi', () => {
+    etat.challenges = [defi(3)];
+    render(<ChallengeSection logsByHabit={jours(3)} />);
+    expect(screen.getByText('Réussi')).toBeTruthy();
+    expect(fete()).toBe(true);
+    cleanup();
+    render(<ChallengeSection logsByHabit={jours(3)} />);
+    expect(fete()).toBe(false);
+    cleanup();
+    etat.challenges = [defi(1, '2026-07')];
+    render(<ChallengeSection logsByHabit={new Map([['h1', [log('2026-07-02')]]])} />);
+    expect(screen.getByText('Réussi')).toBeTruthy();
+    expect(fete()).toBe(false);
+  });
+});
+
 describe('ChallengeSection — création', () => {
+  it('refuse un second défi en cours sur la même habitude et le même mois', async () => {
+    etat.challenges = [{ id: 'c1', habitId: 'h1', month: '2026-08', targetDays: 20, createdAt: '2026-08-01T00:00:00.000Z' }];
+    render(<ChallengeSection logsByHabit={new Map()} />);
+    await cliquer('Créer un défi');
+    await cliquer('Méditation');
+    await cliquer('Lancer le défi');
+    expect(screen.getByRole('alert').textContent).toMatch(/déjà un défi/);
+    expect(ecrire.createChallenge).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Mois'), { target: { value: '2026-09' } });
+    await cliquer('Lancer le défi');
+    expect(ecrire.createChallenge).toHaveBeenCalledTimes(1);
+  });
+
   it('sans habitude choisie, dit ce qui manque et y mène ; complété, lance et le confirme', async () => {
     etat.challenges = [];
     render(<><ChallengeSection logsByHabit={new Map()} /><NoticeBar /></>);
@@ -118,7 +163,7 @@ describe('ChallengeSection — création', () => {
     expect(screen.queryByRole('alert')).toBeNull(); // corrigé : le message s'en va seul
     await cliquer('Lancer le défi');
     expect(ecrire.createChallenge).toHaveBeenCalledExactlyOnceWith({ habitId: 'h1', month: '2026-08', targetDays: 20 });
-    expect(screen.getByText('Défi lancé : 20 jours de Méditation.')).toBeTruthy();
+    expect(screen.getByText('Défi lancé : Méditation, 20 jours.')).toBeTruthy();
   });
 
   it.each([
@@ -229,7 +274,7 @@ describe('créer l’habitude depuis le défi', () => {
       expect.objectContaining({ name: 'Lire', tracking: { type: 'QUANTITY', unit: 'pages', target: 20, inputMode: 'manual' } }),
     );
     expect(ecrire.createChallenge).toHaveBeenCalledExactlyOnceWith({ habitId: 'h-neuve', month: '2026-08', targetDays: 20 });
-    expect(screen.getByText('« Lire » est ajoutée. Défi lancé : 20 jours de Lire.')).toBeTruthy();
+    expect(screen.getByText('« Lire » est ajoutée. Défi lancé : Lire, 20 jours.')).toBeTruthy();
   });
 
   it('défi refusé par l’appareil : réessayer ne crée pas l’habitude deux fois', async () => {

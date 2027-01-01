@@ -17,7 +17,8 @@ interface GoalReviewSheetProps {
   currentTargetDate: string;
   /** Où en est l'objectif : faire le point sans ces chiffres obligerait à s'en souvenir. */
   state: string;
-  remaining: string;
+  /** `null` : objectif clôturé, son échéance ne se change plus. */
+  remaining: string | null;
   lastReview: GoalReview | undefined;
   onClose: () => void;
 }
@@ -71,7 +72,7 @@ export function GoalReviewSheet({
       <div className="mb-4 rounded-card bg-surface px-4 py-3 text-base text-muted">
         <p className="font-semibold text-ink">{state}</p>
         <p>
-          Échéance : {longDate(currentTargetDate)}, {remaining}
+          Échéance : {longDate(currentTargetDate)}{remaining && `, ${remaining}`}
         </p>
         {lastReview && (
           <p className="mt-2 border-t border-line pt-2 text-sm">
@@ -99,7 +100,7 @@ export function GoalReviewSheet({
         />
       </Field>
 
-      <label className="mt-2 flex min-h-11 items-center gap-3 text-base text-ink">
+      {remaining !== null && <label className="mt-2 flex min-h-11 items-center gap-3 text-base text-ink">
         <input
           type="checkbox"
           checked={adjustDate}
@@ -107,7 +108,7 @@ export function GoalReviewSheet({
           className="h-5 w-5 accent-ink"
         />
         Changer l’échéance
-      </label>
+      </label>}
       {adjustDate && (
         <div className="mt-2">
           <Field label="Nouvelle échéance" htmlFor="point-echeance" error={form.error('point-echeance')}>
